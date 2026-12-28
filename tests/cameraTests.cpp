@@ -304,7 +304,7 @@ TEST_CASE("a perspective zoom at a point keeps it in its place in the picture, i
     double lastDepth = 70.0;
     for (int frame = 0; frame < 120; ++frame)
     {
-        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = frame < 3 ? 2.0f : 0.0f, .deltaTime = 1.0f / 60.0f, .zoomAtPoint = true, .zoomPoint = point});
+        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = frame < 3 ? 2.0f : 0.0f, .deltaTime = 1.0f / 60.0f, .hasPoint = true, .point = point});
         const glm::dvec3 seen = glm::conjugate(glm::dquat(rig.transform.rotation)) * (point - rig.transform.position);
         CHECK(seen.x / -seen.z == doctest::Approx(30.0 / 70.0).epsilon(1e-5));
         CHECK(seen.y / -seen.z == doctest::Approx(-12.0 / 70.0).epsilon(1e-5));
@@ -313,14 +313,14 @@ TEST_CASE("a perspective zoom at a point keeps it in its place in the picture, i
     }
     const double zoom = std::pow(0.9, 6.0);
     CHECK(lastDepth == doctest::Approx(70.0 * zoom).epsilon(1e-5));
-    // The orbit distance is the point's now.
-    CHECK(rig.controller.trackBall.radius == doctest::Approx(70.0 * zoom));
+    // The center is as much nearer as the point, so the way out leads back to it.
+    CHECK(rig.controller.trackBall.radius == doctest::Approx(100.0 * zoom));
     CHECK(rig.centerLag == glm::dvec3(0.0));
 
     // At the smallest radius the center stops too, and the way out starts from there.
     for (int i = 0; i < 2; ++i)
     {
-        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 1000.0f, .zoomAtPoint = true, .zoomPoint = point});
+        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 1000.0f, .hasPoint = true, .point = point});
         CHECK(rig.controller.trackBall.radius == doctest::Approx(rasm::MIN_TRACK_BALL_RADIUS));
         CHECK(glm::length(rig.controller.trackBall.center - point) < 1e-3);
     }
@@ -332,7 +332,7 @@ TEST_CASE("a zoom at another point before the first one has eased keeps that poi
     controller.easingSpeed = 12.0f;
     rasm::CameraRig rig = rasm::createCameraRig(controller, {.position = glm::dvec3(0.0, 0.0, 100.0)});
     const glm::dvec3 first(-40.0, 0.0, 30.0);
-    rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 5.0f, .deltaTime = 1.0f / 60.0f, .zoomAtPoint = true, .zoomPoint = first});
+    rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 5.0f, .deltaTime = 1.0f / 60.0f, .hasPoint = true, .point = first});
     for (int frame = 0; frame < 2; ++frame)
         rasm::updateCameraRig(rig, rasm::CameraInput{.deltaTime = 1.0f / 60.0f});
     const glm::dvec3 second(60.0, 10.0, -200.0);
@@ -340,7 +340,7 @@ TEST_CASE("a zoom at another point before the first one has eased keeps that poi
     for (int frame = 0; frame < 120; ++frame)
     {
         const glm::dvec3 eye = rig.transform.position;
-        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = frame == 0 ? 1.0f : 0.0f, .deltaTime = 1.0f / 60.0f, .zoomAtPoint = true, .zoomPoint = second});
+        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = frame == 0 ? 1.0f : 0.0f, .deltaTime = 1.0f / 60.0f, .hasPoint = true, .point = second});
         const glm::dvec3 seen = second - rig.transform.position;
         CHECK(seen.x / -seen.z == doctest::Approx(before.x / -before.z).epsilon(1e-5));
         CHECK(seen.y / -seen.z == doctest::Approx(before.y / -before.z).epsilon(1e-5));
@@ -353,15 +353,15 @@ TEST_CASE("the rest of a zoom at a near thing does not become a leap at a far on
     rasm::CameraController controller = trackBall(5.0f, glm::vec3(0.0f));
     controller.easingSpeed = 12.0f;
     rasm::CameraRig rig = rasm::createCameraRig(controller, {.position = glm::dvec3(0.0, 0.0, 5.0)});
-    rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 5.0f, .deltaTime = 1.0f / 60.0f, .zoomAtPoint = true, .zoomPoint = glm::dvec3(0.0)});
+    rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 5.0f, .deltaTime = 1.0f / 60.0f, .hasPoint = true, .point = glm::dvec3(0.0)});
     const double z = rig.transform.position.z;
     const double rest = z - rig.targetTransform.position.z;
     CHECK(rest > 1.0);
     const glm::dvec3 far(0.0, 0.0, z - 500.0);
     for (int frame = 0; frame < 120; ++frame)
-        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = frame == 0 ? 1.0f : 0.0f, .deltaTime = 1.0f / 60.0f, .zoomAtPoint = true, .zoomPoint = far});
-    // One step is a tenth of the way, after what was left of the first zoom.
-    CHECK(z - rig.transform.position.z == doctest::Approx(500.0 - 0.9 * (500.0 - rest)).epsilon(1e-4));
+        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = frame == 0 ? 1.0f : 0.0f, .deltaTime = 1.0f / 60.0f, .hasPoint = true, .point = far});
+    // One step is a tenth of the way, after what was left of the first zoom, which at most doubles.
+    CHECK(z - rig.transform.position.z == doctest::Approx(500.0 - 0.9 * (500.0 - 2.0 * rest)).epsilon(1e-4));
 }
 
 TEST_CASE("a zoom at a far thing after a near one reaches it, and a pan then moves it with the pointer")
@@ -373,19 +373,115 @@ TEST_CASE("a zoom at a far thing after a near one reaches it, and a pan then mov
         // A thing 500 units ahead each time, until it is 5 units away.
         const glm::dvec3 thing = rig.transform.position + glm::dvec3(50.0, 0.0, -500.0);
         const float steps = std::log(0.01f) / std::log(rasm::CAMERA_WHEEL_ZOOM);
-        rasm::updateCameraRig(rig, projection, rasm::CameraInput{.wheelDelta = steps, .zoomAtPoint = true, .zoomPoint = thing});
+        rasm::updateCameraRig(rig, projection, rasm::CameraInput{.wheelDelta = steps, .hasPoint = true, .point = thing});
         CHECK(rig.transform.position.z - thing.z == doctest::Approx(5.0).epsilon(1e-4));
-        CHECK(rig.controller.trackBall.radius == doctest::Approx(5.0).epsilon(1e-4));
+        // The center stays within twice the point's distance.
+        CHECK(rig.controller.trackBall.radius >= 2.4);
+        CHECK(rig.controller.trackBall.radius <= 10.1);
         const double x = rig.transform.position.x;
-        rasm::updateCameraRig(rig, projection, rasm::CameraInput{.panStart = glm::vec2(0.0f), .panEnd = glm::vec2(0.5f, 0.0f)});
+        rasm::updateCameraRig(rig, projection, rasm::CameraInput{.panStart = glm::vec2(0.0f), .panEnd = glm::vec2(0.5f, 0.0f), .hasPoint = true, .point = thing});
         CHECK(rig.transform.position.x - x == doctest::Approx(-0.5 * 5.0 * std::tan(glm::radians(30.0))).epsilon(1e-4));
     }
 
     // Nothing to divide by: the camera at its center, and a point behind it.
     rig = rasm::createCameraRig(trackBall(0.0f, glm::vec3(0.0f)), {});
-    rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 1.0f, .zoomAtPoint = true, .zoomPoint = glm::dvec3(1.0, 0.0, 5.0)});
+    rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 1.0f, .hasPoint = true, .point = glm::dvec3(1.0, 0.0, 5.0)});
     CHECK(std::isfinite(rig.transform.position.x));
     CHECK(rig.controller.trackBall.radius == doctest::Approx(rasm::MIN_TRACK_BALL_RADIUS));
+}
+
+TEST_CASE("a pan with a point moves it with the pointer, near or far, while a turn still eases")
+{
+    for (const double depth : {0.5, 40.0, 3000.0})
+    {
+        rasm::CameraController controller = trackBall(20.0f, glm::vec3(0.0f));
+        controller.easingSpeed = 12.0f;
+        rasm::CameraRig rig = rasm::createCameraRig(controller, {.position = glm::dvec3(0.0, 0.0, 20.0)});
+        rasm::CameraProjection projection = perspective();
+        projection.perspective.aspect = 2.0f;
+        const float perNdc = std::tan(0.5f * glm::radians(projection.perspective.fovY));
+        rasm::updateCameraRig(rig, projection, rasm::CameraInput{.mouseEnd = glm::vec2(0.2f, 0.1f), .deltaTime = 1.0f / 60.0f});
+        const glm::vec2 from(0.3f, -0.2f);
+        const glm::vec2 to(-0.5f, 0.6f);
+        const glm::dvec3 point = rig.transform.position + depth * glm::dvec3(rig.transform.rotation * glm::vec3(from * perNdc, -1.0f));
+        const glm::quat rotation = rig.transform.rotation;
+        const glm::dvec3 eye = rig.transform.position;
+        rasm::updateCameraRig(rig, projection, rasm::CameraInput{.panStart = from, .panEnd = to, .hasPoint = true, .point = point});
+        // The center moved by what the pointer covers at the point's depth, in the plane of the picture that was shown.
+        const glm::dvec3 moved = rig.controller.trackBall.center;
+        const glm::dvec3 seen = glm::conjugate(glm::dquat(rotation)) * (point - eye - moved);
+        CHECK(seen.x == doctest::Approx(depth * perNdc * to.x).epsilon(1e-4));
+        CHECK(seen.y == doctest::Approx(depth * perNdc * to.y).epsilon(1e-4));
+        CHECK(-seen.z == doctest::Approx(depth).epsilon(1e-4));
+        CHECK(rig.controller.trackBall.radius == 20.0f);
+    }
+}
+
+TEST_CASE("a drag holds its point while a zoom at another one, or a turn, still eases")
+{
+    const float pixels = 540.0f; // an NDC unit
+    for (const bool turn : {false, true})
+    {
+        rasm::CameraController controller = trackBall(100.0f, glm::vec3(0.0f));
+        controller.easingSpeed = 6.0f;
+        rasm::CameraRig rig = rasm::createCameraRig(controller, {.position = glm::dvec3(0.0, 0.0, 100.0)});
+        rasm::CameraProjection projection = perspective();
+        const float perNdc = std::tan(0.5f * glm::radians(projection.perspective.fovY)) * std::min(1.0f, projection.perspective.aspect);
+        const auto getPlace = [&rig, perNdc](const glm::dvec3 &point)
+        {
+            const glm::dvec3 seen = glm::conjugate(glm::dquat(rig.transform.rotation)) * (point - rig.transform.position);
+            return glm::dvec2(seen.x, seen.y) / (-seen.z * static_cast<double>(perNdc));
+        };
+        if (turn)
+            rasm::updateCameraRig(rig, projection, rasm::CameraInput{.mouseEnd = glm::vec2(0.1f, 0.05f), .deltaTime = 1.0f / 60.0f});
+        else
+            rasm::updateCameraRig(rig, projection, rasm::CameraInput{.wheelDelta = 5.0f, .deltaTime = 1.0f / 60.0f, .hasPoint = true, .point = glm::dvec3(-30.0, 10.0, 20.0)});
+        const glm::vec2 from(0.3f, -0.2f);
+        const glm::vec2 motion(0.6f, 0.3f);
+        const glm::dvec3 point = rig.transform.position + 80.0 * glm::dvec3(rig.transform.rotation * glm::vec3(from * perNdc, -1.0f));
+        for (int i = 0; i < 90; ++i)
+        {
+            // Held still first: what eases must not carry the point away then either.
+            const float before = static_cast<float>(glm::clamp(i - 20, 0, 15)) / 15.0f;
+            const float after = static_cast<float>(glm::clamp(i - 19, 0, 15)) / 15.0f;
+            rasm::updateCameraRig(rig, projection, rasm::CameraInput{.deltaTime = 1.0f / 60.0f, .panStart = from + motion * before, .panEnd = from + motion * after, .hasPoint = true, .point = point});
+            // A turn ends with the drag, but for the little roll that levels the horizon again.
+            CHECK(glm::length(getPlace(point) - glm::dvec2(from + motion * after)) * pixels < (turn ? 3.0 : 0.5));
+        }
+        CHECK(glm::length(rig.transform.position - rig.targetTransform.position) < 0.01);
+    }
+}
+
+TEST_CASE("a pan while a zoom eases does not turn the camera")
+{
+    // Straight down, where a turntable's own turn would stop a degree short, and with a roll it would level.
+    for (int heading = 0; heading < 360; ++heading)
+    {
+        for (const float roll : {0.0f, 20.0f})
+        {
+            const glm::quat down = glm::angleAxis(glm::radians(static_cast<float>(heading)), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(glm::radians(roll > 0.0f ? -40.0f : -90.0f), glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                   glm::angleAxis(glm::radians(roll), glm::vec3(0.0f, 0.0f, 1.0f));
+            rasm::CameraController controller = trackBall(100.0f, glm::vec3(0.0f));
+            controller.easingSpeed = 12.0f;
+            rasm::CameraRig rig = rasm::createCameraRig(controller, {.position = glm::dvec3(down * glm::vec3(0.0f, 0.0f, 100.0f)), .rotation = down});
+            const glm::dvec3 point(down * glm::vec3(20.0f, 10.0f, 0.0f));
+            rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = 3.0f, .deltaTime = 1.0f / 60.0f, .hasPoint = true, .point = point});
+            for (int i = 0; i < 20; ++i)
+                rasm::updateCameraRig(rig, rasm::CameraInput{.deltaTime = 1.0f / 60.0f, .panEnd = glm::vec2(0.01f), .hasPoint = true, .point = point});
+            REQUIRE(std::abs(glm::dot(rig.transform.rotation, down)) > 1.0f - 1e-6f);
+        }
+    }
+}
+
+TEST_CASE("a zoom in at a point and out again brings a trackball's center back")
+{
+    rasm::CameraRig rig = rasm::createCameraRig(trackBall(10.0f, glm::vec3(0.0f)), {.position = glm::dvec3(0.0, 0.0, 10.0)});
+    // The front of a thing around the center.
+    const glm::dvec3 point(1.0, 0.5, 3.0);
+    for (const float steps : {40.0f, -40.0f})
+        rasm::updateCameraRig(rig, rasm::CameraInput{.wheelDelta = steps, .hasPoint = true, .point = point});
+    CHECK(glm::length(rig.controller.trackBall.center) < 1e-3);
+    CHECK(rig.controller.trackBall.radius == doctest::Approx(10.0f));
 }
 
 TEST_CASE("a pan moves the eased pose with the center, so the distance does not jump while easing")

@@ -28,9 +28,9 @@
 // emissive texture and the UI window shows with ImGui::Image. It is listed first, so the views after it show this
 // frame's picture; the security camera itself sees last frame's on the TV. The map keeps no bloom and no TAA
 // (View::bloom, View::antiAliasing), so it costs less. Each window view has its own camera rig, which takes the input
-// of its own rect (getInputArea): drag in a view to orbit its camera, wheel to zoom; the map takes no input, so a drag
-// that starts on it turns the view under it. Keys 1, 2 and 3 pick the layout.
-// A second window (Engine::addWindow; not with --bench) shows an orbit camera that turns around the scene; drag in it to turn it
+// of its own rect (getInputArea): right-drag in a view to orbit its camera, drag to move it, wheel to zoom; the map takes no input, so a drag
+// that starts on it moves the view under it. Keys 1, 2 and 3 pick the layout.
+// A second window (Engine::addWindow; not with --bench) shows an orbit camera that turns around the scene; right-drag in it to turn it
 // yourself. Closing it is an event (InputEventType::WINDOW_CLOSE): the example removes it, and N opens it again. Closing
 // the main window quits.
 // The window's perspective views and the TV draw the sun's shadow (View::shadows), each fitted to its own camera; the
@@ -165,7 +165,7 @@ namespace
 
     // One frame of a view's camera: its rig takes the frame's events of its window, in its own rect, so a drag that
     // starts in one view turns only that view's camera. The UI lives in the main window, so only there it takes input.
-    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::ViewRect &rect, rasm::WindowHandle window = {})
+    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, rasm::SceneHandle scene, const rasm::ViewRect &rect, rasm::WindowHandle window = {})
     {
         const rasm::InputArea area = rasm::getInputArea(engine.getWindow(window), rect);
         const bool main = isSameWindow(engine, window, {});
@@ -177,7 +177,8 @@ namespace
             if (isSameWindow(engine, events[i].window, window))
                 rasm::addCameraInputEvent(view.input, events[i], area, capture);
         }
-        rasm::updateCameraRig(view.rig, rasm::takeCameraInput(view.input, capture, engine.getDeltaTime()));
+        rasm::CameraProjection projection = engine.getCameraProjection(view.camera);
+        rasm::updateCameraRig(view.rig, projection, engine.takeCameraInput(view.input, view.rig, {.scene = scene, .camera = view.camera, .output = {.rect = rect, .window = window}}));
         engine.setCameraTransform(view.camera, view.rig.transform);
     }
 }
@@ -350,18 +351,25 @@ int main(int argc, char **argv)
                 second = engine.addWindow(secondDesc);
         }
         const Layout rects = getLayout(layout);
-        updateViewCamera(engine, main, rects.rects[0]);
+        updateViewCamera(engine, main, scene, rects.rects[0]);
         if (rects.shown[1])
-            updateViewCamera(engine, side, rects.rects[1]);
+            updateViewCamera(engine, side, scene, rects.rects[1]);
         if (second.isValid())
-            updateViewCamera(engine, orbit, {}, second);
+            updateViewCamera(engine, orbit, scene, {}, second);
         // Untouched, the orbit camera turns slowly around the scene.
         if (!orbit.input.dragActive)
         {
-            const rasm::Transform pose = orbit.rig.transform;
+            // The whole rig turns, its center too: a zoom may have moved that off the scene's middle.
             const glm::quat turn = glm::angleAxis(0.2f * engine.getDeltaTime(), glm::vec3(0.0f, 1.0f, 0.0f));
-            const glm::dvec3 center(0.0, 1.0, 0.0);
-            orbit.rig = rasm::createCameraRig(orbit.rig.controller, rasm::Transform{center + glm::dvec3(turn * glm::vec3(pose.position - center)), turn * pose.rotation, pose.scale});
+            const glm::dvec3 middle(0.0, 1.0, 0.0);
+            for (rasm::Transform *pose : {&orbit.rig.transform, &orbit.rig.targetTransform})
+            {
+                pose->position = middle + glm::dvec3(turn * glm::vec3(pose->position - middle));
+                pose->rotation = glm::normalize(turn * pose->rotation);
+            }
+            glm::dvec3 &center = orbit.rig.controller.trackBall.center;
+            center = middle + glm::dvec3(turn * glm::vec3(center - middle));
+            orbit.rig.centerLag = glm::dvec3(turn * glm::vec3(orbit.rig.centerLag));
             engine.setCameraTransform(orbit.camera, orbit.rig.transform);
         }
 

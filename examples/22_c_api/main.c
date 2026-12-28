@@ -316,7 +316,7 @@ static void sendMouse(rasm_renderer *renderer, rasm_input_event_type type, float
     rasm_input_event event;
     rasm_input_event_init(&event, sizeof(event));
     event.type = type;
-    event.button = RASM_MOUSE_BUTTON_LEFT;
+    event.button = RASM_MOUSE_BUTTON_RIGHT;
     event.down = down ? RASM_TRUE : RASM_FALSE;
     event.x = x;
     event.y = y;

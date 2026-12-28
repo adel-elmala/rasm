@@ -850,8 +850,8 @@ typedef struct rasm_camera_input
     rasm_vec2                       pan_end;
     rasm_vec2                       pointer;                                   /* 1.8: NDC, where an orthographic view zooms */
     float                           aspect;                                    /* 1.38: the view's width over its height; 0: as the projection has it */
-    rasm_bool                       zoom_at_point;                             /* 1.38: a perspective view's wheel zooms at zoom_point, not at the track ball's center */
-    rasm_dvec3                      zoom_point;                                /* 1.38: world space: stays where it is in the picture. A pick can tell it */
+    rasm_bool                       has_point;                                 /* 1.38: a perspective track ball pans and zooms at point, not at its center */
+    rasm_dvec3                      point;                                     /* 1.38: world space: what is under the pointer (rasm_take_camera_input) */
 } rasm_camera_input;
 
 typedef struct rasm_camera_controller
@@ -1283,12 +1283,12 @@ enum
 typedef struct rasm_camera_buttons
 {
     uint32_t                        size;
-    rasm_camera_drag                left;                                      /* ORBIT by default */
-    rasm_camera_drag                right;                                     /* PAN */
+    rasm_camera_drag                left;                                      /* PAN by default (ORBIT before 1.38) */
+    rasm_camera_drag                right;                                     /* ORBIT (PAN before 1.38) */
     rasm_camera_drag                middle;                                    /* PAN */
     rasm_camera_drag                back;                                      /* NONE */
     rasm_camera_drag                forward;                                   /* NONE */
-    rasm_camera_drag                shift_left;                                /* PAN: the left button with shift held */
+    rasm_camera_drag                shift_left;                                /* ORBIT: the left button with shift held (PAN before 1.38) */
 } rasm_camera_buttons;
 
 typedef struct rasm_grid
@@ -1962,7 +1962,7 @@ RASM_C_API rasm_bool        RASM_CALL rasm_is_entity_alive(rasm_renderer* render
 RASM_C_API rasm_bool        RASM_CALL rasm_get_view_pixel(rasm_renderer* renderer, rasm_window window, const rasm_view_rect* rect, float x, float y, uint32_t* pixel_x, uint32_t* pixel_y);
 
 /* Added in 1.8: orthographic controls and reference grids. A camera input state's buttons decide which drag each mouse
- * button starts (rasm_camera_buttons_init: left orbits, right, middle and shift + left pan); rasm_set_camera_buttons sets
+ * button starts (rasm_camera_buttons_init: left and middle pan, right and shift + left orbit); rasm_set_camera_buttons sets
  * the renderer's own. A drag follows rasm_input_event's dx and dy (a move without them: its change of position), and
  * rasm_set_mouse_grab hides the pointer during a drag so it goes on past the window's edge (the renderer's own camera
  * input does it by itself). A trackball orbits as a turntable (track_ball_style, around track_ball_up, no roll) or an
@@ -2480,6 +2480,15 @@ typedef struct rasm_clip_plane
 RASM_C_API rasm_result      RASM_CALL rasm_set_camera_clip_planes(rasm_renderer* renderer, rasm_camera camera, const rasm_clip_plane* planes, uint32_t count);
 RASM_C_API uint32_t         RASM_CALL rasm_get_camera_clip_planes(rasm_renderer* renderer, rasm_camera camera, rasm_clip_plane* planes, uint32_t capacity);
 RASM_C_API rasm_result      RASM_CALL rasm_make_clip_box(rasm_dvec3 center, rasm_dvec3 half_size, rasm_quat orientation, rasm_clip_plane planes[6]);
+
+/* Added in 1.38: a camera that follows what is under the pointer (both libraries). rasm_take_camera_input is
+ * rasm_camera_input_state_take for a rig of the application's that moves view's camera: a small pick finds what the view
+ * shows under the pointer when the wheel turns or a pan starts, and input's point is that, so a perspective track ball
+ * pans and zooms at it, a few frames later with nothing lost. The built-in controller does the same. Call it once a
+ * frame, after rasm_poll_events. rasm_camera_input_state_restart drops what still waits for an answer: call it after
+ * giving the camera another pose. */
+RASM_C_API rasm_result      RASM_CALL rasm_take_camera_input(rasm_renderer* renderer, rasm_camera_input_state* state, const rasm_camera_rig* rig, const rasm_view* view, rasm_camera_input* input);
+RASM_C_API rasm_result      RASM_CALL rasm_camera_input_state_restart(rasm_camera_input_state* state);
 
 #ifdef __cplusplus
 }

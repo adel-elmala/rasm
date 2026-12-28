@@ -21,7 +21,7 @@
 // orthographic top view with 4x MSAA. Far chunks draw only the first points of their order (LOD by prefix). Small
 // points (up to 6 pixels in the perspective view with TAA, 4 in an orthographic one, 2 with MSAA) are written by a
 // compute pass with 64-bit atomics where the GPU has them, the others by triangles.
-// - Drag to orbit (left view) or pan (right view), wheel to zoom.
+// - Drag to move, right-drag to orbit the left view, wheel to zoom.
 // A headless run (or --check) orbits the left view and picks the point under the right view's centre, which must be
 // the point of the scan the shader drew there. A failed check exits with 1.
 //   --points N     about N points in all (4 000 000 by default)
@@ -223,16 +223,16 @@ namespace
         return view;
     }
 
-    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::ViewRect &rect)
+    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::View &drawn)
     {
         const rasm::Window &window = engine.getMainWindow();
-        const rasm::InputArea area = rasm::getInputArea(window, rect);
+        const rasm::InputArea area = rasm::getInputArea(window, drawn.output.rect);
         const rasm::UiInputCapture capture = engine.getUiInputCapture();
         uint32_t count = 0;
         const rasm::InputEvent *events = engine.getInputEvents(count);
         for (uint32_t i = 0; i < count; ++i)
             rasm::addCameraInputEvent(view.input, events[i], area, capture);
-        rasm::updateCameraRig(view.rig, view.projection, rasm::takeCameraInput(view.input, capture, engine.getDeltaTime()));
+        rasm::updateCameraRig(view.rig, view.projection, engine.takeCameraInput(view.input, view.rig, drawn));
         engine.setCameraTransform(view.camera, view.rig.transform);
         engine.setCameraProjection(view.camera, view.projection);
     }
@@ -389,7 +389,7 @@ int main(int argc, char **argv)
         createViewCamera(engine, scene, orthographic(static_cast<float>(0.55 * side), aspect), center + glm::dvec3(0.0, 100.0, 0.0), glm::dvec3(0.0, -1.0, 0.0), 400.0,
                          glm::vec3(0.0f, 0.0f, -1.0f), 0.0f),
     };
-    views[TOP].input.buttons.left = rasm::CameraDrag::PAN;
+    views[TOP].input.buttons.right = views[TOP].input.buttons.shiftLeft = rasm::CameraDrag::PAN;
     rasm::View list[VIEW_COUNT];
     const rasm::AntiAliasing perspectiveAa = options.swapAa ? pageAntiAliasing(rasm::AntiAliasing::MSAA_4X) : rasm::AntiAliasing::TAA;
     const rasm::AntiAliasing topAa = options.swapAa ? rasm::AntiAliasing::TAA : pageAntiAliasing(rasm::AntiAliasing::MSAA_4X);
@@ -406,7 +406,7 @@ int main(int argc, char **argv)
     uint32_t checksLeft = check ? 1 : 0;
     rasm::PickHandle pick;
     uint32_t frame = 0;
-    args.pageHint = "Left: drag to turn, right-drag to move. Right: drag to move. Wheel to zoom.";
+    args.pageHint = "Left: drag to move, right-drag or two fingers to turn. Right: drag to move. Wheel to zoom.";
     while (exampleRunning(engine, args))
     {
         ++frame;
@@ -414,7 +414,7 @@ int main(int argc, char **argv)
         if ((check || bench.on) && !options.still && !options.zoom)
         {
             if (frame == 2)
-                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .x = quarterWidth, .y = halfHeight});
+                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .button = rasm::MouseButton::RIGHT, .x = quarterWidth, .y = halfHeight});
             else if (frame > 2)
                 engine.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = quarterWidth + 2.0f * static_cast<float>(frame - 2), .y = halfHeight});
         }
@@ -428,7 +428,7 @@ int main(int argc, char **argv)
         }
         engine.pollEvents();
         for (ViewCamera &view : views)
-            updateViewCamera(engine, view, RECTS[&view - views]);
+            updateViewCamera(engine, view, list[&view - views]);
         engine.setMouseGrab(views[PERSPECTIVE].input.dragActive || views[TOP].input.dragActive);
         if (check && frame == PICK_FRAME)
         {

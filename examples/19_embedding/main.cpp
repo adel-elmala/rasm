@@ -27,7 +27,7 @@
 // the display's scale (setWindowContentScale). Escape and closing the window end the loop: the renderer never quits
 // by itself. The application also drives the camera: the renderer's camera has no controller
 // (CameraController::Type::NONE), and the example's own CameraRig takes each frame's events through a
-// CameraInputState, then gives the renderer the pose. Drag to orbit the helmet, F to fly instead (W/A/S/D, drag to
+// CameraInputState, then gives the renderer the pose. Right-drag to orbit the helmet, F to fly instead (W/A/S/D, drag to
 // look) and back; the UI window has a checkbox and a text field.
 // --headless opens the window hidden and plays a scripted input instead of the user's: a drag that orbits the camera,
 // a click on the checkbox and the word RASM typed into the text field, then writes frame --frames (60) to --out, as
@@ -298,31 +298,31 @@ namespace
         const float y = 0.6f * static_cast<float>(HEIGHT);
         auto move = [&](float px, float py)
         { renderer.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = px, .y = py}); };
-        auto button = [&](float px, float py, bool down)
-        { renderer.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = down, .x = px, .y = py}); };
+        auto button = [&](rasm::MouseButton which, float px, float py, bool down)
+        { renderer.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = down, .button = which, .x = px, .y = py}); };
 
-        // A drag to the right and a little down orbits the camera around the helmet.
+        // A drag of the right button, to the right and a little down, orbits the camera around the helmet.
         if (frame == 2)
             move(x, y);
         if (frame == 3)
-            button(x, y, true);
+            button(rasm::MouseButton::RIGHT, x, y, true);
         if (frame >= 4 && frame <= 18)
             move(x + 14.0f * static_cast<float>(frame - 3), y + 2.0f * static_cast<float>(frame - 3));
         if (frame == 19)
-            button(x + 14.0f * 15.0f, y + 30.0f, false);
+            button(rasm::MouseButton::RIGHT, x + 14.0f * 15.0f, y + 30.0f, false);
         // A click on the checkbox, then one in the text field and a word typed into it, where the UI put them.
         if (frame == 22)
             move(targets.checkbox[0], targets.checkbox[1]);
         if (frame == 23)
-            button(targets.checkbox[0], targets.checkbox[1], true);
+            button(rasm::MouseButton::LEFT, targets.checkbox[0], targets.checkbox[1], true);
         if (frame == 24)
-            button(targets.checkbox[0], targets.checkbox[1], false);
+            button(rasm::MouseButton::LEFT, targets.checkbox[0], targets.checkbox[1], false);
         if (frame == 27)
             move(targets.textField[0], targets.textField[1]);
         if (frame == 28)
-            button(targets.textField[0], targets.textField[1], true);
+            button(rasm::MouseButton::LEFT, targets.textField[0], targets.textField[1], true);
         if (frame == 29)
-            button(targets.textField[0], targets.textField[1], false);
+            button(rasm::MouseButton::LEFT, targets.textField[0], targets.textField[1], false);
         if (frame == 32)
         {
             for (const char c : {'R', 'A', 'S', 'M'})
@@ -346,7 +346,7 @@ namespace
 
     // One frame of the application's camera: its rig takes the events of the last pollEvents, in the window's area, and
     // skips what the UI took. F switches between orbit and fly from where the camera is.
-    void updateCamera(rasm::Renderer &renderer, rasm::CameraHandle camera, rasm::CameraRig &rig, rasm::CameraInputState &cameraInput, const rasm::CameraController &orbit, const rasm::CameraController &fly,
+    void updateCamera(rasm::Renderer &renderer, rasm::SceneHandle scene, rasm::CameraHandle camera, rasm::CameraRig &rig, rasm::CameraInputState &cameraInput, const rasm::CameraController &orbit, const rasm::CameraController &fly,
                       SDL_Window *grabWindow)
     {
         const rasm::UiInputCapture capture = renderer.getUiInputCapture();
@@ -362,9 +362,11 @@ namespace
             {
                 const bool flying = rig.controller.type == rasm::CameraController::Type::FREE_FLY;
                 rig = flying ? orbitFrom(orbit, rig.transform) : rasm::createCameraRig(fly, rig.transform);
+                rasm::restartCameraInput(cameraInput);
             }
         }
-        rasm::updateCameraRig(rig, rasm::takeCameraInput(cameraInput, capture, renderer.getDeltaTime()));
+        rasm::CameraProjection projection = renderer.getCameraProjection(camera);
+        rasm::updateCameraRig(rig, projection, renderer.takeCameraInput(cameraInput, rig, {.scene = scene, .camera = camera}));
         renderer.setCameraTransform(camera, rig.transform);
         // The window is the application's, so it grabs the mouse itself while a drag runs, as RASM's SDL platform does:
         // the pointer hides, the drag goes on past the edge (the moves carry dx and dy), and it comes back on release.
@@ -514,7 +516,7 @@ namespace
 
             // The frame's events, the same the UI gets, move the example's camera before the frame.
             renderer.pollEvents();
-            updateCamera(renderer, camera, rig, cameraInput, orbit, fly, args.headless ? nullptr : window);
+            updateCamera(renderer, scene, camera, rig, cameraInput, orbit, fly, args.headless ? nullptr : window);
             const rasm::View views[] = {{.scene = scene, .camera = camera}, {.scene = scene, .camera = above, .output = {.window = second}}};
             renderer.render(views, second.isValid() ? 2 : 1);
 

@@ -69,14 +69,28 @@ EM_JS(int, fitCanvas, (int* size), {
     return 1;
 });
 
-// The canvas' mouse, pen and touch events (one finger's) since the last call, one a call: type (1 button, 2 move, 3 wheel), x, y (the
-// page's units from the canvas' corner, or wheel steps), button (0 left, 1 middle, 2 right) and down. They wait in a list
+// The canvas' mouse, pen and touch events since the last call, one a call. The first finger is the left button; once a
+// second one is down too, it is the right one, so two fingers turn a camera. type (1 button, 2 move, 3 wheel), x, y (the
+// page's units from the canvas' corner, or wheel steps), button (0 left, 1 middle, 2 right), down and Shift. They wait in a list
 // because RASM must not be called while a frame waits for the GPU, which is when the browser sends them.
 EM_JS(int, takePointerEvent, (float* out), {
     if (!Module.pointerEvents) {
         const canvas = document.getElementById("canvas");
         const events = Module.pointerEvents = [];
-        const add = (type, event, down) => { if (event.isPrimary) events.push([type, event.offsetX, event.offsetY, Math.max(event.button, 0), down]); };
+        const touch = {down: false, second: false, x: 0, y: 0};
+        const add = (type, event, down) => {
+            if (!event.isPrimary) {
+                if (event.type !== "pointerdown" || !touch.down || touch.second) return;
+                touch.second = true;
+                events.push([1, touch.x, touch.y, 0, 0, 0], null, [1, touch.x, touch.y, 2, 1, 0]); // null: in the next frame, as a drag starts after the last one's was taken
+                return;
+            }
+            const finger = event.pointerType === "touch";
+            events.push([type, event.offsetX, event.offsetY, finger && touch.second ? 2 : Math.max(event.button, 0), down, event.shiftKey ? 1 : 0]);
+            if (!finger) return;
+            [touch.x, touch.y] = [event.offsetX, event.offsetY];
+            if (type === 1) [touch.down, touch.second] = [down === 1, false];
+        };
         canvas.style.touchAction = "none";
         canvas.addEventListener("pointerdown", (event) => { canvas.setPointerCapture(event.pointerId); add(1, event, 1); });
         canvas.addEventListener("pointerup", (event) => add(1, event, 0));
@@ -90,7 +104,7 @@ EM_JS(int, takePointerEvent, (float* out), {
         canvas.addEventListener("wheel", (event) => {
             event.preventDefault();
             const step = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 100 : 3;
-            events.push([3, event.deltaX / step, -event.deltaY / step, 0, 0]);
+            events.push([3, event.deltaX / step, -event.deltaY / step, 0, 0, 0]);
         }, {passive: false});
     }
     const event = Module.pointerEvents.shift();
@@ -110,13 +124,14 @@ inline void updatePage(rasm::Renderer& renderer, uint32_t frame, const char* hin
     int size[4];
     if (fitCanvas(size))
         renderer.setWindowSize(static_cast<uint32_t>(size[0]), static_cast<uint32_t>(size[1]), static_cast<uint32_t>(size[2]), static_cast<uint32_t>(size[3]));
-    float event[5];
+    float event[6];
     while (takePointerEvent(event))
     {
         const auto type = static_cast<int>(event[0]);
         const rasm::MouseButton buttons[] = {rasm::MouseButton::LEFT, rasm::MouseButton::MIDDLE, rasm::MouseButton::RIGHT};
         renderer.addInputEvent({.type = type == 1 ? rasm::InputEventType::MOUSE_BUTTON : (type == 2 ? rasm::InputEventType::MOUSE_MOVE : rasm::InputEventType::MOUSE_WHEEL),
                                 .down = event[4] != 0.0f,
+                                .modifiers = event[5] != 0.0f ? rasm::KEY_MOD_SHIFT : uint8_t{0},
                                 .button = buttons[static_cast<int>(event[3]) % 3],
                                 .x = event[1],
                                 .y = event[2]});

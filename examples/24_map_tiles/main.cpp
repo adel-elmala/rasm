@@ -729,7 +729,7 @@ namespace
     }
 
     // A frame of the user's camera, which stays over the ground.
-    rasm::Transform moveCamera(rasm::Engine &engine, rasm::CameraRig &rig, rasm::CameraInputState &input)
+    rasm::Transform moveCamera(rasm::Engine &engine, rasm::CameraRig &rig, rasm::CameraInputState &input, const rasm::View &view)
     {
         const rasm::InputArea area = rasm::getInputArea(engine.getMainWindow(), rasm::ViewRect{});
         const rasm::UiInputCapture capture = engine.getUiInputCapture();
@@ -737,7 +737,8 @@ namespace
         const rasm::InputEvent *events = engine.getInputEvents(count);
         for (uint32_t i = 0; i < count; ++i)
             rasm::addCameraInputEvent(input, events[i], area, capture);
-        rasm::updateCameraRig(rig, rasm::takeCameraInput(input, capture, engine.getDeltaTime()));
+        rasm::CameraProjection projection = engine.getCameraProjection(view.camera);
+        rasm::updateCameraRig(rig, projection, engine.takeCameraInput(input, rig, view));
         rasm::Transform eye = rig.transform;
         eye.position.y = std::max(eye.position.y, terrainHeight(eye.position.x, eye.position.z) + 30.0);
         return eye;
@@ -933,7 +934,7 @@ int main(int argc, char **argv)
     uint32_t checkAfter = HOLE_CHECK_AFTER;
     if (args.waitForLoads)
         engine.waitForLoads();
-    args.pageHint = "Drag to turn, right-drag to move, wheel to zoom.";
+    args.pageHint = "Drag to move, right-drag or two fingers to turn, wheel to zoom.";
     bool taken = false;
     rasm::CameraRig rig;
     rasm::CameraInputState input;
@@ -949,7 +950,7 @@ int main(int argc, char **argv)
             taken = true;
             rig = orbitGround(flight(seconds));
         }
-        const rasm::Transform eye = taken ? moveCamera(engine, rig, input) : flight(seconds);
+        const rasm::Transform eye = taken ? moveCamera(engine, rig, input, {.scene = scene, .camera = camera}) : flight(seconds);
         engine.setCameraTransform(camera, eye);
         engine.updateTransform(marker, rasm::Transform{eye.position + glm::dvec3(0.0, 2500.0, 0.0), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(700.0f)});
         const double updateMs = stream(frame);

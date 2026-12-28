@@ -18,8 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer measures between points you click: distances, height differences and areas, from above and along the slope, in the file's units (`--measure`).
 - The viewer counts the points that the cut keeps, by class: every point of the file, not only the drawn ones (`--count`).
 - A guide on [measuring in a scan](docs/guides/measuring.html), with labs.
-- The viewer's wheel zooms at what is under the pointer: that place stays where it is in the picture.
-- `CameraInput::zoomAtPoint` and `zoomPoint`: a trackball's wheel zooms a perspective view at a point of the world, for example one from a pick. C API 1.38: `rasm_camera_input.zoom_at_point`, `zoom_point` and `aspect`.
+- `Renderer::takeCameraInput`: the frame's camera input for an application's own rig, with what the view shows under the pointer (`CameraInput::point`), so its pans and zooms work as those of the engine's cameras. `restartCameraInput` goes with it, for a camera that gets another pose. C API 1.38: `rasm_take_camera_input`, `rasm_camera_input_state_restart`, and `rasm_camera_input.has_point`, `point` and `aspect`.
 - Clip planes on a camera: `Renderer::setCameraClipPlanes` cuts its views and picks with up to 8 planes (`rasm/clipPlanes.h`), and `makeClipBox` makes a box's six. They cut meshes at the pixel and point clouds by the point, on every backend. `Material::clipped = false` keeps a material whole. In scene files too, and in C API 1.37: `rasm_set_camera_clip_planes`, `rasm_get_camera_clip_planes`, `rasm_make_clip_box`, `rasm_material_desc.clipped`.
 - A guide on [clipping planes](docs/guides/clipping-planes.html), with three labs.
 - Up to three scalars for each point of a chunk (`PointCloudChunkDesc::scalarCount`), and `PointMaterial::scalar` picks the one that colors them, so a switch from height to class changes only the material. `PointCloudLoadOptions::moreScalars` and a `CopcFile::readNode` with options read them from a file. C API 1.36: `scalar_count`, `point_scalar`.
@@ -48,6 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The left mouse button moves the picture and the right one turns it, in place of the other way around (`CameraButtons`' defaults, and C's `rasm_camera_buttons_init`). Shift with the left button turns too. In a web page one finger moves the picture and two turn it. For the buttons of before: `setCameraButtons({.left = ORBIT, .right = PAN, .shiftLeft = PAN})`.
+- Every orbit camera with a perspective view moves and zooms at what is under the pointer: what you grab stays under the mouse, and the wheel goes toward it, not toward the center. Before, a drag after a zoom could hardly move the picture (`D104`). RASM asks a small pick for it when a drag starts or the wheel turns. An application's own rig gets it with `Renderer::takeCameraInput`.
 - On WebGPU a shader only writes storage images: reading one through `getStorageImage` no longer compiles there, so RASM does not need the `texture-formats-tier2` feature, which Safari lacks (`D76`). Read the texture as a sampled one in a later pass.
 - On WebGPU the frame's reads of GPU results (stats, picks, readbacks) no longer wait for a mapping of their own: in Chrome on a Mac the CPU work of example 21 is 0.9 ms a frame in place of 1.3 (`P43`).
 - A shader pack holds equal shaders once. The pack of the web pages is 73 MB, not the 153 it would be with the shaders of clipped views.

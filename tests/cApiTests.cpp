@@ -382,7 +382,7 @@ TEST_CASE("the 1.1 structs start from the C++ defaults")
     rasm_camera_input input;
     REQUIRE(rasm_camera_input_init(&input, sizeof(input)) == RASM_OK);
     CHECK(input.forward == RASM_FALSE);
-    CHECK(input.zoom_at_point == RASM_FALSE);
+    CHECK(input.has_point == RASM_FALSE);
     CHECK(input.aspect == 0.0f);
 }
 
@@ -799,11 +799,11 @@ TEST_CASE("the 1.8 structs start from the C++ defaults, and a grid call with a b
     CHECK(grid.fade_distance == 0.0f);
     rasm_camera_buttons buttons;
     REQUIRE(rasm_camera_buttons_init(&buttons, sizeof(buttons)) == RASM_OK);
-    CHECK(buttons.left == RASM_CAMERA_DRAG_ORBIT);
-    CHECK(buttons.right == RASM_CAMERA_DRAG_PAN);
+    CHECK(buttons.left == RASM_CAMERA_DRAG_PAN);
+    CHECK(buttons.right == RASM_CAMERA_DRAG_ORBIT);
     CHECK(buttons.middle == RASM_CAMERA_DRAG_PAN);
     CHECK(buttons.back == RASM_CAMERA_DRAG_NONE);
-    CHECK(buttons.shift_left == RASM_CAMERA_DRAG_PAN);
+    CHECK(buttons.shift_left == RASM_CAMERA_DRAG_ORBIT);
     rasm_camera_input input;
     REQUIRE(rasm_camera_input_init(&input, sizeof(input)) == RASM_OK);
     CHECK(input.pointer.x == 0.0f);
@@ -912,17 +912,17 @@ TEST_CASE("a C rig zooms an orthographic box at the pointer, and a mapped button
     // The pointer is 2 units right of the axis; that point stays: the camera moves 2 x (1 - 0.9).
     CHECK(pose.position.x == doctest::Approx(0.2f));
 
-    // The right button maps to ORBIT here, so a right drag gives the orbit fields and no pan.
+    // The middle button maps to ORBIT here, so its drag gives the orbit fields and no pan.
     rasm_camera_buttons buttons;
     rasm_camera_buttons_init(&buttons, sizeof(buttons));
-    buttons.right = RASM_CAMERA_DRAG_ORBIT;
+    buttons.middle = RASM_CAMERA_DRAG_ORBIT;
     rasm_camera_input_state *state = rasm_camera_input_state_create();
     REQUIRE(rasm_camera_input_state_set_buttons(state, &buttons) == RASM_OK);
     const rasm_input_area area = {0.0f, 0.0f, 400.0f, 400.0f};
     rasm_input_event event;
     rasm_input_event_init(&event, sizeof(event));
     event.type = RASM_INPUT_EVENT_TYPE_MOUSE_BUTTON;
-    event.button = RASM_MOUSE_BUTTON_RIGHT;
+    event.button = RASM_MOUSE_BUTTON_MIDDLE;
     event.down = RASM_TRUE;
     event.x = 200.0f;
     event.y = 200.0f;
@@ -1127,7 +1127,7 @@ TEST_CASE("the 1.36 scalars of a point: a chunk with three, and the material's c
     rasm_mesh_build_destroy(build);
 }
 
-TEST_CASE("the 1.38 zoom at a point reaches a camera rig, and an input of 1.37 zooms at the center")
+TEST_CASE("the 1.38 point reaches a camera rig, and an input of 1.37 zooms at the center")
 {
     rasm_camera_controller controller;
     rasm_camera_controller_init(&controller, sizeof(controller));
@@ -1137,8 +1137,8 @@ TEST_CASE("the 1.38 zoom at a point reaches a camera rig, and an input of 1.37 z
     rasm_camera_input input;
     REQUIRE(rasm_camera_input_init(&input, sizeof(input)) == RASM_OK);
     input.wheel_delta = 1.0f;
-    input.zoom_at_point = RASM_TRUE;
-    input.zoom_point = {4.0, 0.0, 0.0};
+    input.has_point = RASM_TRUE;
+    input.point = {4.0, 0.0, 0.0};
     const uint32_t sizes[] = {static_cast<uint32_t>(sizeof(input)), static_cast<uint32_t>(offsetof(rasm_camera_input, aspect))};
     const double x[] = {0.4, 0.0};
     const rasm_transform pose = {{0.0f, 0.0f, 10.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}; // where the controller has the camera

@@ -259,7 +259,7 @@ namespace viewer
             return;
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             pressed = !io.WantCaptureMouse;
-        // A drag turns the camera. The last part of a fast one comes with the release.
+        // A drag moves the camera. The last part of a fast one comes with the release.
         const ImVec2 at = io.MouseClickedPos[ImGuiMouseButton_Left];
         if (ImGui::IsMousePosValid(&io.MousePos) && std::hypot(io.MousePos.x - at.x, io.MousePos.y - at.y) >= io.MouseDragThreshold)
             pressed = false;
