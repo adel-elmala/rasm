@@ -81,6 +81,7 @@ TEST_CASE("the renderer config defaults are the C++ RendererConfig's")
     CHECK(config.max_instances == defaults.maxInstances);
     CHECK(config.max_morph_weights == defaults.maxMorphWeights);
     CHECK(config.occlusion_culling == RASM_TRUE);
+    CHECK(config.occlusion_min_draws == 1024);
     CHECK(config.mesh_lods == RASM_TRUE);
     CHECK(config.lod_error_pixels == defaults.lodErrorPixels);
     CHECK(config.forced_lod == defaults.forcedLod);

@@ -6,8 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `EngineConfig::occlusionMinDraws` (1024): a view with fewer draws skips occlusion culling, which would cost it more than it saves. In the C API (now 2.1), `rasm_renderer_config::occlusion_min_draws`.
+
 ### Changed
 
+- Shadow maps are drawn without occlusion culling, which cost more than it saved in every scene measured. With `occlusionMinDraws`, a frame of Sponza takes 40 % less GPU time than in 0.3.0, one of FlightHelmet 60 % less.
 - A directional light's shadow is drawn faster: a cascade's map takes only the objects whose shadow can reach the part of the view it serves. The picture does not change. The Bistro street takes 26 % less GPU time a frame.
 
 ## [0.3.0] - 2026-12-28

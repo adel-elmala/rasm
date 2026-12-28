@@ -666,6 +666,7 @@ namespace rasm::c
             .showStats = config.show_stats != 0,
             .fixedDeltaTime = config.fixed_delta_time,
             .occlusionCulling = config.occlusion_culling != 0,
+            .occlusionMinDraws = config.occlusion_min_draws,
             .meshLods = config.mesh_lods != 0,
             .lodErrorPixels = config.lod_error_pixels,
             .forcedLod = config.forced_lod,
@@ -736,6 +737,7 @@ namespace rasm::c
             .shader_record = nullptr,
             .max_particles = config.maxParticles,
             .present_mode = asNumber(config.presentMode),
+            .occlusion_min_draws = config.occlusionMinDraws,
         };
     }
 

@@ -1861,8 +1861,9 @@ namespace rasm
 
         // The view's visibility, one flag per instance row, is kept across frames and shared by both frame slots: the
         // GPU runs the frames in order. Rows start unseen, so a new instance is drawn late first. Without these
-        // buffers the view is only frustum culled, like a cube's faces: the Hi-Z build reads a 2D depth.
-        if (config.occlusionCulling && !ctx.getRenderTargetDesc(renderTarget).cube)
+        // buffers the view is only frustum culled, as every depth-only view is: a shadow map's hidden draws cost less than
+        // its Hi-Z and its second cull (P59).
+        if (config.occlusionCulling && !depthOnly)
         {
             bool created = true;
             for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
@@ -2257,7 +2258,7 @@ namespace rasm
         }
 
         // Without the Hi-Z pipeline it is still frustum culled.
-        if (culled && config.occlusionCulling && !gpuScene->hizPipeline.isValid())
+        if (culled && view.visibility.isValid() && !gpuScene->hizPipeline.isValid())
         {
             gpuScene->hizPipeline = createComputePipeline("hiz", readShaderFile(config, "passes/hiz.slang"), "hizMain");
             if (!gpuScene->hizPipeline.isValid())
@@ -2355,9 +2356,14 @@ namespace rasm
         }
 
         // Occlusion culling samples the pass's depth, which is in the bindless set from its creation
-        // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment.
+        // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment. Its cost is nearly the same for any
+        // scene, so a view with little to draw leaves it out.
         const uint32_t depthSlot = ctx.getBindlessTextureIndex(depthTexture);
-        if (culled && config.occlusionCulling && gpuScene->hizPipeline.isValid() && depthSlot != UINT32_MAX && view.visibility.isValid())
+        uint32_t meshletChunks = 0;
+        for (const DrawRun &run : drawList.runs)
+            meshletChunks += meshletDraws ? run.chunks : 0;
+        const bool worthCulling = drawCount + meshletChunks >= config.occlusionMinDraws;
+        if (culled && worthCulling && gpuScene->hizPipeline.isValid() && depthSlot != UINT32_MAX && view.visibility.isValid())
         {
             uint32_t texelCount = 0;
             const uint32_t levelCount = getHizLevelCount(width, height, texelCount);

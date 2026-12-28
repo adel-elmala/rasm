@@ -3162,7 +3162,8 @@ namespace
             .assetRoot = RASM_IMAGE_TESTS_ASSET_ROOT,
             .shaderDir = RASM_IMAGE_TESTS_SHADER_DIR,
             .cacheDir = options.cacheDir,
-            .shaderPack = options.shaderPack};
+            .shaderPack = options.shaderPack,
+            .occlusionMinDraws = 0}; // the tests' scenes are small, and occlusion culling is one of the things they test
         rasm::Engine engine(config);
         if (!engine.running())
             return false;

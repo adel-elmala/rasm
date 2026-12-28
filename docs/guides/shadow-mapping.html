@@ -864,7 +864,7 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
     <text x="20" y="350" class="small">Both offsets use the texel size 2 · w / (|row 0 of the matrix| · size); w is 1 in a cascade's orthographic box.</text>
     <text x="20" y="370" class="small">The graph stores each cascade's depth after its passes and moves it to SAMPLED before the Scene passes.</text>
   </svg>
-  <figcaption>Each cascade is a normal scene view, culled on the GPU with the cascade's box and by <a href="cascaded-shadows.html#casters">whose shadow can reach its slice</a>, with occlusion culling too when it is on. Pass names start with <code>Cascade</code> and the cascade's number, so the GPU timers and the graph dump tell the views apart. A cascade's view picks each caster's LOD from the shaded view's camera and size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
+  <figcaption>Each cascade is a normal scene view, culled on the GPU with the cascade's box and by <a href="cascaded-shadows.html#casters">whose shadow can reach its slice</a>. There is no occlusion culling in a shadow map: it would <a href="occlusion-culling.html#other-views">cost more than it saves</a>. Pass names start with <code>Cascade</code> and the cascade's number, so the GPU timers and the graph dump tell the views apart. A cascade's view picks each caster's LOD from the shaded view's camera and size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>

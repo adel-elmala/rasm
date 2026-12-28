@@ -670,7 +670,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 460" role="img" aria-label="The application creates a spot and a point light, calls addShadowPasses for each and passes the SceneShadows to addScenePasses. On the GPU, the spot light's passes, Spot Cull 1, Spot 1 and so on, draw one view into shadow_spot plus the light's index. The point light's passes, Face 0 Cull, Face 0 up to Face 5, draw six mirrored views without Hi-Z into the six layers of shadow_cube plus the light's index. The Scene passes read both maps through readDepth. In fragMain, sampleShadow runs per light: sampleShadowMap for a spot light, sampleShadowCube with getCubeFace for a point light. Both move the lookup with offsetLookup and filter with four gathers and getPcfWeights. The result goes to PBRInfo shadows, which shadePBR multiplies into each light with the cone.">
+  <svg viewBox="0 0 760 460" role="img" aria-label="The application creates a spot and a point light, calls addShadowPasses for each and passes the SceneShadows to addScenePasses. On the GPU, the spot light's passes, Spot Cull and Spot, draw one view into shadow_spot plus the light's index. The point light's passes, Face 0 Cull, Face 0 up to Face 5, draw six mirrored views into the six layers of shadow_cube plus the light's index. The Scene passes read both maps through readDepth. In fragMain, sampleShadow runs per light: sampleShadowMap for a spot light, sampleShadowCube with getCubeFace for a point light. Both move the lookup with offsetLookup and filter with four gathers and getPcfWeights. The result goes to PBRInfo shadows, which shadePBR multiplies into each light with the cone.">
     <text x="20" y="22" class="title t-cpu">application · once, when building the graph</text>
     <rect x="20" y="32" width="230" height="66" rx="6" class="cpu"/>
     <text x="135" y="52" class="mid mono">createLight(SPOT, ...,</text>
@@ -690,7 +690,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
     <text x="20" y="128" class="title t-gpu">GPU · every frame, in graph order</text>
 
     <rect x="20" y="140" width="210" height="74" rx="6" class="gpu"/>
-    <text x="125" y="162" class="mid mono">Spot i Cull 1, Spot i 1, …</text>
+    <text x="125" y="162" class="mid mono">Spot i Cull, Spot i</text>
     <text x="125" y="182" class="mid small">one view along the cone</text>
     <text x="125" y="200" class="mid small">fov 2 × outer, at most 160°</text>
     <line x1="230" y1="177" x2="268" y2="177" class="arrow gpu" marker-end="url(#ah-gpu)"/>
@@ -745,7 +745,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
     <text x="660" y="398" class="mid small">shadows[i] → shadePBR:</text>
     <text x="660" y="414" class="mid small">light × cone² × shadow</text>
   </svg>
-  <figcaption>The spot light's view uses occlusion culling when it is on (passes <samp>Spot 2 Cull 1</samp>, <samp>Spot 2 1</samp>, <samp>Spot 2 Hi-Z</samp>, <samp>Spot 2 Cull 2</samp>, <samp>Spot 2 2</samp> for light 2: the passes, like the targets, name the light, so two spot or point lights can be told apart). A cube face's passes are <samp>Cube 3 Face 0 Cull</samp> and <samp>Cube 3 Face 0</samp>, up to face 5. The cube's faces are only frustum culled, because the Hi-Z build reads a 2D depth. The render graph clears each face in its first pass. The barrier of a cube covers all six layers, so only the cube's first pass of the frame may drop its old contents (<code>AttachmentOps::firstWrite</code>); the later face passes keep the faces already drawn.</figcaption>
+  <figcaption>The spot light's passes are <samp>Spot 2 Cull</samp> and <samp>Spot 2</samp> for light 2: the passes, like the targets, name the light, so two spot or point lights can be told apart. A cube face's passes are <samp>Cube 3 Face 0 Cull</samp> and <samp>Cube 3 Face 0</samp>, up to face 5. Every map is only frustum culled: finding its hidden objects would <a href="occlusion-culling.html#other-views">cost more than drawing them</a>. The render graph clears each face in its first pass. The barrier of a cube covers all six layers, so only the cube's first pass of the frame may drop its old contents (<code>AttachmentOps::firstWrite</code>); the later face passes keep the faces already drawn.</figcaption>
 </figure>
 
 <h3>Where RASM follows this page, and where it differs</h3>

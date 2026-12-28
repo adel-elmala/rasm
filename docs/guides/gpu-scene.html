@@ -179,7 +179,7 @@
     <rect x="220" y="270" width="348" height="24" rx="4" class="mem"/><text x="394" y="287" class="mid small">one buffer, shared by both slots</text>
     <text x="584" y="286" class="small t-gpu">GPU: late countMain</text>
   </svg>
-  <figcaption>A table the CPU rewrites has one buffer per frame slot, so the CPU never writes a buffer the GPU still reads. The geometry table needs one copy: a row is written once, before any frame reads it. A cube target's views, and every view without <code>EngineConfig::occlusionCulling</code>, have no Hi-Z and no visibility buffer.</figcaption>
+  <figcaption>A table the CPU rewrites has one buffer per frame slot, so the CPU never writes a buffer the GPU still reads. The geometry table needs one copy: a row is written once, before any frame reads it. A depth-only view (a shadow map), and every view without <code>EngineConfig::occlusionCulling</code>, have no Hi-Z and no visibility buffer.</figcaption>
 </figure>
 
 <div class="table-wrap">

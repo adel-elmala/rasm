@@ -278,7 +278,8 @@ namespace rasm
         uint32_t     maxParticles            = 1u << 18; // the particle pool of every emitter, 32 B each, twice; made at the first emitter (16 MiB)
         bool         showStats               = false;
         float        fixedDeltaTime          = 0.0f;     // seconds per frame for the cameras, the UI and the stats' refresh; 0: the measured frame time
-        bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the scene passes; false keeps frustum culling only
+        bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the shaded views' scene passes; false keeps frustum culling only
+        uint32_t     occlusionMinDraws       = 1024;     // a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling: it would cost more than it saves
         bool         meshLods                = true;
         float        lodErrorPixels          = 1.0f;
         int32_t      forcedLod               = -1;
@@ -338,7 +339,8 @@ namespace rasm
         bool         cookedOnly              = false;
         bool         showStats               = false;
         float        fixedDeltaTime          = 0.0f;     // seconds per frame for the cameras, the UI and the stats' refresh; 0: the measured frame time
-        bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the scene passes; false keeps frustum culling only
+        bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the shaded views' scene passes; false keeps frustum culling only
+        uint32_t     occlusionMinDraws       = 1024;     // a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling: it would cost more than it saves
         bool         meshLods                = true;
         float        lodErrorPixels          = 1.0f;
         int32_t      forcedLod               = -1;
@@ -394,6 +396,7 @@ namespace rasm
             .showStats               = config.showStats,
             .fixedDeltaTime          = config.fixedDeltaTime,
             .occlusionCulling        = config.occlusionCulling,
+            .occlusionMinDraws       = config.occlusionMinDraws,
             .meshLods                = config.meshLods,
             .lodErrorPixels          = config.lodErrorPixels,
             .forcedLod               = config.forcedLod,
@@ -455,6 +458,7 @@ namespace rasm
             .showStats               = config.showStats,
             .fixedDeltaTime          = config.fixedDeltaTime,
             .occlusionCulling        = config.occlusionCulling,
+            .occlusionMinDraws       = config.occlusionMinDraws,
             .meshLods                = config.meshLods,
             .lodErrorPixels          = config.lodErrorPixels,
             .forcedLod               = config.forcedLod,
