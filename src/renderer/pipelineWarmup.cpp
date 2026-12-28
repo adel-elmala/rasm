@@ -189,13 +189,12 @@ namespace rasm
         addCompute(requests, "bloomFirstDownsample", bloom, "firstDownsampleMain");
         addCompute(requests, "bloomDownsample", bloom, "downsampleMain");
         addCompute(requests, "bloomUpsample", bloom, "upsampleMain");
-        if (caps.bufferInt64Atomics)
-        {
-            const std::string pointRaster = readShaderFile(config, "passes/pointRaster.slang");
-            addCompute(requests, "pointReset", pointRaster, "resetMain");
-            addCompute(requests, "pointClear", pointRaster, "clearMain");
-            addCompute(requests, "pointRaster", pointRaster, "rasterMain");
-        }
+        const std::string pointRaster = getShaderVariant(caps.bufferInt64Atomics ? "" : POINT_WORDS_DEFINE, readShaderFile(config, "passes/pointRaster.slang"));
+        addCompute(requests, "pointReset", pointRaster, "resetMain");
+        addCompute(requests, "pointClear", pointRaster, "clearMain");
+        addCompute(requests, "pointRaster", pointRaster, "rasterMain");
+        if (!caps.bufferInt64Atomics)
+            addCompute(requests, "pointCopy", pointRaster, "copyMain");
         // Last: what a debug view shows its pixels with, the Inspect pass of the RASM window, and the picks.
         const std::string glyphCull = readShaderFile(config, "passes/glyphCull.slang");
         addCompute(requests, "glyphReset", glyphCull, "resetMain");
@@ -235,10 +234,11 @@ namespace rasm
         config.occlusionCulling = true;
         config.ui = true;
         const bool wgsl = target == ShaderCompiler::Target::WGSL;
-        for (uint32_t variant = 0; variant < 4; ++variant)
+        // A GPU of the other targets may have no 64-bit atomics (an M1), and WGSL has none.
+        for (uint32_t variant = 0; variant < (wgsl ? 4u : 8u); ++variant)
         {
             const ShaderCaps caps = {.meshShaders = !wgsl,
-                                     .bufferInt64Atomics = !wgsl,
+                                     .bufferInt64Atomics = !wgsl && (variant & 4u) == 0,
                                      .independentBlend = true,
                                      .sampleRateShading = (variant & 1u) != 0,
                                      .encodedSwapchain = (variant & 2u) != 0,
@@ -282,8 +282,7 @@ namespace rasm
         addGraphics(requests, "grid", getShaderVariant(motionDefine, readShaderFile(config, "passes/grid.slang")), "vertMain", "fragMain");
         const std::string points = readShaderFile(config, "passes/points.slang");
         addGraphics(requests, "points", getShaderVariant(motionDefine + (multisampled ? "#define RASM_ALPHA_TO_COVERAGE 1\n" : ""), points), "vertMain", "fragMain");
-        if (caps.bufferInt64Atomics)
-            addGraphics(requests, "pointResolve", getShaderVariant(motionDefine, readShaderFile(config, "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
+        addGraphics(requests, "pointResolve", getShaderVariant(motionDefine + (caps.bufferInt64Atomics ? "" : POINT_WORDS_DEFINE), readShaderFile(config, "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
         const std::string particles = readShaderFile(config, "passes/particles.slang");
         // The weighted composite's variant follows the samples.
         if (caps.independentBlend)

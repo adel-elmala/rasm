@@ -176,7 +176,7 @@ namespace
         double time = 0.0;                   // the animation clock of every frame, in seconds
         glm::dvec3 origin = glm::dvec3(0.0); // the scene, its lights and the camera moved here by a translation
         rasm::MeshletPath meshlets = rasm::MeshletPath::OFF;
-        bool computePoints = true;               // small points by the compute rasterizer where the device has 64-bit atomics
+        bool computePoints = true;               // small points by the compute rasterizer
         uint32_t threshold = 3;                  // a channel differs when it is off by more than this (0-255)
         double fraction = 0.001;                 // the test fails when more of the pixels than this differ
         bool views = false;                      // drawn by Engine::render with the content's views instead of a graph
@@ -2831,11 +2831,7 @@ namespace
         // then draws them whole, the same pixels.
         const bool meshletsDraw = engine.getRenderContext().hasIndirectDrawCount() || (test.meshlets == rasm::MeshletPath::MESH_SHADERS && engine.getRenderContext().hasMeshShaders());
         engine.setMeshletPath(meshletsDraw ? test.meshlets : rasm::MeshletPath::OFF);
-        // Asked only on a change and where the device has 64-bit atomics, as asking warns where it has none: a device
-        // without them draws every point by triangles, which take the same pixels (points_triangles).
-        const bool computePoints = test.computePoints && engine.getRenderContext().hasBufferInt64Atomics();
-        if (engine.getComputePoints() != computePoints)
-            engine.setComputePoints(computePoints);
+        engine.setComputePoints(test.computePoints);
 
         // A views test draws through Engine::render: the view texture first, then the split screen, the map, and the
         // security camera in the second window. With viewShadows the perspective views draw the sun's shadow: the split

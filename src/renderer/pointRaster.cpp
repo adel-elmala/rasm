@@ -13,6 +13,13 @@
 
 namespace rasm
 {
+    namespace
+    {
+        // Two words before the pixels: the rect that copyMain leaves for the resolve on a GPU without 64-bit atomics. Must
+        // match POINT_RASTER_RECT_WORDS in shaders/passes/pointRaster.slang.
+        constexpr uint64_t POINT_RASTER_RECT_WORDS = 2;
+    }
+
     // A batch per POINT_BATCH_POINTS points of each chunk of the run, up to the raster dispatch's group limit; past it a
     // chunk goes to the triangles (appendPointBatches in shaders/lib/points.slang).
     uint32_t getPointBatchCapacity(uint32_t chunks)
@@ -20,20 +27,25 @@ namespace rasm
         return static_cast<uint32_t>(std::min(static_cast<uint64_t>(chunks) * gfx::POINT_BATCHES_PER_CHUNK, static_cast<uint64_t>(gfx::POINT_MAX_BATCHES)));
     }
 
-    // The header, the batches (a uint2 each) and a 64-bit word per pixel, which the batches' size keeps 8-byte aligned.
+    // The header, the batches (a uint2 each), the rect and a 64-bit word per pixel, which the batches' size keeps 8-byte aligned.
     PointRasterLayout getPointRasterLayout(uint32_t batchCapacity, uint32_t width, uint32_t height)
     {
         PointRasterLayout layout;
         layout.batches = sizeof(gfx::PointRasterHeader);
         layout.pixels = layout.batches + static_cast<uint64_t>(batchCapacity) * 2 * sizeof(uint32_t);
-        layout.size = layout.pixels + static_cast<uint64_t>(width) * height * sizeof(uint64_t);
+        layout.size = layout.pixels + (POINT_RASTER_RECT_WORDS + static_cast<uint64_t>(width) * height) * sizeof(uint64_t);
         return layout;
+    }
+
+    // On a GPU without 64-bit atomics, what the culls and the raster write with atomics: the header, then two words a
+    // pixel.
+    uint64_t getPointAtomicsBytes(uint32_t width, uint32_t height)
+    {
+        return sizeof(gfx::PointRasterHeader) + static_cast<uint64_t>(width) * height * 2 * sizeof(uint32_t);
     }
 
     void Renderer::setComputePoints(bool on)
     {
-        if (on && !ctx.hasBufferInt64Atomics())
-            spdlog::warn("setComputePoints: this device has no 64-bit buffer atomics (Vulkan: shaderBufferInt64Atomics; D3D12: AtomicInt64OnDescriptorHeapResourceSupported; Metal: the Apple9 GPU family, M3 or later); every point is drawn by triangles.");
         config.computePoints = on;
     }
 
@@ -43,8 +55,9 @@ namespace rasm
     }
 
     // Whether this frame's culls send the view's small points to the compute path, and the buffer they write. A shaded,
-    // culled view with a point run, no debug view (it shows the triangles' overdraw and the like) and the buffers, which
-    // createSceneView made where the GPU has the atomics. A shader error retries every frame, as the other pipelines'.
+    // culled view with a point run, no debug view (it shows the triangles' overdraw and the like) and the buffers of
+    // createSceneView. A GPU without 64-bit atomics (WebGPU, M1 and M2) runs the raster twice, for two words a pixel, and
+    // copies them for the resolve (shaders/passes/pointRaster.slang). A shader error retries every frame, as the other pipelines'.
     void Renderer::preparePointRaster(uint32_t viewIndex, gfx::SceneData &sceneData)
     {
         SceneView &view = gpuScene->views[viewIndex];
@@ -54,16 +67,19 @@ namespace rasm
         if (!config.computePoints || view.depthOnly || !culled || view.debugView != DebugView::NONE || sceneData.pointRun == gfx::MAX_DRAW_RUNS || !view.pointRaster[frame].isValid())
             return;
 
-        if (!gpuScene->pointResetPipeline.isValid() || !gpuScene->pointClearPipeline.isValid() || !gpuScene->pointRasterPipeline.isValid())
+        const bool words = !ctx.hasBufferInt64Atomics();
+        if (!gpuScene->pointResetPipeline.isValid() || !gpuScene->pointClearPipeline.isValid() || !gpuScene->pointRasterPipeline.isValid() || (words && !gpuScene->pointCopyPipeline.isValid()))
         {
-            const std::string source = readShaderFile(config, "passes/pointRaster.slang");
+            const std::string source = getShaderVariant(words ? POINT_WORDS_DEFINE : "", readShaderFile(config, "passes/pointRaster.slang"));
             if (!gpuScene->pointResetPipeline.isValid())
                 gpuScene->pointResetPipeline = createComputePipeline("pointReset", source, "resetMain");
             if (!gpuScene->pointClearPipeline.isValid())
                 gpuScene->pointClearPipeline = createComputePipeline("pointClear", source, "clearMain");
             if (!gpuScene->pointRasterPipeline.isValid())
                 gpuScene->pointRasterPipeline = createComputePipeline("pointRaster", source, "rasterMain");
-            if (!gpuScene->pointResetPipeline.isValid() || !gpuScene->pointClearPipeline.isValid() || !gpuScene->pointRasterPipeline.isValid())
+            if (words && !gpuScene->pointCopyPipeline.isValid())
+                gpuScene->pointCopyPipeline = createComputePipeline("pointCopy", source, "copyMain");
+            if (!gpuScene->pointResetPipeline.isValid() || !gpuScene->pointClearPipeline.isValid() || !gpuScene->pointRasterPipeline.isValid() || (words && !gpuScene->pointCopyPipeline.isValid()))
             {
                 spdlog::error("Failed to create the point raster pipelines; every point is drawn by triangles.");
                 return;
@@ -72,7 +88,7 @@ namespace rasm
         PipelineHandle &resolvePipeline = getShadedPipelines(*gpuScene, ctx, view).pointResolvePipeline;
         if (!resolvePipeline.isValid())
         {
-            resolvePipeline = createScenePipeline("pointResolve", "passes/pointRaster.slang", getMotionDefine(ctx, view), view.renderTarget, "resolveVert", "resolveFrag", BlendMode::NONE, true);
+            resolvePipeline = createScenePipeline("pointResolve", "passes/pointRaster.slang", getMotionDefine(ctx, view) + std::string(words ? POINT_WORDS_DEFINE : ""), view.renderTarget, "resolveVert", "resolveFrag", BlendMode::NONE, true);
             if (!resolvePipeline.isValid())
             {
                 spdlog::error("Failed to create the point resolve pipeline; every point is drawn by triangles.");
@@ -99,9 +115,26 @@ namespace rasm
             view.pointRasterBytes[frame] = layout.size;
             view.pointRasterStarted[frame] = false;
         }
+        const uint64_t atomicBytes = words ? getPointAtomicsBytes(sceneData.viewportWidth, sceneData.viewportHeight) : 0;
+        if (view.pointAtomicBytes[frame] < atomicBytes)
+        {
+            if (atomicBytes >= gpuScene->pointAtomicsLimit)
+                return;
+            if (view.pointAtomics[frame].isValid())
+                ctx.destroyBuffer(view.pointAtomics[frame]);
+            view.pointAtomics[frame] = ctx.createBuffer({.name = "Point Raster Atomics", .usage = BufferUsage::INDIRECT, .size = atomicBytes, .gpuAtomics = true});
+            view.pointAtomicBytes[frame] = view.pointAtomics[frame].isValid() ? atomicBytes : 0;
+            view.pointRasterStarted[frame] = false;
+            if (!view.pointAtomics[frame].isValid())
+            {
+                gpuScene->pointAtomicsLimit = atomicBytes;
+                spdlog::warn("No room for {} bytes of point raster atomics; views of this size draw every point by triangles.", atomicBytes);
+                return;
+            }
+        }
         view.pointBatchCapacity[frame] = capacity;
         const uint64_t address = ctx.getGpuReference(view.pointRaster[frame]);
-        sceneData.pointRasterPtr = address;
+        sceneData.pointRasterPtr = words ? ctx.getGpuReference(view.pointAtomics[frame]) : address;
         sceneData.pointBatchesPtr = address + layout.batches;
         sceneData.pointPixelsPtr = address + layout.pixels;
         sceneData.pointBatchCapacity = capacity;
@@ -126,8 +159,9 @@ namespace rasm
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
     }
 
-    // After the view's last cull, which wrote the batches: the pixels cleared, then every batch's points written. Both
-    // dispatches are indirect, so a frame with no chunk on the compute path runs no group.
+    // After the view's last cull, which wrote the batches: the pixels cleared, then every batch's points written; without
+    // 64-bit atomics twice, the nearest depths and then their points, and the pixels copied to where the resolve reads
+    // them. Every dispatch is indirect, so a frame with no chunk on the compute path runs no group.
     void Renderer::recordPointRaster(uint32_t viewIndex)
     {
         const SceneView &view = gpuScene->views[viewIndex];
@@ -135,16 +169,33 @@ namespace rasm
             return;
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
-        const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex)};
+        gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex)};
+        const BufferHandle header = view.pointAtomics[frame].isValid() ? view.pointAtomics[frame] : view.pointRaster[frame];
+        // Tier B binds the textures a pass samples: the points' colormaps.
+        if (ctx.bindsPassTextures())
+        {
+            const std::vector<TextureHandle> &textures = gpuScene->drawLists[view.scene.index].passTextures;
+            ctx.addPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
+        }
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
         ctx.bindPipeline(commandBuffer, gpuScene->pointClearPipeline);
         ctx.pushConstants(commandBuffer, gpuScene->pointClearPipeline, &pushConstants, sizeof(pushConstants), 0);
-        ctx.dispatchIndirect(commandBuffer, view.pointRaster[frame], offsetof(gfx::PointRasterHeader, clearGroups));
+        ctx.dispatchIndirect(commandBuffer, header, offsetof(gfx::PointRasterHeader, clearGroups));
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
         ctx.bindPipeline(commandBuffer, gpuScene->pointRasterPipeline);
         ctx.bindTextures(commandBuffer, gpuScene->pointRasterPipeline);
         ctx.pushConstants(commandBuffer, gpuScene->pointRasterPipeline, &pushConstants, sizeof(pushConstants), 0);
-        ctx.dispatchIndirect(commandBuffer, view.pointRaster[frame], offsetof(gfx::PointRasterHeader, rasterGroups));
+        ctx.dispatchIndirect(commandBuffer, header, offsetof(gfx::PointRasterHeader, rasterGroups));
+        if (!view.pointAtomics[frame].isValid())
+            return;
+        pushConstants.argument = 1;
+        ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+        ctx.pushConstants(commandBuffer, gpuScene->pointRasterPipeline, &pushConstants, sizeof(pushConstants), 0);
+        ctx.dispatchIndirect(commandBuffer, header, offsetof(gfx::PointRasterHeader, rasterGroups));
+        ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+        ctx.bindPipeline(commandBuffer, gpuScene->pointCopyPipeline);
+        ctx.pushConstants(commandBuffer, gpuScene->pointCopyPipeline, &pushConstants, sizeof(pushConstants), 0);
+        ctx.dispatchIndirect(commandBuffer, header, offsetof(gfx::PointRasterHeader, clearGroups));
     }
 
     // In the view's last draw pass, before the sky: a quad over the rect the compute path's chunks reach, which writes
