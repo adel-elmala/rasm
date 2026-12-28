@@ -799,7 +799,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
   <ul>
     <li><code>Vertex</code>, <code>gfx::VertexFull</code> and the Slang <code>VertexFull</code> have the same 64 bytes. A change to one changes all three and the <code>static_assert</code>s (see <a href="struct-layout.html#in-rasm">struct layout</a>).</li>
     <li><code>vertMain</code> adds the draw's <code>vertexOffset</code> to <code>SV_VertexID</code>. Removing it makes every mesh read the first mesh's vertices.</li>
-    <li>Every vertex shader of a scene draw reads through <code>getVertex</code>, so a skinned or morphed sub-mesh is drawn posed in every view.</li>
+    <li>Every vertex shader of a scene draw reads through <code>getVertex</code>, or for a shadow map through <code>getCasterVertex</code>, which picks the same vertex and loads its position alone, so a skinned or morphed sub-mesh is drawn posed in every view.</li>
     <li>Indices are local to their sub-mesh. Every LOD of a sub-mesh uses the same <code>vertexOffset</code>, and its colors are indexed by the same local index.</li>
     <li>Keep the vertex at 64 bytes. An attribute that not every mesh has is a stream with an offset in <code>GeometryData</code>, not a field in <code>Vertex</code>.</li>
     <li>The index buffer is bound as <code>U32_UINT</code>. 16-bit indices would need a second index buffer and their own draws.</li>
