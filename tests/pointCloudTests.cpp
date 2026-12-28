@@ -180,7 +180,7 @@ TEST_CASE("a point cloud chunk of one point, or of points in a plane, has steps 
 }
 
 // The compute path's buffer: the header, a batch for each 1024 points a chunk may draw (up to the dispatch's group
-// limit), then a 64-bit word per pixel, 8-byte aligned for the atomics.
+// limit), then the rect (two words) and a 64-bit word per pixel, 8-byte aligned for the atomics.
 TEST_CASE("a view's point raster buffer holds every batch and an aligned word per pixel")
 {
     CHECK(rasm::getPointBatchCapacity(0) == 0);
@@ -192,5 +192,5 @@ TEST_CASE("a view's point raster buffer holds every batch and an aligned word pe
     CHECK(layout.batches == sizeof(rasm::gfx::PointRasterHeader));
     CHECK(layout.pixels == layout.batches + uint64_t(rasm::gfx::POINT_MAX_BATCHES) * 8);
     CHECK(layout.pixels % 8 == 0);
-    CHECK(layout.size == layout.pixels + uint64_t(1921) * 1081 * 8);
+    CHECK(layout.size == layout.pixels + (2 + uint64_t(1921) * 1081) * 8);
 }

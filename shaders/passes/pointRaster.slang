@@ -21,32 +21,89 @@
 
 static const uint   POINT_RASTER_GROUP_SIZE = 256;
 
+// A pixel's word: depth << 32 | instance row << 16 | point. On a GPU without 64-bit atomics (RASM_POINT_WORDS: WebGPU, an
+// M1 or an M2) it is two words, x the point's and y the depth's, and the raster runs twice: the first dispatch keeps each
+// pixel's nearest depth, the second the last of the points at that depth, which is what the 64-bit max keeps. They are
+// written in a buffer of atomics, at pointRasterPtr after the header, whose words WGSL reaches only with atomics and only
+// from a compute shader. So copyMain leaves the pixels where the resolve reads them, at pointPixelsPtr after two words of
+// the rect: its min and its max.
+#if defined(RASM_POINT_WORDS)
+#define STORE_RASTER_FIELD(header, field, offset, value)        { uint seen = 0; atomicExchange(getWords(header), (offset) / 4, value, seen); }
+
+typealias PointWord = uint2;
+
+static const PointWord  NO_POINT                = PointWord(0);
+static const uint       POINT_RASTER_RECT_WORDS = 2;    // Must match POINT_RASTER_RECT_WORDS in pointRaster.cpp.
+
+uint getWordDepth(PointWord word)                       { return word.y; }
+uint getWordPoint(PointWord word)                       { return word.x; }
+PointWord getNearest(PointWord a, PointWord b)          { return a.y > b.y || (a.y == b.y && a.x > b.x) ? a : b; }
+
+// The first of a pixel's two words in the buffer of atomics, its depth's; its point's follows.
+uint getAtomicPixel(uint pixel)                         { return sizeof(PointRasterHeader) / 4 + 2 * pixel; }
+
+PointWord loadPixel(GpuPtr<SceneData> scene, uint pixel) { return getWordPairs((*scene).pointPixelsPtr)[POINT_RASTER_RECT_WORDS + pixel]; }
+#else
+#define STORE_RASTER_FIELD(header, field, offset, value)        storeField(header, field, offset, value)
+
+typealias PointWord = uint64_t;
+
+static const PointWord  NO_POINT                = 0;
+
+uint getWordDepth(PointWord word)                       { return uint(word >> 32); }
+uint getWordPoint(PointWord word)                       { return uint(word); }
+PointWord getNearest(PointWord a, PointWord b)          { return max(a, b); }
+PointWord loadPixel(GpuPtr<SceneData> scene, uint pixel) { return (*scene).pointPixelsPtr[pixel]; }
+#endif
+
+// The rect of pixels the frame's batches can reach, its min and its max: an empty one, its min past its max, with none.
+uint4 loadRasterRect(GpuPtr<SceneData> scene)
+{
+    return uint4(LOAD_RASTER_FIELD(scene, rectMinX, POINT_RASTER_RECT_MIN_X_OFFSET), LOAD_RASTER_FIELD(scene, rectMinY, POINT_RASTER_RECT_MIN_Y_OFFSET),
+                 LOAD_RASTER_FIELD(scene, rectMaxX, POINT_RASTER_RECT_MAX_X_OFFSET), LOAD_RASTER_FIELD(scene, rectMaxY, POINT_RASTER_RECT_MAX_Y_OFFSET));
+}
+
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void resetMain()
 {
-    GpuPtr<PointRasterHeader> header       = (*pc.scene).pointRasterPtr;
+    GpuPtr<SceneData> scene    = pc.scene;
+    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
     // The slot's last frame, when there was one (pc.argument): whether its chunks of small points were dense together.
-    uint2 low           = uint2((*header).smallMinX, (*header).smallMinY);
-    uint2 high          = uint2((*header).smallMaxX, (*header).smallMaxY);
+    uint2 low           = uint2(LOAD_RASTER_FIELD(scene, smallMinX, POINT_RASTER_SMALL_MIN_X_OFFSET), LOAD_RASTER_FIELD(scene, smallMinY, POINT_RASTER_SMALL_MIN_Y_OFFSET));
+    uint2 high          = uint2(LOAD_RASTER_FIELD(scene, smallMaxX, POINT_RASTER_SMALL_MAX_X_OFFSET), LOAD_RASTER_FIELD(scene, smallMaxY, POINT_RASTER_SMALL_MAX_Y_OFFSET));
     bool dense          = pc.argument != 0 && all(low <= high) &&
-                          float((*header).smallPoints) >= POINT_RASTER_MIN_DENSITY * float(high.x - low.x + 1) * float(high.y - low.y + 1);
-    storeField(header, rasterGroups, POINT_RASTER_GROUPS_OFFSET, 0);
-    storeField(header, rasterY, POINT_RASTER_Y_OFFSET, 1);
-    storeField(header, rasterZ, POINT_RASTER_Z_OFFSET, 1);
-    storeField(header, clearGroups, POINT_RASTER_CLEAR_GROUPS_OFFSET, 0);
-    storeField(header, clearY, POINT_RASTER_CLEAR_Y_OFFSET, 1);
-    storeField(header, clearZ, POINT_RASTER_CLEAR_Z_OFFSET, 1);
-    storeField(header, rectMinX, POINT_RASTER_RECT_MIN_X_OFFSET, 0xFFFFFFFF);
-    storeField(header, rectMinY, POINT_RASTER_RECT_MIN_Y_OFFSET, 0xFFFFFFFF);
-    storeField(header, rectMaxX, POINT_RASTER_RECT_MAX_X_OFFSET, 0);
-    storeField(header, rectMaxY, POINT_RASTER_RECT_MAX_Y_OFFSET, 0);
-    storeField(header, smallPoints, POINT_RASTER_SMALL_POINTS_OFFSET, 0);
-    storeField(header, smallMinX, POINT_RASTER_SMALL_MIN_X_OFFSET, 0xFFFFFFFF);
-    storeField(header, smallMinY, POINT_RASTER_SMALL_MIN_Y_OFFSET, 0xFFFFFFFF);
-    storeField(header, smallMaxX, POINT_RASTER_SMALL_MAX_X_OFFSET, 0);
-    storeField(header, smallMaxY, POINT_RASTER_SMALL_MAX_Y_OFFSET, 0);
-    storeField(header, dense, POINT_RASTER_DENSE_OFFSET, dense ? 1 : 0);
+                          float(LOAD_RASTER_FIELD(scene, smallPoints, POINT_RASTER_SMALL_POINTS_OFFSET)) >= POINT_RASTER_MIN_DENSITY * float(high.x - low.x + 1) * float(high.y - low.y + 1);
+    STORE_RASTER_FIELD(header, rasterGroups, POINT_RASTER_GROUPS_OFFSET, 0);
+    STORE_RASTER_FIELD(header, rasterY, POINT_RASTER_Y_OFFSET, 1);
+    STORE_RASTER_FIELD(header, rasterZ, POINT_RASTER_Z_OFFSET, 1);
+    STORE_RASTER_FIELD(header, clearGroups, POINT_RASTER_CLEAR_GROUPS_OFFSET, 0);
+    STORE_RASTER_FIELD(header, clearY, POINT_RASTER_CLEAR_Y_OFFSET, 1);
+    STORE_RASTER_FIELD(header, clearZ, POINT_RASTER_CLEAR_Z_OFFSET, 1);
+    STORE_RASTER_FIELD(header, rectMinX, POINT_RASTER_RECT_MIN_X_OFFSET, 0xFFFFFFFF);
+    STORE_RASTER_FIELD(header, rectMinY, POINT_RASTER_RECT_MIN_Y_OFFSET, 0xFFFFFFFF);
+    STORE_RASTER_FIELD(header, rectMaxX, POINT_RASTER_RECT_MAX_X_OFFSET, 0);
+    STORE_RASTER_FIELD(header, rectMaxY, POINT_RASTER_RECT_MAX_Y_OFFSET, 0);
+    STORE_RASTER_FIELD(header, smallPoints, POINT_RASTER_SMALL_POINTS_OFFSET, 0);
+    STORE_RASTER_FIELD(header, smallMinX, POINT_RASTER_SMALL_MIN_X_OFFSET, 0xFFFFFFFF);
+    STORE_RASTER_FIELD(header, smallMinY, POINT_RASTER_SMALL_MIN_Y_OFFSET, 0xFFFFFFFF);
+    STORE_RASTER_FIELD(header, smallMaxX, POINT_RASTER_SMALL_MAX_X_OFFSET, 0);
+    STORE_RASTER_FIELD(header, smallMaxY, POINT_RASTER_SMALL_MAX_Y_OFFSET, 0);
+    STORE_RASTER_FIELD(header, dense, POINT_RASTER_DENSE_OFFSET, dense ? 1 : 0);
+#if defined(RASM_POINT_WORDS)
+    // Empty until copyMain runs, which it does not in a frame with no batch.
+    getWordPairs((*scene).pointPixelsPtr)[0] = uint2(0xFFFFFFFF);
+    getWordPairs((*scene).pointPixelsPtr)[1] = uint2(0);
+#endif
+}
+
+// The pixels of the rect in rows: its count, and the pixel of an index of them.
+uint getRectPixels(uint4 rect)                                  { return (rect.z - rect.x + 1) * (rect.w - rect.y + 1); }
+
+uint getRectPixel(GpuPtr<SceneData> scene, uint4 rect, uint index)
+{
+    uint width          = rect.z - rect.x + 1;
+    return (rect.y + index / width) * (*scene).viewportWidth + rect.x + index % width;
 }
 
 // The rect's words to 0: no point, as depth 0 is the far plane at infinity. Each thread a pixel of the rect or more;
@@ -56,14 +113,46 @@ void resetMain()
 void clearMain(uint3 threadId : SV_DispatchThreadID)
 {
     GpuPtr<SceneData> scene    = pc.scene;
-    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
-    uint2 low           = uint2((*header).rectMinX, (*header).rectMinY);
-    uint width          = (*header).rectMaxX - low.x + 1;
-    uint pixels         = width * ((*header).rectMaxY - low.y + 1);
-    uint stride         = (*header).clearGroups * POINT_CLEAR_GROUP_SIZE;
+    uint4 rect          = loadRasterRect(scene);
+    uint pixels         = getRectPixels(rect);
+    uint stride         = LOAD_RASTER_FIELD(scene, clearGroups, POINT_RASTER_CLEAR_GROUPS_OFFSET) * POINT_CLEAR_GROUP_SIZE;
     for (uint i = threadId.x; i < pixels; i += stride)
-        (*scene).pointPixelsPtr[(low.y + i / width) * (*scene).viewportWidth + low.x + i % width] = 0;
+    {
+#if defined(RASM_POINT_WORDS)
+        uint word       = getAtomicPixel(getRectPixel(scene, rect, i));
+        uint seen       = 0;
+        atomicExchange(getWords((*scene).pointRasterPtr), word, 0, seen);
+        atomicExchange(getWords((*scene).pointRasterPtr), word + 1, 0, seen);
+#else
+        (*scene).pointPixelsPtr[getRectPixel(scene, rect, i)] = 0;
+#endif
+    }
 }
+
+#if defined(RASM_POINT_WORDS)
+// After the two raster dispatches: the rect and its pixels for the resolve.
+[shader("compute")]
+[numthreads(POINT_CLEAR_GROUP_SIZE, 1, 1)]
+void copyMain(uint3 threadId : SV_DispatchThreadID)
+{
+    GpuPtr<SceneData> scene    = pc.scene;
+    uint4 rect          = loadRasterRect(scene);
+    uint pixels         = getRectPixels(rect);
+    uint stride         = LOAD_RASTER_FIELD(scene, clearGroups, POINT_RASTER_CLEAR_GROUPS_OFFSET) * POINT_CLEAR_GROUP_SIZE;
+    if (threadId.x == 0)
+    {
+        getWordPairs((*scene).pointPixelsPtr)[0] = rect.xy;
+        getWordPairs((*scene).pointPixelsPtr)[1] = rect.zw;
+    }
+    for (uint i = threadId.x; i < pixels; i += stride)
+    {
+        uint pixel      = getRectPixel(scene, rect, i);
+        uint word       = getAtomicPixel(pixel);
+        uint depthBits  = atomicLoad(getWords((*scene).pointRasterPtr), word);
+        getWordPairs((*scene).pointPixelsPtr)[POINT_RASTER_RECT_WORDS + pixel] = PointWord(atomicLoad(getWords((*scene).pointRasterPtr), word + 1), depthBits);
+    }
+}
+#endif
 
 // The pixels of a point's shape (getPointShape), as the triangle path's fragment test takes them: those whose centre
 // is within half its diameter of the point's centre, edges included, per axis for a square and by distance for a round
@@ -117,7 +206,16 @@ void rasterPoint(GpuPtr<SceneData> scene, float4 viewPosition, float diameter, f
             }
             // No read first to skip a losing point's atomic: the atomic returns nothing, so the thread does not wait
             // for it, and a read that it waits on cost more (measured, RTX 3060).
+#if defined(RASM_POINT_WORDS)
+            // One pipeline for both dispatches (pc.argument), so a point's depth has the same bits in both.
+            uint word       = getAtomicPixel(uint(y) * (*scene).viewportWidth + uint(x));
+            if (pc.argument == 0)
+                atomicMax(getWords((*scene).pointRasterPtr), word, bits);
+            else if (atomicLoad(getWords((*scene).pointRasterPtr), word) == bits)
+                atomicMax(getWords((*scene).pointRasterPtr), word + 1, id);
+#else
             atomicMax((*scene).pointPixelsPtr, uint(y) * (*scene).viewportWidth + uint(x), uint64_t(bits) << 32 | uint64_t(id));
+#endif
         }
     }
 }
@@ -165,6 +263,16 @@ void rasterMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     }
 }
 
+// The same rect in the resolve's stages.
+uint4 loadResolveRect(GpuPtr<SceneData> scene)
+{
+#if defined(RASM_POINT_WORDS)
+    return uint4(getWordPairs((*scene).pointPixelsPtr)[0], getWordPairs((*scene).pointPixelsPtr)[1]);
+#else
+    return loadRasterRect(scene);
+#endif
+}
+
 struct ResolveVertex
 {
     float4 position     : SV_POSITION;
@@ -175,13 +283,13 @@ struct ResolveVertex
 ResolveVertex resolveVert(uint vertexID : SV_VertexID)
 {
     GpuPtr<SceneData> scene    = pc.scene;
-    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
-    float2 low          = float2((*header).rectMinX, (*header).rectMinY);
-    float2 high         = float2((*header).rectMaxX, (*header).rectMaxY) + 1.0;
+    uint4 rect          = loadResolveRect(scene);
+    float2 low          = float2(rect.xy);
+    float2 high         = float2(rect.zw) + 1.0;
     // The quad's corners 0, 1, 2 and 2, 1, 3, in pixels, then to clip space (y up).
     uint corner         = vertexID < 3 ? vertexID : (vertexID == 3 ? 2 : (vertexID == 4 ? 1 : 3));
     float2 pixel        = float2((corner & 1) != 0 ? high.x : low.x, (corner & 2) != 0 ? high.y : low.y);
-    if ((*header).rectMinX > (*header).rectMaxX)
+    if (rect.x > rect.z)
         pixel           = float2(0.0);
     float2 size         = float2((*scene).viewportWidth, (*scene).viewportHeight);
     ResolveVertex output;
@@ -208,12 +316,11 @@ struct ResolveOutput
 static const uint   POINT_FILL_MIN_NEIGHBOURS   = 6;
 static const float  POINT_FILL_DEPTH_TOLERANCE  = 0.05;
 
-uint64_t getHoleFill(GpuPtr<SceneData> scene, uint2 pixel)
+PointWord getHoleFill(GpuPtr<SceneData> scene, uint4 rect, uint2 pixel)
 {
-    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
-    int2 low                = int2((*header).rectMinX, (*header).rectMinY);
-    int2 high               = int2((*header).rectMaxX, (*header).rectMaxY);
-    uint64_t nearest        = 0;
+    int2 low                = int2(rect.xy);
+    int2 high               = int2(rect.zw);
+    PointWord nearest       = NO_POINT;
     float farthest          = 2.0;
     uint filled             = 0;
     for (int dy = -1; dy <= 1; ++dy)
@@ -223,18 +330,18 @@ uint64_t getHoleFill(GpuPtr<SceneData> scene, uint2 pixel)
             int2 neighbour  = int2(pixel) + int2(dx, dy);
             if ((dx == 0 && dy == 0) || any(neighbour < low) || any(neighbour > high))
                 continue;
-            uint64_t word   = (*scene).pointPixelsPtr[uint(neighbour.y) * (*scene).viewportWidth + uint(neighbour.x)];
-            uint depthBits  = uint(word >> 32);
+            PointWord word  = loadPixel(scene, uint(neighbour.y) * (*scene).viewportWidth + uint(neighbour.x));
+            uint depthBits  = getWordDepth(word);
             if (depthBits == 0)
                 continue;
             ++filled;
-            nearest         = max(nearest, word);
+            nearest         = getNearest(nearest, word);
             farthest        = min(farthest, asfloat(depthBits));
         }
     }
-    float depth             = asfloat(uint(nearest >> 32));
-    bool thinned            = (uint(nearest >> 32) & 1) != 0;
-    return thinned && filled >= POINT_FILL_MIN_NEIGHBOURS && farthest >= depth * (1.0 - POINT_FILL_DEPTH_TOLERANCE) ? nearest : 0;
+    float depth             = asfloat(getWordDepth(nearest));
+    bool thinned            = (getWordDepth(nearest) & 1) != 0;
+    return thinned && filled >= POINT_FILL_MIN_NEIGHBOURS && farthest >= depth * (1.0 - POINT_FILL_DEPTH_TOLERANCE) ? nearest : NO_POINT;
 }
 
 // The pixel's point, with its color and the motion of its centre as the triangle path gives them, at the depth the
@@ -244,15 +351,17 @@ uint64_t getHoleFill(GpuPtr<SceneData> scene, uint2 pixel)
 ResolveOutput resolveFrag(ResolveVertex input)
 {
     GpuPtr<SceneData> scene        = pc.scene;
-    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
+    uint4 rect              = loadResolveRect(scene);
     uint2 pixel             = uint2(input.position.xy);
     // A helper lane of a quad on the rect's edge can lie outside it, where the words were not cleared this frame (and
     // past the last row, outside the buffer): it reads no word.
-    bool inside             = all(pixel >= uint2((*header).rectMinX, (*header).rectMinY)) && all(pixel <= uint2((*header).rectMaxX, (*header).rectMaxY));
-    uint64_t word           = inside ? (*scene).pointPixelsPtr[pixel.y * (*scene).viewportWidth + pixel.x] : 0;
-    if (inside && (word >> 32) == 0)
-        word                = getHoleFill(scene, pixel);
-    uint depthBits          = uint(word >> 32);
+    bool inside             = all(pixel >= rect.xy) && all(pixel <= rect.zw);
+    PointWord word          = NO_POINT;
+    if (inside)
+        word                = loadPixel(scene, pixel.y * (*scene).viewportWidth + pixel.x);
+    if (inside && getWordDepth(word) == 0)
+        word                = getHoleFill(scene, rect, pixel);
+    uint depthBits          = getWordDepth(word);
     // discard demotes the lane to a helper, which runs on: without the return it would read the point of instance row
     // 0 (id 0), which may be no point chunk, and follow its words out of the point buffer (B39).
     if (depthBits == 0)
@@ -260,7 +369,7 @@ ResolveOutput resolveFrag(ResolveVertex input)
         discard;
         return (ResolveOutput)0;
     }
-    uint id                 = uint(word);
+    uint id                 = getWordPoint(word);
     GpuPtr<InstanceData> instance  = (*scene).instancesPtr + (id >> 16);
     uint point              = id & 0xFFFF;
     uint base               = uint((*scene).geometryPtr[(*instance).geometryIndex].vertexOffset);

@@ -60,6 +60,8 @@ __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> resu
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { p.bits + uint64_t(int64_t(count) * sizeof(T)) }; return result; }
 __generic<T> bool isNull(GpuPtr<T> p)                           { return p.bits == 0; }
 __generic<T> bool notNull(GpuPtr<T> p)                          { return p.bits != 0; }
+__generic<T> GpuPtr<uint> getWords(GpuPtr<T> p)                 { GpuPtr<uint> words = { p.bits }; return words; }
+__generic<T> GpuPtr<uint2> getWordPairs(GpuPtr<T> p)            { GpuPtr<uint2> pairs = { p.bits }; return pairs; }
 
 uint getWordOffset(GpuPtr<uint> p, uint index)
 {
@@ -206,6 +208,8 @@ __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> resu
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { p.bits + uint64_t(int64_t(count) * sizeof(T)) }; return result; }
 __generic<T> bool isNull(GpuPtr<T> p)                           { return p.bits == 0; }
 __generic<T> bool notNull(GpuPtr<T> p)                          { return p.bits != 0; }
+__generic<T> GpuPtr<uint> getWords(GpuPtr<T> p)                 { GpuPtr<uint> words = { p.bits }; return words; }
+__generic<T> GpuPtr<uint2> getWordPairs(GpuPtr<T> p)            { GpuPtr<uint2> pairs = { p.bits }; return pairs; }
 
 void atomicAdd(GpuPtr<uint> p, uint index, uint value)                          { getBuffer(p.bits).InterlockedAdd(index * 4, value); }
 void atomicAdd(GpuPtr<uint> p, uint index, uint value, out uint original)       { getBuffer(p.bits).InterlockedAdd(index * 4, value, original); }
@@ -430,6 +434,8 @@ __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> resu
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { uint2(p.bits.x + uint(count * int(sizeof(T))), p.bits.y) }; return result; }
 __generic<T> bool isNull(GpuPtr<T> p)                           { return all(p.bits == 0); }
 __generic<T> bool notNull(GpuPtr<T> p)                          { return any(p.bits != 0); }
+__generic<T> GpuPtr<uint> getWords(GpuPtr<T> p)                 { GpuPtr<uint> words = { p.bits }; return words; }
+__generic<T> GpuPtr<uint2> getWordPairs(GpuPtr<T> p)            { GpuPtr<uint2> pairs = { p.bits }; return pairs; }
 
 uint getAtomicWord(GpuPtr<uint> p, uint index)                  { return (p.bits.x + index * 4) / 4; }
 
@@ -908,6 +914,8 @@ typealias GpuPtr<T> = T*;
 
 [ForceInline] __generic<T> bool isNull(GpuPtr<T> p)   { return p == nullptr; }
 [ForceInline] __generic<T> bool notNull(GpuPtr<T> p)  { return p != nullptr; }
+[ForceInline] __generic<T> GpuPtr<uint> getWords(GpuPtr<T> p)       { return (GpuPtr<uint>)p; }
+[ForceInline] __generic<T> GpuPtr<uint2> getWordPairs(GpuPtr<T> p)  { return (GpuPtr<uint2>)p; }
 
 // HLSL's Interlocked functions on p[index], with their other arguments after index: the value (compare and value for
 // atomicCompareExchange), then the out variable for the original value, if any.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Point Clouds · RASM</title>
-<meta name="description" content="Millions of points drawn as small splats: compact storage in a chunk's box, one triangle a point, a compute path with 64-bit atomics for the smallest points, level of detail by drawing a prefix of a well-ordered chunk, and colormaps for values. Then how RASM does it.">
+<meta name="description" content="Millions of points drawn as small splats: compact storage in a chunk's box, one triangle a point, a compute path with atomics for the smallest points, level of detail by drawing a prefix of a well-ordered chunk, and colormaps for values. Then how RASM does it.">
 <meta name="rasm-sources" content="include/rasm/pointCloud.h include/rasm/colormap.h include/rasm/material.h include/rasm/mesh.h include/rasm/picking.h src/scene/pointCloud.cpp src/scene/colormap.cpp src/renderer/geometryPool.cpp src/renderer/gpuScene.cpp src/renderer/picking.cpp src/renderer/pointRaster.h src/renderer/pointRaster.cpp src/renderer/uberMaterialTypes.h shaders/lib/points.slang shaders/passes/points.slang shaders/passes/pointRaster.slang shaders/passes/cull.slang shaders/lib/core.slang src/c/cPointCloud.cpp tests/pointCloudTests.cpp tests/image/imageTests.cpp examples/28_point_cloud/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
@@ -44,7 +44,7 @@
   <ul>
     <li>Each point is a <b>splat</b>: a small square, disc or sphere on the screen, a few pixels or a few centimetres wide.</li>
     <li>A big point is <b>one triangle</b> around its square. The pixel stage cuts it to its shape.</li>
-    <li>A small point needs no triangle. A <b>compute shader</b> writes its pixels itself, with one 64-bit max of depth and point per pixel. For points of 1 pixel that is about 12 times faster.</li>
+    <li>A small point needs no triangle. A <b>compute shader</b> writes its pixels itself, with one atomic max of depth and point per pixel. For points of 1 pixel that is about 12 times faster.</li>
     <li>Points near each other form a <b>chunk</b>. Each position is three <b>16-bit steps</b> in the chunk's box: 8 bytes a point.</li>
     <li>The points of a chunk are in an order where <b>every prefix is an even sample</b>. A chunk that is small on screen draws only its first points.</li>
     <li>A <b>colormap</b> turns a value, such as a height, into a color.</li>
@@ -161,6 +161,33 @@
 </figure>
 
 <p>At the end, one <b>resolve</b> pass moves the points into the normal picture. For each pixel it reads the word, finds the point, and writes the point's color and depth with the normal depth test. So a mesh in front still hides a point, and everything drawn later sees the points like any other surface.</p>
+
+<h3 id="words">Without 64-bit atomics</h3>
+
+<p>Some GPUs and APIs have no 64-bit atomics: a web page has only 32 bits (<a href="webgpu.html">WebGPU</a>). Two 32-bit words cannot be written as one, so another thread could come between the depth and the point. The answer is to split the <b>work</b> instead, and draw all the points twice:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Three points reach one pixel: A with depth 0.40, B with 0.62, D with 0.62. Pass 1 keeps the largest depth, 0.62. After a barrier, pass 2 compares each point's depth with it: A is not equal and writes nothing, B and D are equal and write their numbers with a max, so D, the larger number, stays.">
+    <text x="20" y="22" class="small title">three points on one pixel</text>
+    <rect x="20" y="36" width="130" height="36" rx="4" class="ok"/><text x="85" y="59" class="mid small mono">1: 0.40</text>
+    <rect x="20" y="86" width="130" height="36" rx="4" class="accent"/><text x="85" y="109" class="mid small mono">2: 0.62</text>
+    <rect x="20" y="136" width="130" height="36" rx="4" class="cpu"/><text x="85" y="159" class="mid small mono">3: 0.62</text>
+    <line x1="156" y1="54" x2="226" y2="96" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="156" y1="104" x2="226" y2="104" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="156" y1="154" x2="226" y2="112" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="300" y="22" class="mid small title">pass 1: the depth</text>
+    <rect x="232" y="80" width="136" height="48" class="mem"/><text x="300" y="100" class="mid small">atomic max</text><text x="300" y="118" class="mid small mono">0.62</text>
+    <line x1="400" y1="36" x2="400" y2="180" class="arrow hot dashed"/><text x="400" y="198" class="mid small t-hot">barrier: every depth is final</text>
+    <text x="500" y="22" class="mid small title">pass 2: the point</text>
+    <text x="430" y="59" class="small mono">0.40 = 0.62?</text><text x="560" y="59" class="small t-bad">no: writes nothing</text>
+    <text x="430" y="109" class="small mono">0.62 = 0.62?</text><text x="560" y="109" class="small t-ok">yes: max(2)</text>
+    <text x="430" y="159" class="small mono">0.62 = 0.62?</text><text x="560" y="159" class="small t-ok">yes: max(3)</text>
+    <text x="560" y="222" class="mid small">the pixel holds 0.62 and point 3, as the 64-bit max would</text>
+  </svg>
+  <figcaption>The second pass repeats the first one's arithmetic, so the nearest point finds exactly its own depth.</figcaption>
+</figure>
+
+<p>The picture is the same, for a second run over the points. That costs less than it sounds: in a measured frame of 10.65 million points the two passes take 5.1 ms where one takes 3.4 (M4 Pro). Triangles take far longer in a web page (<a href="#measured">Measured</a>).</p>
 
 <h3 id="split">When compute is worth it</h3>
 
@@ -731,7 +758,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
   </svg>
 </figure>
 
-<p>The compute path needs 64-bit atomics on buffers (Vulkan's <code>shaderBufferInt64Atomics</code>; on Metal, an M3 or later). Without them, every point is a triangle. <code>RendererConfig::computePoints</code> or <code>Renderer::setComputePoints(false)</code> turns the path off. In one view of a frame it sits here:</p>
+<p>With 64-bit atomics on buffers (Vulkan's <code>shaderBufferInt64Atomics</code>; on Metal, an M3 or later) the compute path takes one raster pass. Without them (WebGPU, an M1 or an M2) it takes the two of <a href="#words">section 3</a>. <code>RendererConfig::computePoints</code> or <code>Renderer::setComputePoints(false)</code> turns the path off. In one view of a frame it sits here:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 230" role="img" aria-label="A frame of one view on a time line. Cull 1 resets the point buffer and adds batches; Scene 1 draws; Hi-Z; Cull 2 adds the late batches, clears the rect of the buffer and runs the raster pass; Scene 2 draws the late meshes, then the resolve writes the points into color, depth and motion, then the sky; Label Depth and Transparent read that depth.">
@@ -826,6 +853,17 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 
 <p>Here compute wins at every size, because every point is drawn. With the level of detail on, a frame costs the same both ways at about 7 pixels (<a href="#compute">section 3</a>). A sphere point costs what a disc does. With the level of detail on, <code>28_point_cloud --points 50000000</code> draws 3.6 M points a frame in its two views.</p>
 
+<p>In a web page (<a href="#words">two passes</a>), a whole frame on an M4 Pro:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>triangles</th><th>compute, two passes</th></tr>
+  <tr><td><code>28_point_cloud</code>, 1.5 M points in two views, Chrome</td><td>19 ms</td><td>9.3 ms</td></tr>
+  <tr><td>the same in Safari's engine, on a larger canvas</td><td>43 ms</td><td>7 ms</td></tr>
+  <tr><td>a scan of 10.65 M points, all drawn, 1920 × 1080, Chrome</td><td>36.5 ms</td><td>7.7 ms</td></tr>
+</table>
+</div>
+
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
@@ -837,8 +875,8 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
   <tr><td>Several values</td><td><code>PointCloudChunkDesc::scalarCount</code>, <code>PointMaterial::scalar</code>; <code>loadPointScalar</code> in <code>shaders/lib/points.slang</code>. The viewer's modes and class names: <code>apps/viewer/scanColors.h</code></td></tr>
   <tr><td>Storage</td><td><code>GeometryPool::allocate</code> and <code>GeometryPool::write</code> for a chunk (<code>src/renderer/geometryPool.cpp</code>)</td></tr>
   <tr><td>The point run</td><td><code>DrawRun::points</code>, <code>ShadedPipelines::pointPipeline</code>, <code>rebuildDrawList</code>, <code>drawSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>The compute path</td><td><code>preparePointRaster</code>, <code>recordPointReset</code>, <code>recordPointRaster</code>, <code>drawPointResolve</code>, <code>getPointRasterLayout</code> in <code>src/renderer/pointRaster.cpp</code>; the buffers made in <code>createSceneView</code> where <code>RenderContext::hasBufferInt64Atomics</code></td></tr>
-  <tr><td>Shaders</td><td><code>shaders/lib/points.slang</code> (header, padding, <code>selectPointCount</code>, <code>isRasterChunk</code>, <code>isRasterDense</code>, <code>appendPointBatches</code>), <code>shaders/passes/points.slang</code> (the draw and the pick), <code>shaders/passes/pointRaster.slang</code> (reset, clear, raster, resolve), <code>shaders/passes/cull.slang</code>; <code>getPointDiameter</code> sizes a point for the cull and both paths</td></tr>
+  <tr><td>The compute path</td><td><code>preparePointRaster</code>, <code>recordPointReset</code>, <code>recordPointRaster</code>, <code>drawPointResolve</code>, <code>getPointRasterLayout</code> in <code>src/renderer/pointRaster.cpp</code>; the buffers made in <code>createSceneView</code>. <code>RASM_POINT_WORDS</code> is the variant without <code>RenderContext::hasBufferInt64Atomics</code>, and <code>copyMain</code> its last pass</td></tr>
+  <tr><td>Shaders</td><td><code>shaders/lib/points.slang</code> (header, padding, <code>selectPointCount</code>, <code>isRasterChunk</code>, <code>isRasterDense</code>, <code>appendPointBatches</code>), <code>shaders/passes/points.slang</code> (the draw and the pick), <code>shaders/passes/pointRaster.slang</code> (reset, clear, raster, copy, resolve), <code>shaders/passes/cull.slang</code>; <code>getPointDiameter</code> sizes a point for the cull and both paths</td></tr>
   <tr><td>Example</td><td><code>examples/28_point_cloud/main.cpp</code>: a synthetic scan 6 000 km out, colored by height, a perspective and an orthographic view; <samp>--adaptive</samp> for adaptive points</td></tr>
   <tr><td>Tests</td><td><code>tests/pointCloudTests.cpp</code> (round trip, prefixes); image tests <code>points</code>, <code>points_msaa4</code>, <code>points_taa</code>, <code>points_ortho</code>, <code>far_points</code>, and <code>points_triangles</code>, <code>points_msaa4_triangles</code>, <code>points_taa_triangles</code> (the same scene by triangles only, against the compute path's image), <code>points_adaptive</code>, <code>points_large</code> and <code>points_large_triangles</code> (discs of 5 pixels, spheres of 4, squares of 3 on both paths)</td></tr>
 </table>
@@ -853,7 +891,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 <ul>
   <li>Without the compute path nothing fills the holes of the level of detail: 0.04 % of the pixels of <code>28_point_cloud</code>'s top view stay black. Under MSAA the triangles of small points also leave out some samples at a square's edge.</li>
   <li>Points cast no shadows, and debug views draw them as they are (<code>D50</code>). They cannot be see-through (<code>D54</code>).</li>
-  <li>WebGPU has no 64-bit atomics, so a web page draws every point as a triangle (<code>P57</code>).</li>
+  <li>Without 64-bit atomics the compute path needs 8 bytes a pixel more, and each frame in flight has its own: 16.6 MB for 1920 × 1080. When the memory is not there, the points are triangles.</li>
 </ul>
 
 <h3>Further reading</h3>

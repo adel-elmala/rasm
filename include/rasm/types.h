@@ -293,7 +293,7 @@ namespace rasm
         bool         ui                      = false;    // Dear ImGui (CMake RASM_IMGUI): the RASM window on F1 and Renderer::setUiCallback
         AntiAliasing antiAliasing            = AntiAliasing::NONE; // Renderer::render's scene target: MSAA draws it with several samples per pixel
         PresentMode  presentMode             = PresentMode::FIFO; // when a window shows a frame: MAILBOX or IMMEDIATE turn vsync off
-        bool         computePoints           = true;     // Renderer::setComputePoints: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics; false: by triangles
+        bool         computePoints           = true;     // Renderer::setComputePoints: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA); false: by triangles
     };
 
     // What an Engine is made with: the RendererConfig and AssetLoaderConfig fields, flat (designated initializers), and
@@ -354,7 +354,7 @@ namespace rasm
         bool         ui                      = false;    // Dear ImGui (CMake RASM_IMGUI): the RASM window on F1 and Renderer::setUiCallback
         AntiAliasing antiAliasing            = AntiAliasing::NONE; // Renderer::render's scene target: MSAA draws it with several samples per pixel
         PresentMode  presentMode             = PresentMode::FIFO; // when a window shows a frame: MAILBOX or IMMEDIATE turn vsync off
-        bool         computePoints           = true;     // Renderer::setComputePoints: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics; false: by triangles
+        bool         computePoints           = true;     // Renderer::setComputePoints: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA); false: by triangles
         bool         operator==(const EngineConfig&) const = default;
     };
 

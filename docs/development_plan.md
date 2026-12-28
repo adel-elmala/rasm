@@ -288,7 +288,7 @@ These started as phase 6's rules and hold for all work now.
 | GPU data | buffer addresses | heap index and offset | buffer addresses | a few storage pools |
 | Indirect draws | multi-draw with a draw count | `ExecuteIndirect` with a count | draw slots, no count | draw slots, no count |
 | Mesh shaders | where the GPU has them | where the GPU has them | yes | no |
-| 64-bit atomics (compute points) | where the GPU has them | where the GPU has them | M3 and later | no: points by triangles |
+| 64-bit atomics (compute points) | where the GPU has them | where the GPU has them | M3 and later | no: compute points in two passes |
 
 The data model (GPU scene tables, instance and material indices, draw lists) is the same on all four. Only the binding and the submission differ.
 

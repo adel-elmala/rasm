@@ -30,7 +30,7 @@ namespace rasm::rhi
     constexpr uint32_t                  ATOMIC_POOL_SLOT            = POOL_COUNT;
     constexpr uint64_t                  POOL_ALIGNMENT              = 256;          // a range's start: WebGPU's storage offset alignment
     constexpr uint64_t                  FIRST_POOL_BYTES            = 128ull << 20; // pool k is at least FIRST_POOL_BYTES << k, at most the largest binding
-    constexpr uint64_t                  ATOMIC_POOL_BYTES           = 16ull << 20;  // the frame's counters and the views' draw slot counts
+    constexpr uint64_t                  ATOMIC_POOL_BYTES           = 16ull << 20;  // the atomic pool's first size and the step it grows by: the frame's counters, the views' draw slot counts and points
     constexpr uint64_t                  UNIFORM_POOL_BYTES          = 1ull << 20;   // copies of the UNIFORM buffers: the views' scene data
     constexpr uint64_t                  UNIFORM_BINDING_BYTES       = 4096;         // binding 8's size, past the last range too: SceneData and its rows
     constexpr uint32_t                  PASS_TEXTURES               = 12;           // 2D textures a filtering sampler reads: slot k reads with sampler k % PASS_SAMPLERS
@@ -47,6 +47,8 @@ namespace rasm::rhi
     constexpr uint32_t                  PASS_SLOT_WORDS             = 32;           // gPassSlots: a bindless index per slot, 2D, raw, cubes, raw cubes, multisampled, then storage images
     constexpr uint32_t                  MATERIAL_SLOT_WORDS         = 8;            // gMaterialSlots: a bindless index per material slot (MATERIAL_TEXTURES), the raw slot's, then padding
     constexpr uint32_t                  NO_TEXTURE_SLOT             = 0xFFFFFFFF;
+
+    class WebGPUDevice;
 
     enum class LayoutKind : uint32_t
     {
@@ -74,7 +76,7 @@ namespace rasm::rhi
                                         ~WebGPUBindings();
                                         WebGPUBindings(const WebGPUBindings&) = delete;
         WebGPUBindings&                 operator=(const WebGPUBindings&) = delete;
-        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool layouts);
+        bool                            initialize(WebGPUDevice& owner, WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool layouts);
         bool                            allocate(WebGPUBuffer& buffer);
         void                            free(const WebGPUBuffer& buffer);
         WGPUBuffer                      getUniformPool() const;
@@ -93,8 +95,11 @@ namespace rasm::rhi
         bool                            createDefaults();
         bool                            createDrawGroup();
         bool                            createPool(uint32_t slot, uint64_t minimum);
+        WGPUBuffer                      createAtomicBuffer(uint64_t size) const;
+        bool                            growAtomicPool(uint64_t bytes);
         WGPUTextureView                 createDefaultView(Format format, uint32_t samples, bool cube, WGPUTextureUsage usage, const char* name);
 
+        WebGPUDevice*                   owner                       = nullptr;      // for its error scopes
         WGPUDevice                      device                      = nullptr;
         WGPUQueue                       queue                       = nullptr;
         WGPULimits                      limits                      = {};
@@ -107,6 +112,7 @@ namespace rasm::rhi
         StoragePool                     pools[POOL_COUNT];
         uint32_t                        poolCount                   = 0;
         StoragePool                     atomicPool;
+        std::vector<WebGPUBuffer*>      atomicBuffers;                          // its ranges, which follow it to a larger buffer
         StoragePool                     uniformPool;
         std::vector<const WebGPUBuffer*> uniformBuffers;                        // those with a copy in the uniform pool
         uint32_t                        poolGeneration              = 0;        // grows with each new pool: a pool group made before misses it

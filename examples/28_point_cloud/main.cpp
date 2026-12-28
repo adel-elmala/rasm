@@ -20,7 +20,7 @@
 // on worker threads) and an entity placed in doubles. The left view is perspective with TAA, the right one an
 // orthographic top view with 4x MSAA. Far chunks draw only the first points of their order (LOD by prefix). Small
 // points (up to 6 pixels in the perspective view with TAA, 4 in an orthographic one, 2 with MSAA) are written by a
-// compute pass with 64-bit atomics where the GPU has them, the others by triangles.
+// compute pass, the others by triangles.
 // - Drag to move, right-drag to orbit the left view, wheel to zoom.
 // A headless run (or --check) orbits the left view and picks the point under the right view's centre, which must be
 // the point of the scan the shader drew there. A failed check exits with 1.
@@ -379,7 +379,7 @@ int main(int argc, char **argv)
     builds.clear();
     const double side = tilesPerSide * TILE_SIZE;
     std::printf("point cloud: %u chunks of %u points (%.1f M), %.0f m across, %u B a point, small points by %s\n", tileCount, tilePoints, tileCount * static_cast<double>(tilePoints) / 1e6, side,
-                options.rgb ? 12u : 8u, engine.getComputePoints() && engine.getRenderContext().hasBufferInt64Atomics() ? "compute" : "triangles");
+                options.rgb ? 12u : 8u, engine.getComputePoints() ? "compute" : "triangles");
 
     const float aspect = 0.5f * static_cast<float>(config.windowWidth) / static_cast<float>(config.windowHeight);
     const glm::dvec3 center = origin + glm::dvec3(0.5 * side, 0.0, 0.5 * side);

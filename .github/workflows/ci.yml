@@ -479,7 +479,7 @@ jobs:
           draw() { build/linux-release/examples/$1 --backend vulkan --headless --wait-for-loads --no-lods --out "$PWD/build/web-inputs/$1.png" --frames "${@:2}"; }
           draw 21_renderer 30
           draw 24_map_tiles 90
-          draw 28_point_cloud 30 --triangles # as WebGPU draws points
+          draw 28_point_cloud 30
           draw 40_web_model 30
           # A scan small enough that the viewer sorts it as a page does (D97), and its sorted copy.
           build/linux-release/examples/29_point_streaming --points 1000000 --headless --frames 1
@@ -488,7 +488,7 @@ jobs:
           curl -s -o /dev/null --retry 50 --retry-delay 1 --retry-connrefused http://localhost:8130/
           view() {
             XDG_CACHE_HOME="$PWD/build/viewer-cache" build/linux-release/apps/viewer/rasm_viewer "$PWD/build/web-inputs/scan.las" \
-              --map "http://localhost:8130/tiles/{z}/{x}/{y}.png" --terrain "http://localhost:8130/heights/{z}/{x}/{y}.png" --backend vulkan --triangles --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/$1" "${@:2}"
+              --map "http://localhost:8130/tiles/{z}/{x}/{y}.png" --terrain "http://localhost:8130/heights/{z}/{x}/{y}.png" --backend vulkan --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/$1" "${@:2}"
           }
           view rasm_viewer.png
           view rasm_viewer_intensity.png --color intensity

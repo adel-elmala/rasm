@@ -336,7 +336,7 @@ namespace rasm::rhi
         }
         bindings = std::make_unique<WebGPUBindings>();
         // Dawn's Null backend runs Tint for rasm-cook's WGSL check: its 16 sampled textures are fewer than tier B's layouts take.
-        if (!bindings->initialize(device, queue, limits, float32Filterable, backend != WGPUBackendType_Null))
+        if (!bindings->initialize(*this, device, queue, limits, float32Filterable, backend != WGPUBackendType_Null))
         {
             spdlog::error("WebGPU: failed to create tier B's bind group layouts.");
             return false;
@@ -536,7 +536,8 @@ namespace rasm::rhi
         return status == WGPUWaitStatus_Success && info.completed;
     }
 
-    // The validation errors of what was made since the scope was pushed: one error naming the object, and false.
+    // The errors of what was made since the scope was pushed (validation's, or its filter's): one error naming the object, and
+    // false.
     bool WebGPUDevice::popErrorScope(const char *what, const std::string &name)
     {
         ErrorScope scope;
@@ -1346,9 +1347,9 @@ namespace rasm::rhi
         wait(wgpuQueueOnSubmittedWorkDone(queue, callback), NO_TIMEOUT);
     }
 
-    void WebGPUDevice::pushErrorScope()
+    void WebGPUDevice::pushErrorScope(WGPUErrorFilter filter)
     {
-        wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+        wgpuDevicePushErrorScope(device, filter);
     }
 
     WGPUInstance WebGPUDevice::getInstance() const

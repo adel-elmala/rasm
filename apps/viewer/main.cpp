@@ -717,16 +717,9 @@ int main(int argc, char **argv)
     std::string image;
     std::string map = args.headless ? "" : OPEN_STREET_MAP.address;
     std::string terrain = args.headless ? "" : TERRAIN_TILES.address;
-    // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
-#if defined(__EMSCRIPTEN__)
-    bool triangles = true;
-#else
-    bool triangles = false;
-#endif
     for (int i = 1; i < argc; ++i)
     {
         count = count || std::strcmp(argv[i], "--count") == 0;
-        triangles = triangles || std::strcmp(argv[i], "--triangles") == 0;
         printLink = printLink || std::strcmp(argv[i], "--print-link") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--map") == 0)
             map = argv[++i];
@@ -792,7 +785,6 @@ int main(int argc, char **argv)
                                  .shaderDir = RASM_EXAMPLE_SHADER_DIR,
                                  .ui = true};
     config.geometryPoolPoints = static_cast<uint32_t>((MEMORY_BUDGET + MEMORY_BUDGET / 4) / POINT_UNIT);
-    config.computePoints = !triangles;
     // A script's run checks the frame, in every build.
     config.enableValidation = config.enableValidation || args.headless;
     applyExampleArgs(args, config);
@@ -808,9 +800,8 @@ int main(int argc, char **argv)
     if (!terrain.empty())
         viewer.terrainService.address = terrain;
     rasm::Material material = engine.getMaterial(viewer.material);
-    // Three points where one would do: a surface seen from above keeps no gaps (29_point_streaming's --density). As
-    // triangles that costs a browser too much, so there it is one, which grows a little more (P57).
-    material.points = {.size = 2.0f, .density = triangles ? 1.0f : 3.0f, .sizeMode = rasm::PointSizeMode::ADAPTIVE, .maxSize = 32.0f};
+    // Three points where one would do: a surface seen from above keeps no gaps (29_point_streaming's --density).
+    material.points = {.size = 2.0f, .density = 3.0f, .sizeMode = rasm::PointSizeMode::ADAPTIVE, .maxSize = 32.0f};
     engine.updateMaterial(viewer.material, material);
     viewer.colormaps[static_cast<uint32_t>(viewer::ColorMode::HEIGHT)] = engine.createColormap(HEIGHT_COLORS);
     viewer.colormaps[static_cast<uint32_t>(viewer::ColorMode::INTENSITY)] = engine.createColormap(INTENSITY_COLORS);

@@ -315,6 +315,13 @@ bool isRasterChunk(GpuPtr<SceneData> scene, PointData style, float spacing, floa
     return true;
 }
 
+// A field of the point raster's header. On WGSL the header is in the atomic pool, whose words only atomics reach.
+#if defined(RASM_WGSL)
+#define LOAD_RASTER_FIELD(scene, field, offset)                 atomicLoad(getWords((*scene).pointRasterPtr), (offset) / 4)
+#else
+#define LOAD_RASTER_FIELD(scene, field, offset)                 ((*(*scene).pointRasterPtr).field)
+#endif
+
 // Whether a chunk of small points (isRasterChunk) is worth the compute path. The path's own cost is the clear and the
 // resolve of the pixels its chunks reach, paid once for all of them, so the chunks are judged together: the points and
 // the rect of the view's chunks of small points, as the slot's last frame left them (resetMain in
@@ -330,7 +337,7 @@ bool isRasterDense(GpuPtr<SceneData> scene, float weight, uint4 rect)
     atomicMinField(header, smallMinY, POINT_RASTER_SMALL_MIN_Y_OFFSET, rect.y);
     atomicMaxField(header, smallMaxX, POINT_RASTER_SMALL_MAX_X_OFFSET, rect.z);
     atomicMaxField(header, smallMaxY, POINT_RASTER_SMALL_MAX_Y_OFFSET, rect.w);
-    return (*header).dense != 0 || weight >= POINT_RASTER_MIN_DENSITY * float(rect.z - rect.x + 1) * float(rect.w - rect.y + 1);
+    return LOAD_RASTER_FIELD(scene, dense, POINT_RASTER_DENSE_OFFSET) != 0 || weight >= POINT_RASTER_MIN_DENSITY * float(rect.z - rect.x + 1) * float(rect.w - rect.y + 1);
 }
 
 // Adds a chunk's first count points to the view's batches, POINT_BATCH_POINTS a batch, marked POINT_BATCH_THINNED when

@@ -17,6 +17,8 @@ namespace rasm
     constexpr const char*       PLAIN_DEFINE            = "#define RASM_PLAIN 1\n";
     // The rasm.slang pipelines of a view whose camera has clip planes: their discard costs the early depth test.
     constexpr const char*       CLIP_DEFINE             = "#define RASM_CLIP 1\n";
+    // The compute path for points on a GPU without 64-bit atomics (RenderContext::hasBufferInt64Atomics): two words a pixel.
+    constexpr const char*       POINT_WORDS_DEFINE      = "#define RASM_POINT_WORDS 1\n";
     // Put before a mesh pipeline's source for its pixel shader: a wave of it may shade triangles of several meshlets, so
     // several draws and materials, and it reads the textures with non-uniform indices (gpuPtr.slang's getTexture).
     constexpr const char*       MESH_PIXELS_DEFINE      = "#define RASM_MESH_PIXELS 1\n";

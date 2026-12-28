@@ -742,7 +742,7 @@
 <table>
   <tr><th>Feature</th><th>Without it</th></tr>
   <tr><td>Mesh shaders (<code>hasMeshShaders</code>)</td><td><a href="meshlets.html">meshlets</a> are drawn by vertex pulling</td></tr>
-  <tr><td>64-bit atomics on heap buffers (<code>hasBufferInt64Atomics</code>)</td><td><a href="point-clouds.html">points</a> are drawn as triangles</td></tr>
+  <tr><td>64-bit atomics on heap buffers (<code>hasBufferInt64Atomics</code>)</td><td>the compute path of <a href="point-clouds.html#words">points</a> takes two passes</td></tr>
   <tr><td>A compute queue (<code>hasAsyncCompute</code>)</td><td>its passes run on the direct queue</td></tr>
   <tr><td>A copy queue (<code>hasTransferQueue</code>)</td><td>the uploads of a load run on the direct queue</td></tr>
 </table>

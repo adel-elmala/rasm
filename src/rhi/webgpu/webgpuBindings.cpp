@@ -1,4 +1,5 @@
 #include "rhi/webgpu/webgpuBindings.h"
+#include "rhi/webgpu/webgpuDevice.h"
 #include "rhi/webgpu/webgpuUtils.h"
 
 #include "spdlog/spdlog.h"
@@ -100,8 +101,9 @@ namespace rasm::rhi
 
     // Without layouts (Dawn's Null backend, which rasm-cook's WGSL check uses for Tint alone) the pools are made and no
     // pipeline can be.
-    bool WebGPUBindings::initialize(WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool layouts)
+    bool WebGPUBindings::initialize(WebGPUDevice &newOwner, WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool layouts)
     {
+        owner = &newOwner;
         device = newDevice;
         queue = newQueue;
         limits = newLimits;
@@ -117,10 +119,7 @@ namespace rasm::rhi
         }
         if ((layouts && !createLayouts()) || !createDefaults())
             return false;
-        const WGPUBufferDescriptor atomicDesc = {.label = toStringView("Atomic Pool"),
-                                                 .usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst,
-                                                 .size = ATOMIC_POOL_BYTES};
-        atomicPool.buffer = wgpuDeviceCreateBuffer(device, &atomicDesc);
+        atomicPool.buffer = createAtomicBuffer(ATOMIC_POOL_BYTES);
         atomicPool.size = ATOMIC_POOL_BYTES;
         atomicPool.ranges.reset(ATOMIC_POOL_BYTES);
         // Binding 8 reads UNIFORM_BINDING_BYTES from any range's start, so the pool has that much past its last range.
@@ -307,6 +306,48 @@ namespace rasm::rhi
         return true;
     }
 
+    WGPUBuffer WebGPUBindings::createAtomicBuffer(uint64_t size) const
+    {
+        const WGPUBufferDescriptor desc = {.label = toStringView("Atomic Pool"), .usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = size};
+        return wgpuDeviceCreateBuffer(device, &desc);
+    }
+
+    // Room for bytes more in the atomic pool, or as many as the adapter allows: a larger buffer with the old one's words,
+    // copied on the queue now, before what is recorded but not submitted yet. So what the frame's earlier commands wrote
+    // in the old buffer is lost to its later ones: a frame that grows the pool may report too few draws.
+    bool WebGPUBindings::growAtomicPool(uint64_t bytes)
+    {
+        const uint64_t largest = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) / POOL_ALIGNMENT * POOL_ALIGNMENT;
+        const uint64_t size = std::min(alignUp(atomicPool.size + bytes, ATOMIC_POOL_BYTES), largest);
+        if (size <= atomicPool.size)
+            return false;
+        // Without the memory WebGPU gives a buffer that no command may use, and an error.
+        owner->pushErrorScope(WGPUErrorFilter_OutOfMemory);
+        WGPUBuffer grown = createAtomicBuffer(size);
+        if (!owner->popErrorScope("buffer", "Atomic Pool") || grown == nullptr)
+        {
+            if (grown != nullptr)
+                wgpuBufferRelease(grown);
+            return false;
+        }
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        wgpuCommandEncoderCopyBufferToBuffer(encoder, atomicPool.buffer, 0, grown, 0, atomicPool.size);
+        WGPUCommandBuffer copy = wgpuCommandEncoderFinish(encoder, nullptr);
+        wgpuQueueSubmit(queue, 1, &copy);
+        wgpuCommandBufferRelease(copy);
+        wgpuCommandEncoderRelease(encoder);
+        // The commands recorded with the old buffer keep it alive.
+        wgpuBufferRelease(atomicPool.buffer);
+        atomicPool.buffer = grown;
+        atomicPool.size = size;
+        atomicPool.ranges.grow(size);
+        for (WebGPUBuffer *buffer : atomicBuffers)
+            buffer->buffer = grown;
+        ++poolGeneration;
+        spdlog::info("WebGPU: the atomic pool grows to {} MiB.", size >> 20);
+        return true;
+    }
+
     // A range of the first pool with room, or of a new pool; the atomic pool for a buffer of GPU atomics. A UNIFORM buffer
     // also gets a copy in the uniform pool, which binding 8 reads where the push constants name the buffer.
     bool WebGPUBindings::allocate(WebGPUBuffer &buffer)
@@ -315,13 +356,14 @@ namespace rasm::rhi
         buffer.rangeSize = alignUp(std::max<uint64_t>(desc.size, 4), POOL_ALIGNMENT);
         if (desc.gpuAtomics)
         {
-            if (!atomicPool.ranges.allocate(buffer.rangeSize, buffer.offset))
+            if (!atomicPool.ranges.allocate(buffer.rangeSize, buffer.offset) && (!growAtomicPool(buffer.rangeSize) || !atomicPool.ranges.allocate(buffer.rangeSize, buffer.offset)))
             {
-                spdlog::error("WebGPU: the atomic pool's {} KiB are full: '{}' ({} bytes) does not fit.", ATOMIC_POOL_BYTES >> 10, desc.name, desc.size);
+                spdlog::error("WebGPU: the atomic pool's {} KiB are full: '{}' ({} bytes) does not fit.", atomicPool.size >> 10, desc.name, desc.size);
                 return false;
             }
             buffer.pool = ATOMIC_POOL_SLOT;
             buffer.buffer = atomicPool.buffer;
+            atomicBuffers.push_back(&buffer);
             return true;
         }
         const uint64_t largest = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
@@ -363,6 +405,8 @@ namespace rasm::rhi
             uniformPool.ranges.free(buffer.uniformOffset, buffer.rangeSize);
             std::erase(uniformBuffers, &buffer);
         }
+        if (buffer.pool == ATOMIC_POOL_SLOT)
+            std::erase(atomicBuffers, &buffer);
         StoragePool &pool = buffer.pool == ATOMIC_POOL_SLOT ? atomicPool : pools[buffer.pool];
         pool.ranges.free(buffer.offset, buffer.rangeSize);
     }

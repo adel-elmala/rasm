@@ -176,7 +176,7 @@ namespace
         double time = 0.0;                   // the animation clock of every frame, in seconds
         glm::dvec3 origin = glm::dvec3(0.0); // the scene, its lights and the camera moved here by a translation
         rasm::MeshletPath meshlets = rasm::MeshletPath::OFF;
-        bool computePoints = true;               // small points by the compute rasterizer where the device has 64-bit atomics
+        bool computePoints = true;               // small points by the compute rasterizer
         uint32_t threshold = 3;                  // a channel differs when it is off by more than this (0-255)
         double fraction = 0.001;                 // the test fails when more of the pixels than this differ
         bool views = false;                      // drawn by Engine::render with the content's views instead of a graph
@@ -2350,8 +2350,7 @@ namespace
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
         {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
         {.name = "points_large_triangles", .build = buildPointsLarge, .computePoints = false, .sameAs = "points_large"},
-        // The same points by triangles only, as a device without 64-bit atomics draws them: both paths take the same
-        // pixels, so the image matches the one the compute path drew. Under MSAA a view without the compute path keeps
+        // The same points by triangles only: both paths take the same pixels, so the image matches the one the compute path drew. Under MSAA a view without the compute path keeps
         // the points' triangles as they are, which leave out the samples of a pixel's edge past the square's left,
         // bottom and diagonal sides (0.7% of the pixels here), where the compute path covers them all.
         {.name = "points_triangles", .build = buildPoints,     .computePoints = false, .sameAs = "points", .picks = true},
@@ -2831,11 +2830,7 @@ namespace
         // then draws them whole, the same pixels.
         const bool meshletsDraw = engine.getRenderContext().hasIndirectDrawCount() || (test.meshlets == rasm::MeshletPath::MESH_SHADERS && engine.getRenderContext().hasMeshShaders());
         engine.setMeshletPath(meshletsDraw ? test.meshlets : rasm::MeshletPath::OFF);
-        // Asked only on a change and where the device has 64-bit atomics, as asking warns where it has none: a device
-        // without them draws every point by triangles, which take the same pixels (points_triangles).
-        const bool computePoints = test.computePoints && engine.getRenderContext().hasBufferInt64Atomics();
-        if (engine.getComputePoints() != computePoints)
-            engine.setComputePoints(computePoints);
+        engine.setComputePoints(test.computePoints);
 
         // A views test draws through Engine::render: the view texture first, then the split screen, the map, and the
         // security camera in the second window. With viewShadows the perspective views draw the sun's shadow: the split

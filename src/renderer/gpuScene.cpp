@@ -1826,10 +1826,9 @@ namespace rasm
                 return UINT32_MAX;
             }
         }
-        // A shaded view's small points go to the compute path where the GPU has 64-bit buffer atomics: its buffer
-        // starts as the header alone and grows once the view has a point run (preparePointRaster). Without it, or
-        // without the atomics, every point is drawn by triangles.
-        for (uint32_t i = 0; !depthOnly && ctx.hasBufferInt64Atomics() && i < MAX_FRAMES_IN_FLIGHT; ++i)
+        // A shaded view's small points go to the compute path: its buffer starts as the header alone and grows once the
+        // view has a point run (preparePointRaster). Without it, every point is drawn by triangles.
+        for (uint32_t i = 0; !depthOnly && i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
             view.pointRaster[i] = ctx.createBuffer({.name = "Point Raster Buffer", .usage = BufferUsage::INDIRECT, .size = sizeof(gfx::PointRasterHeader)});
             view.pointRasterBytes[i] = sizeof(gfx::PointRasterHeader);
@@ -1944,6 +1943,7 @@ namespace rasm
             destroyViewBuffer(ctx, view.labelBuffers[i]);
             destroyViewBuffer(ctx, view.labelProbes[i]);
             destroyViewBuffer(ctx, view.pointRaster[i]);
+            destroyViewBuffer(ctx, view.pointAtomics[i]);
             destroyViewBuffer(ctx, view.glyphCull[i]);
             destroyViewBuffer(ctx, view.glyphAtomics[i]);
             view.glyphAtomicBytes[i] = 0;
@@ -1952,6 +1952,9 @@ namespace rasm
             destroyViewBuffer(ctx, view.particleDepth[i]);
             destroyViewBuffer(ctx, view.slotCounts[i]);
         }
+        view.pointAtomicBytes = 0;
+        view.pointAtomicsWait = 0;
+        view.pointAtomicsDelay = 0;
         if (view.weightedTarget.isValid())
             destroyRenderTarget(view.weightedTarget);
         destroyViewBuffer(ctx, view.labelFades);

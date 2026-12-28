@@ -635,7 +635,7 @@
   <tr><td>Residency</td><td>One set for the device. Every buffer, heap and texture with memory of its own joins it when it is made (<code>makeResident</code>). <code>commitResidency</code> runs before each submit.</td></tr>
   <tr><td>Memory</td><td>Shared for buffers that the CPU writes or reads, private for the rest. Transient targets share a placement heap (<a href="memory-aliasing.html">memory aliasing</a>).</td></tr>
   <tr><td>Pipelines</td><td>Set at a pass's first draw (<code>beginDraw</code>), because Metal checks a pipeline against the pass that it is set in. Shaders compile with relaxed math. World positions keep their order of operations through <code>keepOrder</code> (<a href="large-world-precision.html">large worlds</a>).</td></tr>
-  <tr><td>64-bit atomics</td><td><code>hasBufferInt64Atomics</code> is true from the <samp>Apple9</samp> GPU family on, which starts with the M3. Without them, points are drawn as triangles (<a href="point-clouds.html#compute">point clouds</a>).</td></tr>
+  <tr><td>64-bit atomics</td><td><code>hasBufferInt64Atomics</code> is true from the <samp>Apple9</samp> GPU family on, which starts with the M3. Without them, small points take two compute passes in place of one (<a href="point-clouds.html#words">point clouds</a>).</td></tr>
   <tr><td>Validation</td><td><code>enableValidation</code> sets <samp>MTL_DEBUG_LAYER</samp>, and <code>enableGpuValidation</code> sets <samp>MTL_SHADER_VALIDATION</samp>, before the device is made.</td></tr>
 </table>
 </div>
