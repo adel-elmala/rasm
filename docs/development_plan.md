@@ -137,7 +137,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 - [x] Cameras: a perspective zoom toward the point under the pointer (`CameraInput::point`; every trackball camera picks it, for a pan too, `D104`), and an orthographic zoom that uses the view's own shape (`D49`, done 2026-12-28).
 - [x] A set of drawn tiles per view, for a map and a detail view side by side (`D43`, done 2026-12-28): a scene for each view, and one streamer for both.
 - [x] A smooth start: measure a cloud's first frames on the Mac (done 2026-12-28: `P35`; the viewer's first start on Metal froze for 4 s in Apple's shader compiler, now 1.5 to 2 s, `P58`). The long frame of `P35` on Windows stays open **[hardware]**.
-- [ ] The same frame in every run of `29_point_streaming` (`C19`, seen on Windows; check the Mac first).
+- [x] The same frame in every run of `29_point_streaming` (`C19`, seen on Windows and on the Mac; done 2026-12-28).
 - [ ] The API the viewer showed to be wrong. These break names, so they go into one release, 0.3. The C API may only grow within a major version: either it keeps the old names beside the new ones, or it goes to version 2. The owner decides before the first of these.
   - [ ] A smaller public surface for `Engine` and `Renderer` (`D87`).
   - [ ] Backend-neutral names in the low-level API, and in the C API (`D69`, `C3`).

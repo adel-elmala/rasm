@@ -134,6 +134,7 @@ namespace
         const rasm::PointCloudOctree *octree = nullptr;
         std::mutex mutex;
         std::condition_variable wake;
+        std::condition_variable finished;
         std::deque<BuildJob> queued;
         std::deque<BuildJob> done;
         bool stop = false;
@@ -375,6 +376,7 @@ namespace
             job.build = rasm::buildPointCloudChunk(rasm::getPointCloudNodeChunk(*builders.octree, job.node));
             std::lock_guard<std::mutex> lock(builders.mutex);
             builders.done.push_back(std::move(job));
+            builders.finished.notify_one();
         }
     }
 
@@ -623,9 +625,17 @@ int main(int argc, char **argv)
         const auto uploadStart = std::chrono::steady_clock::now();
         std::deque<BuildJob> done;
         {
-            std::lock_guard<std::mutex> lock(builders.mutex);
+            std::unique_lock<std::mutex> lock(builders.mutex);
+            // With --wait-for-loads a node comes in the frame that asked for it, and in the nodes' order, so
+            // frame N shows the same nodes and fades on every run (C19).
+            if (args.waitForLoads)
+                builders.finished.wait(lock, [&builders, loadCount]()
+                                       { return builders.done.size() == loadCount; });
             done.swap(builders.done);
         }
+        if (args.waitForLoads)
+            std::sort(done.begin(), done.end(), [](const BuildJob &a, const BuildJob &b)
+                      { return a.node < b.node; });
         for (BuildJob &job : done)
         {
             const rasm::PointCloudNode &node = octree.nodes[job.node];
