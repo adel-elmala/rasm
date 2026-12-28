@@ -228,7 +228,7 @@ On a Mac (`cmake --preset macOS-release -DRASM_WEBGPU=ON`, with or without `RASM
 
 `python tools/wgsl_check.py` compiles every shader of the warm-up list to WGSL and gives it to Dawn's Tint, a `rasm-cook shaders --check --target wgsl` process per hardware thread (`--shard i/n`) on Dawn's Null backend: 29 s on an M4 Pro. It writes `build/wgsl/report.txt`, a line per shader (Slang, the structs against C++'s in the scalar layout `GpuPtr` reads, Tint, the first error), and prints how many pass each step and the causes of the failures. All 211 pass; the list leaves out what WebGPU never runs, the mesh shaders and the compute points (64-bit atomics). CI does not run it.
 
-`rasm-cook shaders --target wgsl --shaders shaders --out <file.rpak>` writes WebGPU's shader pack, which a page needs, as it has no Slang: 301 shaders, 74 MB, 3.2 MB compressed with brotli's highest level (4.7 at level 9). A build with `RASM_WEBGPU` cooks it for example 34 (unless `-DRASM_EXAMPLE_WGSL_PACK=OFF`; CI cooks it in `windows-release` only), into `build/<preset>/examples/cooked/shaders.wgsl.rpak`, and `tools/image_tests.py --backend webgpu` reads its shaders from it while it is newer than `shaders/`. With the pack the first start of `02_gltf` with no cache takes 4 s on the Mac in place of 12.
+`rasm-cook shaders --target wgsl --shaders shaders --out <file.rpak>` writes WebGPU's shader pack, which a page needs, as it has no Slang: 311 shaders, 75 MB, 3.2 MB compressed with brotli's highest level (4.7 at level 9). A build with `RASM_WEBGPU` cooks it for example 34 (unless `-DRASM_EXAMPLE_WGSL_PACK=OFF`; CI cooks it in `windows-release` only), into `build/<preset>/examples/cooked/shaders.wgsl.rpak`, and `tools/image_tests.py --backend webgpu` reads its shaders from it while it is newer than `shaders/`. With the pack the first start of `02_gltf` with no cache takes 4 s on the Mac in place of 12.
 
 **For a web page** the `web` preset builds `rasm::renderer` and `rasm::rasm` with [Emscripten](https://emscripten.org), on the browser's WebGPU: no Vulkan, no Slang, no SDL and no worker threads, so the page needs no special server headers. It runs in Chrome (159) and Safari (26.6), tried on a Mac. Serve the folder over HTTP, for example `python3 -m http.server`: a page opened as a file cannot fetch its shaders.
 
@@ -259,7 +259,7 @@ What is different in a page:
 - **A pause can come inside a frame**, whenever RASM makes a pipeline or a texture. A canvas's texture does not survive one, so RASM draws into images of its own and `present` copies the frame into the canvas.
 - **Do not call RASM from the page's event handlers** (a click, a timer): they run during a pause, when a RASM call has not returned. Store the event and handle it in the loop.
 - **A thread cannot start.** `std::thread` ends the program, so an example that has threads does their work in the frame: `24_map_tiles` makes a tile when it is due.
-- **Points are drawn as triangles**: WebGPU has no 64-bit atomics for the compute path. 1.5 million points in two views take 15 ms a frame in Chrome on an M4 Pro.
+- **Small points take two passes**: WebGPU has no 64-bit atomics, so the compute path keeps the depths first and the points second. 1.5 million points in two views take 9 ms a frame in Chrome on an M4 Pro.
 - **Shaders are read from the pack on the main thread**, when they are first asked for (`shaderThreads` has no effect).
 - **An export cannot write a file.** Export without a path and take the pixels with `takeExport`.
 - **A damaged file can stop the page.** A page's program ends at a C++ exception. A damaged glTF, PNG or scene file fails with an error as anywhere else, but a library that throws on its own data (LASzip, for a `.laz`) ends the program.
@@ -273,7 +273,7 @@ python3 tools/image_tests.py --backend metal --scenes backend_clear,backend_full
 ./build/macOS-release/examples/00_hello_scene --backend metal
 ```
 
-`python3 tools/wgsl_check.py --target msl` compiles every shader of the warm-up list to MSL in a `rasm-cook shaders --check --target msl` process per hardware thread, checks its structs in the scalar layout and compiles it with Metal's own compiler (`MTL4::Compiler`, so it needs the same Mac): all 466 pass (17 s on an M4 Pro). It writes `build/msl/report.txt`.
+`python3 tools/wgsl_check.py --target msl` compiles every shader of the warm-up list to MSL in a `rasm-cook shaders --check --target msl` process per hardware thread, checks its structs in the scalar layout and compiles it with Metal's own compiler (`MTL4::Compiler`, so it needs the same Mac): all 476 pass (17 s on an M4 Pro). It writes `build/msl/report.txt`.
 
 `RASM_C_IMGUI_EXAMPLE` (off by default, on in CI) downloads cimgui at the commit of its 1.92.6 tag (`cmake/RasmCimgui.cmake`) and builds it as a shared library of its own, a second copy of Dear ImGui as a binding has. `examples/33_c_render_graph` then draws a window through it from C, and `tools/check_install.py --ctypes` passes it to `tests/c_api/ctypes_smoke.py`, which draws one from Python. RASM's libraries never link it.
 

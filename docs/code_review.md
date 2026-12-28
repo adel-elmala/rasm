@@ -47,6 +47,8 @@ Links name the file, and the text names the function, because line numbers move.
 
 **B63 — Meshes can vanish when meshlets are switched on while the culling is frozen.** With occlusion culling on, "Meshlets" off and the culling frozen in the RASM window, switching "Meshlets" on draws the large meshes by meshlets whose visibility bits no frame has written yet, so they are missing until the culling is unfrozen. A debugging tool only. Fix direction: treat a run's first meshlet frame as "all visible" in the early phase, or start the bits at 1. *Likely:* read in the code by the review of `P59`, not reproduced.
 
+**B64 — In Safari's engine, `28_point_cloud`'s check pick finds nothing.** In a `WKWebView` the page of the example, run headless by `tools/web_test.py`, logs WebGPU's error "Encoder state is locked", and its pick (`check pick`) reports no hit. In Chrome both are right. The page before `P57` does the same, so the cause is older. A pick also gives the orbit camera its distance under the pointer, so that may fall back to the center in Safari. Fix direction: find the command that is recorded while a pass is open. *Confirmed* (2026-12-29).
+
 ### Seen, not understood yet
 
 **B21 — With NVIDIA's overlay on, closing a window that fills the screen crashes the driver unless it presents with FIFO.** With MAILBOX or IMMEDIATE on Vulkan, `vkDestroyDevice` raised an access violation inside NVIDIA's driver (610.296, RTX 3060), in 40 to 100 % of the runs. The trigger is NVIDIA's overlay: with it off, MAILBOX gave 0 crashes in 16 runs. `vkcube` does not crash in any mode, so the engine does something it does not, and that has not been found (what was tried is in the log). *Partly fixed* in phase 7: the present mode is a setting (`EngineConfig::presentMode`), and FIFO, which never crashed, stays the default. *Open:* the crash itself, whose cause is unknown. Fix direction: test again on a current driver, on Vulkan and on D3D12.
@@ -327,7 +329,14 @@ Measured with changed copies of the shaders, whose pictures are the same (0.004 
 
 Frame times and images are the same, and so is Vulkan's SPIR-V and WebGPU's WGSL. One shader got slower to compile: `cullCount` takes Slang 1.7 to 4 s in place of 1.4 to 2.1, in one pass of Slang (`LoweredElementTypeContext`), so a start with macOS's cache warm and RASM's own empty (which a user seldom sees) has a longest frame of 1.6 s in place of 1.0 (medians of 7 runs of each in turn: 1.1 to 2.7 and 1.0 to 1.3). The load as a function of its own takes Slang 0.3 s there, but Apple's compiler then needs 13 s, or stops when it does not inline the function. Still open: the frame that waits for `cullCount`, and a shader pack for the desktop viewer (69 MB, 11 MB compressed). *Measured.*
 
-**P57 — Points cost a web page 17 ms a frame in Chrome and 29 in Safari.** Core WGSL has no 64-bit atomics, so a page draws each point as a triangle and not on the compute path. Measured with `apps/viewer` and the 10.65 million points of the Autzen scan, all in view, 1920 x 860 to 923, TAA, M4 Pro, Chrome 159 and Safari 26.6.2, one frame at a time from the submit to `onSubmittedWorkDone`:
+**P57 — Points cost a web page 17 ms a frame in Chrome and 29 in Safari.** *Fixed 2026-12-29:* small points take the compute path in a page too, in two raster passes with 32-bit atomics: the first keeps each pixel's nearest depth, the second the point that has it (`RASM_POINT_WORDS` in [pointRaster.slang](../shaders/passes/pointRaster.slang)). So does every GPU without 64-bit atomics (an M1, an M2). The pictures are those of the desktop. The page now draws three points where one would do, as the desktop does. Frames one at a time, whole scan or example in view, M4 Pro, Chrome and WebKit 26.6 (a `WKWebView` that is not on the screen):
+
+| | Chrome before | now | WebKit before | now |
+|---|---|---|---|---|
+| `apps/viewer`, Autzen, 1920 x 849 to 965 (density 1 before, 3 now) | 17.9 ms | 11.1 ms | 25 ms | 10 ms |
+| `28_point_cloud`, 1.5 M points (1566 x 881 in Chrome, 1920 x 1080 in WebKit) | 19.0 ms | 9.3 ms | 43 ms | 7 ms |
+
+What is left: the second pass. On Metal the whole frame of the Autzen scan takes 5.1 ms with two passes and 3.4 with one. The original finding follows. Core WGSL has no 64-bit atomics, so a page draws each point as a triangle and not on the compute path. Measured with `apps/viewer` and the 10.65 million points of the Autzen scan, all in view, 1920 x 860 to 923, TAA, M4 Pro, Chrome 159 and Safari 26.6.2, one frame at a time from the submit to `onSubmittedWorkDone`:
 
 | Points where one would do (`PointMaterial::density`) | Chrome | Safari |
 |---|---|---|

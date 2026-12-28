@@ -44,7 +44,7 @@
   <ul>
     <li>Each point is a <b>splat</b>: a small square, disc or sphere on the screen, a few pixels or a few centimetres wide.</li>
     <li>A big point is <b>one triangle</b> around its square. The pixel stage cuts it to its shape.</li>
-    <li>A small point needs no triangle. A <b>compute shader</b> writes its pixels itself, with one 64-bit max of depth and point per pixel. For points of 1 pixel that is about 12 times faster.</li>
+    <li>A small point needs no triangle. A <b>compute shader</b> writes its pixels itself, with one atomic max of depth and point per pixel. For points of 1 pixel that is about 12 times faster.</li>
     <li>Points near each other form a <b>chunk</b>. Each position is three <b>16-bit steps</b> in the chunk's box: 8 bytes a point.</li>
     <li>The points of a chunk are in an order where <b>every prefix is an even sample</b>. A chunk that is small on screen draws only its first points.</li>
     <li>A <b>colormap</b> turns a value, such as a height, into a color.</li>
@@ -852,6 +852,17 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 </div>
 
 <p>Here compute wins at every size, because every point is drawn. With the level of detail on, a frame costs the same both ways at about 7 pixels (<a href="#compute">section 3</a>). A sphere point costs what a disc does. With the level of detail on, <code>28_point_cloud --points 50000000</code> draws 3.6 M points a frame in its two views.</p>
+
+<p>In a web page (<a href="#words">two passes</a>), a whole frame on an M4 Pro:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>triangles</th><th>compute, two passes</th></tr>
+  <tr><td><code>28_point_cloud</code>, 1.5 M points in two views, Chrome</td><td>19 ms</td><td>9.3 ms</td></tr>
+  <tr><td>the same in Safari's engine, on a larger canvas</td><td>43 ms</td><td>7 ms</td></tr>
+  <tr><td>a scan of 10.65 M points, all drawn, 1920 × 1080, Chrome</td><td>36.5 ms</td><td>7.7 ms</td></tr>
+</table>
+</div>
 
 <h3>Where it lives in code</h3>
 

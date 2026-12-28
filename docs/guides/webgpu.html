@@ -747,7 +747,7 @@
   <figcaption>The slow work is on the right, so the page only waits for messages. The buffer with the points is handed over, not copied.</figcaption>
 </figure>
 
-<p>Measured with the 10.65 million points of the Autzen scan, in Chrome on an M4 Pro: the first picture came after 3.4 seconds and the last part in view after 11.2. While it loaded, the page's own work never held a frame back for more than 10.4 ms. The graphics card needs longer: 17 ms for a frame with the whole scan in view, and 29 in Safari (<code>P57</code>).</p>
+<p>Measured with the 10.65 million points of the Autzen scan, in Chrome on an M4 Pro: the first picture came after 3.4 seconds and the last part in view after 11.2. While it loaded, the page's own work never held a frame back for more than 10.4 ms. The graphics card needs a little longer: 11 ms for a frame with the whole scan in view, and 10 in Safari's engine.</p>
 
 <p>There are two more reasons for workers here. A worker may wait for an answer, and a page must not. And a damaged file can end the program that reads it: then only that worker ends, the page counts the part as unreadable, and it starts a new worker.</p>
 
