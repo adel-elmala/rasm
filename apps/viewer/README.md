@@ -96,5 +96,5 @@ It uses only RASM's public API. Where the API is not enough, the gap goes into t
 ## It is done when
 
 - Anyone can open the web page or download the app.
-- It opens a cloud larger than the memory of the Mac it is tested on (24 GiB).
+- It opens a cloud larger than the memory of the Mac it is tested on (24 GiB). It does: a generated LAS file of 26.3 GB (732 million points) takes about 2 minutes the first time, because the viewer sorts it, and 2 seconds after that, with at most 3.5 GB of memory.
 - Five people from outside the project have opened a file of their own and said what was missing.
