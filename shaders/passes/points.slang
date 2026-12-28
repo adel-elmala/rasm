@@ -101,6 +101,7 @@ PointVertex vertMain(uint vertexID : SV_VertexID)
     output.materialIndex    = (*instance).materialIndex;
     if ((getPickSkip() & PICK_SKIP_POINTS) != 0)
         output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
+    output.clipPosition     = getPickPosition(scene, output.clipPosition);
 #endif
     return output;
 }

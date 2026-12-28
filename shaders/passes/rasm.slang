@@ -243,6 +243,9 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
     VSOutput output               = getVertexOutput(instance, (*slot).row, (*shape).vertexOffset, getIndexValue(input.vertexID, (*shape).vertexOffset), 0, 0);
     if (gGlyph.color.a < 0.0)
         output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
+#if defined(RASM_PICK)
+    output.clipPosition           = getPickPosition(pc.scene, output.clipPosition);
+#endif
     return output;
 #else
     // Each draw names its instance row in firstInstance (D6). Slang lowers SV_VertexID to (VertexIndex - BaseVertex)
@@ -256,7 +259,13 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
     lod                           = getDrawLod(pc.scene, instance, (*draw).firstIndex);
     meshletKey                    = getMeshletKey((*draw).firstIndex, (*draw).firstInstance);
 #endif
+#if defined(RASM_PICK)
+    VSOutput output               = getVertexOutput(instance, (*draw).firstInstance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset), lod, meshletKey);
+    output.clipPosition           = getPickPosition(pc.scene, output.clipPosition);
+    return output;
+#else
     return getVertexOutput(instance, (*draw).firstInstance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset), lod, meshletKey);
+#endif
 #endif
 }
 

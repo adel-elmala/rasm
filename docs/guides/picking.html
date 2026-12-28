@@ -44,7 +44,7 @@
   <ul>
     <li>An <b>ID buffer</b> is an image whose pixels hold numbers, not colors: which object drew the pixel, and where it hit it.</li>
     <li>Draw it with the <b>same vertex code</b> as the image, so it sees exactly what the user sees: animated, deformed, spread on screen.</li>
-    <li>Draw it only for the <b>rect you ask about</b>: a narrow frustum through those pixels culls almost everything, and a shifted viewport puts the view's pixels in a tiny target.</li>
+    <li>Draw it only for the <b>rect you ask about</b>: a narrow frustum through those pixels culls almost everything, and moving the rect to the whole clip volume puts the view's pixels in a tiny target.</li>
     <li>Read it back <b>a few frames later</b>, when the GPU is done. Never wait for it in the frame that asked.</li>
     <li>Write the hit point <b>relative to the camera</b> in floats, and add the camera's position in doubles on the CPU: good to a fraction of a millimetre, even in a planet-sized world.</li>
     <li>A rect gives many pixels: <b>group</b> them by object, nearest the rect's centre first.</li>
@@ -142,10 +142,10 @@
       <path d="M135,50V80M150,50V80M120,65H165" class="grid"/>
       <text x="142" y="96" class="mid small">the target</text>
       <circle cx="10" cy="10" r="4" class="hot"/>
-      <text x="18" y="26" class="small">the viewport starts at (−x, −y)</text>
+      <text x="18" y="26" class="small">the view starts at (−x, −y)</text>
     </svg>
-    <h4>A shifted viewport</h4>
-    <p>Keep the view's whole viewport, W × H, but start it at (−x, −y). The rect's pixels land on a target the size of the rect, and everything else is cut off.</p>
+    <h4>A shifted view</h4>
+    <p>Draw as if the view's W × H pixels started at (−x, −y). The rect's pixels land on a target the size of the rect, and everything else is cut off. A viewport can say so, but WebGPU in Safari refuses one that starts at a negative place. The same stretch as the narrow frustum's, on each vertex's clip position, works everywhere.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two pixel grids, the view's and the target's, with the same sample point at the centre of each pixel. The shift is a whole number of pixels, so every sample is where the view's was.">
@@ -502,7 +502,7 @@
 <p><code>Renderer::pick</code> takes a view of <code>Renderer::render(views, count)</code>, or a scene, camera and render target of the application's own graph, and a <code>PickDesc</code>: the rect in the view's pixels (<code>ViewPixels</code>, at most <code>MAX_PICK_SIZE</code> on each side), <code>minAlpha</code> and the <code>skip</code> mask. It returns a <code>PickHandle</code>. The next <code>endFrame</code> records it, <code>isPickReady</code> says when the answer is in, and <code>takePick</code> fills an array of <code>PickHit</code>s. Nothing runs while nobody picks: no pass, no barrier, no memory.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="RASM's pick in endFrame, after the frame's passes. For each pick: the view's SceneData from this frame is copied with the projection without jitter, the rect's frustum planes and the pick's own culling buffer; countMain and writeMain cull the view's draw list into it; the pick pipelines draw those draws into the pick's column of the slot's two R32G32B32A32_UINT targets, with the viewport shifted by the rect. Then one copy of the targets' used corner into a host-readable buffer. Two frames later readPicks groups the pixels and maps each instance row to its entity with the slot's InstanceOwners.">
+  <svg viewBox="0 0 760 300" role="img" aria-label="RASM's pick in endFrame, after the frame's passes. For each pick: the view's SceneData from this frame is copied with the projection without jitter, the rect's frustum planes and the pick's own culling buffer; countMain and writeMain cull the view's draw list into it; the pick pipelines draw those draws into the pick's column of the slot's two R32G32B32A32_UINT targets, the rect moved to the whole column. Then one copy of the targets' used corner into a host-readable buffer. Two frames later readPicks groups the pixels and maps each instance row to its entity with the slot's InstanceOwners.">
     <rect x="20" y="20" width="160" height="56" rx="6" class="cpu"/><text x="100" y="42" class="mid mono small">pick(view, desc)</text><text x="100" y="60" class="mid small">a request, any time</text>
     <line x1="180" y1="48" x2="214" y2="48" class="arrow" marker-end="url(#ah)"/>
     <rect x="216" y="20" width="170" height="56" rx="6" class="cpu"/><text x="301" y="42" class="mid small">SceneData of the view,</text><text x="301" y="60" class="mid small">rect planes, no jitter</text>
@@ -530,7 +530,7 @@
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Narrow frustum</td><td><code>getPickClipMatrix</code> is the stretch, and <code>getFrustumPlanes</code> gives the planes. The cull is the view's own (<code>shaders/passes/cull.slang</code>), without occlusion culling and meshlets.</td></tr>
-  <tr><td>Small target</td><td>Up to <code>MAX_FRAME_PICKS</code> (8) picks a frame lie side by side in one row, at most <code>MAX_PICK_ROW_WIDTH</code> (2048) pixels wide. The others wait a frame.</td></tr>
+  <tr><td>Small target</td><td>Up to <code>MAX_FRAME_PICKS</code> (8) picks a frame lie side by side in one row, at most <code>MAX_PICK_ROW_WIDTH</code> (2048) pixels wide. The others wait a frame. <code>getPickPosition</code> (<code>shaders/lib/pick.slang</code>) stretches the rect over the pick's column.</td></tr>
   <tr><td>Same vertex code</td><td><code>shaders/passes/rasm.slang</code> compiled with <code>RASM_PICK</code>: <code>vertMain</code> as in the image, <code>pickMain</code> instead of <code>fragMain</code>. The pipelines are made at the first pick, or in the first frame of an orbit camera, whose <a href="camera-controllers.html#zoom-at-point">pans and zooms</a> pick.</td></tr>
   <tr><td>Position</td><td>In the view's render space (<a href="large-world-precision.html">Large worlds</a>); <code>toWorldPosition</code> adds the view's origin of that frame. An overlay or a label gives the ground under it.</td></tr>
   <tr><td>Ids that outlive the frame</td><td>The GPU writes the instance row. <code>InstanceOwners</code> keeps which entity each row held in each frame slot, so <code>readPicks</code> names the old <code>EntityHandle</code>, and <code>Renderer::isAlive</code> then says it is dead.</td></tr>
