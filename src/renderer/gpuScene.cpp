@@ -597,8 +597,6 @@ namespace rasm
         return ctx.getGpuReference(gpuScene.sceneData[frame]) + view * SCENE_DATA_STRIDE;
     }
 
-    // The planes of clip space (-w <= x, y <= w and 0 <= z <= w) are sums of rows of projection * view, in world space.
-    // The infinite far plane of reversed-Z comes out as (0, 0, 0, nearZ), which every sphere passes.
     bool isPlain(const Material &material)
     {
         if (material.type != MaterialType::PBR)
@@ -611,6 +609,8 @@ namespace rasm
         return true;
     }
 
+    // The planes of clip space (-w <= x, y <= w and 0 <= z <= w) are sums of rows of projection * view, in world space.
+    // The infinite far plane of reversed-Z comes out as (0, 0, 0, nearZ), which every sphere passes.
     void getFrustumPlanes(const glm::mat4 &viewProjection, glm::vec4 planes[6])
     {
         const glm::mat4 rows = glm::transpose(viewProjection);
@@ -651,6 +651,7 @@ namespace rasm
         gpuScene->instanceAlphaModes.assign(config.maxInstances, AlphaMode::NONE);
         gpuScene->instanceBlendMethods.assign(config.maxInstances, BlendMethod::SORTED);
         gpuScene->instancePlain.assign(config.maxInstances, 0);
+        gpuScene->materialPlain.assign(config.maxMaterials + 1, 0);
         gpuScene->instancePoints.assign(config.maxInstances, 0);
         // A word of meshlet visibility bits per instance row on average: 32 meshlets. Each view with occlusion culling
         // has this many words (createSceneView); a row that finds none left has no bits, and is only culled less.
@@ -974,7 +975,7 @@ namespace rasm
                 gpuScene->blendMethodLogged = true;
             }
             uint8_t &storedPlain = gpuScene->instancePlain[state.firstInstance + i];
-            const auto plain = static_cast<uint8_t>(isPlain(material));
+            const uint8_t plain = gpuScene->materialPlain[material.handle.index];
             changed = changed || storedCullMode != wantedCullMode || storedAlphaMode != material.alphaMode || storedPoints != points || storedBlendMethod != blendMethod || storedPlain != plain;
             // Tier B draws a draw slot's instances with its material's textures, so a new material moves the draw to another slot.
             uint32_t &storedMaterial = gpuScene->instanceMaterials[state.firstInstance + i];
@@ -1055,6 +1056,7 @@ namespace rasm
         }
         const gfx::MaterialData row = toMaterialData(ctx, materialRef, normalMapFormat, heightsFormat, fontSlot, fontRange);
         gpuScene->materials.setRow(static_cast<uint32_t>(material.index), &row);
+        gpuScene->materialPlain[material.index] = isPlain(materialRef) ? 1 : 0;
     }
 
     // The rows are free for another entity at once: each frame slot has its own copy of the table, written only after its

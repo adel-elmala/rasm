@@ -305,6 +305,7 @@ namespace rasm
         bool                            blendMethodLogged                                                   = false;
         bool                            sampleShadingLogged                                                 = false;
         std::vector<uint8_t>            instancePlain;                                                              // per instance row: isPlain of its material
+        std::vector<uint8_t>            materialPlain;                                                              // per material row: isPlain, which a moving entity's refresh reads every frame
         std::vector<uint8_t>            instancePoints;                                                             // per instance row: POINT_RUN_*
         RangeAllocator                  instanceRows;                                                               // a range per entity, reused at once: each slot has its own copy
         RangeAllocator                  meshletWords;                                                               // each view's meshlet visibility words, a range per instance row of a mesh with meshlets
