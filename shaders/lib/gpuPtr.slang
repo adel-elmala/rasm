@@ -954,8 +954,8 @@ BindlessRawTexture getRawTexture(uint index)
     return result;
 }
 // The texture index of a material's slot (rasm::PbrSlot), read where the draw's material group holds it, with no search:
-// the slot is then a constant, and the switch around the sample call goes away. See-through draws, which sort
-// themselves, and glyphs have no material group.
+// it is one of two slots, the material's own or the raw one of a texture that does not filter. See-through draws and
+// glyphs search, because a draw of theirs may have no material group.
 BindlessTexture getMaterialTexture(uint index, uint slot)
 {
 #if defined(RASM_ALPHA_BLEND) || defined(RASM_GLYPHS)

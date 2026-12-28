@@ -661,7 +661,7 @@
   <figcaption>An index that no slot holds samples as 0. The <a href="render-graphs.html">render graph</a> names the textures that a pass reads, and <code>Renderer::addSceneTextures</code> those of the scene.</figcaption>
 </figure>
 
-<p>The search costs time at every sample, so RASM skips it where it can. A material's textures always sit in the same slots of group 2: base color first, then metallic-roughness, and so on. <code>getMaterialTexture</code> reads that slot at once. A shadow map can only be in one of the 8 raw slots, so <code>getRawTexture</code> looks only there. In Chrome, a frame of the Sponza scene went from 2.4 to 2.1 ms with both and the shorter memory reads (M4 Pro).</p>
+<p>The search costs time at every sample, so RASM skips it where it can. The textures of an opaque or cut-out material always sit in the same slots of group 2: base color first, then metallic-roughness, and so on. <code>getMaterialTexture</code> reads that slot at once. A shadow map can only be in one of the 8 raw slots, so <code>getRawTexture</code> looks only there. See-through objects, text and decals still search as in the picture. In Chrome, a frame of the Sponza scene went from 2.4 to 2.1 ms with both and the shorter memory reads (M4 Pro).</p>
 
 <p>A pass has room for 12 filtered 2D textures, 8 raw ones (depth, 32-bit floats, heights), 7 cubes and a few special ones. A texture too many is left out, with an error in the log. In all, a shader stage needs 39 sampled textures. That is more than the 16 that WebGPU promises, so an adapter that gives fewer cannot run RASM (<code>D79</code>).</p>
 

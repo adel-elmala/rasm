@@ -682,8 +682,8 @@ namespace rasm
             if (digits == end || end - digits > 9 || offset <= open || text.compare(offset, OFFSET.size(), OFFSET) != 0)
                 continue;
             const unsigned long bytes = std::stoul(text.substr(digits, end - digits));
-            // Another index before this one's end, or an offset inside a word.
-            if (text.find(']', open) != end + OFFSET_END.size() - 1 || bytes % 4 != 0)
+            // Another index or another pool's read before this one's end, or an offset inside a word.
+            if (text.find(']', open) != end + OFFSET_END.size() - 1 || text.find("gPool", open) < end || bytes % 4 != 0)
                 continue;
             out.append(text, copied, offset - copied);
             out.append(")/4 + " + std::to_string(bytes / 4) + "u]");

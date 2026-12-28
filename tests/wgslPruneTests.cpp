@@ -56,7 +56,8 @@ TEST_CASE("mergeWgslReads counts a pool's words in place of its bytes")
                        "    let d : u32 = gPool0_0[(x + u32(6))/4];\n"
                        "    let e : u32 = other_0[(x + u32(8))/4];\n"
                        "    let f : u32 = gPool0_0[(rows_0[u32(1)] + u32(8))/4];\n"
-                       "    let g : u32 = gPool0_0[(u32(8))/4];";
+                       "    let g : u32 = gPool0_0[(u32(8))/4];\n"
+                       "    let h : u32 = gPool0_0[(gPool1_0[(x + u32(4))/4] + u32(8))/4];";
     rasm::mergeWgslReads(text);
     CHECK(text == "    let a : u32 = gPool0_0[(x)/4];\n"
                   "    let b : u32 = gPool0_0[(x)/4 + 1u];\n"
@@ -64,7 +65,8 @@ TEST_CASE("mergeWgslReads counts a pool's words in place of its bytes")
                   "    let d : u32 = gPool0_0[(x + u32(6))/4];\n"
                   "    let e : u32 = other_0[(x + u32(8))/4];\n"
                   "    let f : u32 = gPool0_0[(rows_0[u32(1)] + u32(8))/4];\n"
-                  "    let g : u32 = gPool0_0[(u32(8))/4];");
+                  "    let g : u32 = gPool0_0[(u32(8))/4];\n"
+                  "    let h : u32 = gPool0_0[(gPool1_0[(x)/4 + 1u] + u32(8))/4];");
 }
 
 TEST_CASE("pruneWgsl keeps a struct read whole and a value with a side effect")

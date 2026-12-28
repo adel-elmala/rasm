@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A point cloud in an octree is drawn faster: its coarse nodes take the compute path too. All 10.65 million points of the Autzen scan take 3.6 ms a frame in place of 6.0 (Metal, M4 Pro). The picture does not change.
 - Small points take the compute path on every GPU, not only where it has 64-bit atomics: in web pages, and on an M1 or an M2. A page with 1.5 million points takes 9 ms a frame in Chrome in place of 19, and 7 in place of 43 in Safari's engine (M4 Pro). The viewer's page now draws scans as densely as the desktop app.
 - Scenes with many lights are drawn faster: a light that does not reach a pixel is no longer shaded there. A test scene with 1000 lights takes 3.8 ms a frame in place of 5.4 (Metal, M4 Pro). The picture does not change.
-- Web pages are drawn faster: the shaders find their textures without a search. Sponza takes 2.1 ms a frame in Chrome in place of 2.4 (M4 Pro).
+- Web pages are drawn faster: an opaque material's textures are found without a search. Sponza takes 2.1 ms a frame in Chrome in place of 2.4 (M4 Pro).
 
 ### Fixed
 

@@ -905,7 +905,7 @@ slots needed = textures alive + textures freed in the last F frames
   <tr><td>Size</td><td>Lowered to what the device allows, with a warning, and at most <code>MAX_BINDLESS_TEXTURES</code> (65536), so that a slot fits in 16 bits.</td></tr>
   <tr><td>Images that shaders write</td><td>Binding 1 of the same set, with <code>MAX_BINDLESS_STORAGE_IMAGES</code> (1024) slots, read with <code>getStorageImage</code>. The first 32 are kept for the <a href="image-based-lighting.html#in-rasm">environment bake</a>.</td></tr>
   <tr><td>Features of section 4</td><td>All but the variable count. The size is fixed when the set's layout is made.</td></tr>
-  <tr><td>Non-uniform indices</td><td><code>getTexture</code> takes the index of a draw's own material, with no mark. <code>getTextureNonUniform</code> is for decals, particles and the colormaps of points. In the pixel shader of a mesh pipeline, <code>getTexture</code> marks the index too: one wave there may shade several draws.</td></tr>
+  <tr><td>Non-uniform indices</td><td><code>getMaterialTexture</code> and <code>getTexture</code> take the index of a draw's own material, with no mark. <code>getTextureNonUniform</code> is for decals, particles and the colormaps of points. In the pixel shader of a mesh pipeline, <code>getTexture</code> marks the index too: one wave there may shade several draws.</td></tr>
   <tr><td>Allocation and freeing</td><td>As in sections 5 and 6: <code>freeBindlessSlots</code>, then <code>nextBindlessTextureIndex</code>. The release queue is the retire list (<a href="resource-lifetime.html">deferred destruction</a>).</td></tr>
   <tr><td>No texture</td><td>The number <code>INVALID_TEXTURE_INDEX</code> (0xFFFFFFFF) and a branch, <code>hasTexture</code>. There are no default textures.</td></tr>
   <tr><td>Samplers</td><td>18 shared ones, one for each <code>SamplerType</code>. A texture has one slot, so one sampler. An image that a glTF file uses with two samplers is uploaded twice.</td></tr>
@@ -924,7 +924,7 @@ slots needed = textures alive + textures freed in the last F frames
   <tr><td>Vulkan's features, layout and write</td><td><code>VulkanDevice::createBindlessDescriptorSetLayout</code>, <code>VulkanDevice::updateBindlessTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Slot numbers into a material's row</td><td><code>convertToGfxMaterial</code>, <code>Renderer::writeMaterialRow</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Materials that take slots</td><td><code>Renderer::createMaterial</code>, <code>Renderer::updateMaterial</code> in <code>src/assets/material.cpp</code>; <code>createImportTexture</code> in <code>src/assets/materialImport.cpp</code></td></tr>
-  <tr><td>The shaders' side</td><td><code>getTexture</code>, <code>getCubeTexture</code>, <code>getStorageImage</code> and the others in <code>shaders/lib/gpuPtr.slang</code>; <code>hasTexture</code>, <code>sampleBaseColor</code> in <code>shaders/lib/core.slang</code></td></tr>
+  <tr><td>The shaders' side</td><td><code>getTexture</code>, <code>getMaterialTexture</code>, <code>getRawTexture</code> (shadow maps), <code>getCubeTexture</code>, <code>getStorageImage</code> and the others in <code>shaders/lib/gpuPtr.slang</code>; <code>hasTexture</code>, <code>sampleBaseColor</code> in <code>shaders/lib/core.slang</code></td></tr>
 </table>
 </div>
 
