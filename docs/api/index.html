@@ -147,11 +147,11 @@ cmake --install build/x64-release   # if you built it too</code></pre></li>
 <pre><code>cmake_minimum_required(VERSION 3.21)
 project(my_app CXX)
 
-find_package(rasm 0.2 CONFIG REQUIRED)
+find_package(rasm 0.3 CONFIG REQUIRED)
 
 add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE rasm::rasm)   # adds C++20, glm
-# The renderer alone (rasm::Renderer, no Engine or AssetLoader): find_package(rasm 0.2 CONFIG REQUIRED COMPONENTS renderer)
+# The renderer alone (rasm::Renderer, no Engine or AssetLoader): find_package(rasm 0.3 CONFIG REQUIRED COMPONENTS renderer)
 # and rasm::renderer, which needs no SDL3, tinyobjloader, libktx or LASzip.
 
 # Shaders are compiled at runtime: copy them next to the executable.

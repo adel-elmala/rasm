@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+The first application built on RASM, a viewer for LiDAR scans, and RASM in the browser. The API drops the names the viewer showed to be wrong.
+
+### Upgrading from 0.2.0
+
+- `find_package(rasm 0.2)` does not accept 0.3: write `0.3`.
+- **The C API is 2.0.** A program built with a 1.x header gets `RASM_ERROR_VERSION`: build it against the new `rasm_c.h`, with the table under [Changed](#changed). **Check every `loop` of `rasm_animation_play`:** `RASM_TRUE` still compiles, but means `CLAMP` now, and `REPEAT` is 0.
+- **Passes of your own:** what they call moved from `Engine` and `Renderer` to `RenderContext`, and the low-level API has new names in place of Vulkan's. Two tables under [Changed](#changed) give each old name and its new one.
+- `FrameStats::cpuFrameMs` is `frameMs`.
+- **The mouse buttons are swapped:** left moves and right turns. `setCameraButtons` puts them back.
+- **An orbit camera's wheel zooms toward the pointer**, no longer toward the center.
+- On WebGPU, a shader of yours that reads a storage image with `getStorageImage` must read it as a sampled texture in a later pass.
+- **Cook your shader packs again.** A pack belongs to the RASM version that made it. Cooked models still load.
+- `rasm-cook shaders --target wgsl|msl` writes a pack; the report it wrote before needs `--check`.
+
 ### Added
 
 - A point cloud viewer, `apps/viewer` (`-DRASM_BUILD_VIEWER=OFF` leaves it out): drop a LAS or LAZ file on its window and look around in it, in the file's own coordinates. It is the start of the application that [apps/viewer/README.md](apps/viewer/README.md) describes.
@@ -387,6 +403,7 @@ These change behaviour or break code for anyone who built against `main` before 
 - Root motion moves entities by translation only (`D64`), and particle collision sees one view's depth of two frames before (`D67`).
 - See the [code review of that time](docs/log/code_review_2026.md) for the full list.
 
-[Unreleased]: https://github.com/adel-elmala/rasm/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/adel-elmala/rasm/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/adel-elmala/rasm/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/adel-elmala/rasm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/adel-elmala/rasm/releases/tag/v0.1.0

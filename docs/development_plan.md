@@ -11,7 +11,7 @@ What RASM builds next. IDs such as `B26` and `D44` refer to the [code review](co
 | Embedding | `Engine` or `Renderer` alone, several windows and views, headless, a stable C API |
 | Backends | Vulkan, Direct3D 12, Metal 4 and WebGPU (Dawn, on Windows and macOS) run every example and every image test |
 | Tested on | Windows with an NVIDIA GPU, macOS on Apple silicon, and software GPUs in CI. **Linux only in CI, and never on AMD or Intel GPUs** |
-| Released | 0.2.0 (2026-12-25), with all four backends. 0.1.0 (2026-12-02) had Vulkan only |
+| Released | 0.3.0 (2026-12-28), with the viewer and the browser version. 0.2.0 (2026-12-25) had all four backends. 0.1.0 (2026-12-02) had Vulkan only |
 
 ## The target
 

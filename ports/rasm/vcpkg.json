@@ -1,6 +1,6 @@
 {
   "name": "rasm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A GPU-driven rendering engine for games, maps and visualization, on Vulkan, Direct3D 12, Metal 4 and WebGPU",
   "homepage": "https://github.com/adel-elmala/rasm",
   "documentation": "https://adel-elmala.github.io/rasm/",
