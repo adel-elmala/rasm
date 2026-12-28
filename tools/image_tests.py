@@ -443,7 +443,8 @@ def main():
                          [f"{name} (Dawn on {api})" for name, api in re.findall(r"WebGPU adapter: (.+?) \(Dawn on (\w+)", log)]))
     table = [line for line in log.splitlines() if re.match(r"^(test |\S+ +(pass|FAIL|update|skip) |skipped: |\d+ of \d+ tests|  \S)", line)]
     if sharded:
-        table = log[log.rindex("test           result"):].splitlines()
+        # A shard's own table is merged into the last one, but not the lines above it that say what a failed check saw.
+        table = [line for line in table if line.startswith("  ")] + log[log.rindex("test           result"):].splitlines()
     messages = [line for line in log.splitlines() if re.match(r"^\[(ERROR|WARNING): (Validation|Performance|General)\]", line) or re.search(r"\] \[(error|warning)\] ", line)]
     # What the backend_present_ tests get on a window without their mode, which presents with FIFO.
     messages = [line for line in messages if not re.search(r"The window has no (MAILBOX|IMMEDIATE) present mode", line)]
