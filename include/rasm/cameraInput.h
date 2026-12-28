@@ -57,6 +57,7 @@ namespace rasm
         glm::vec2       pointerNdc      = glm::vec2(0.0f);      // the pointer in the area's NDC, from the last event that told
         float           wheel           = 0.0f;                 // this frame's steps, with the pointer in the area or not seen yet
         CameraButtons   buttons         = {};
+        float           aspect          = 0.0f;                 // the last event's area: its width over its height
     };
 
     // Window points to the camera's NDC: both axes divided by the area's smaller side, so the trackball stays round

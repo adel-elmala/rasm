@@ -565,6 +565,10 @@ engine.setMouseGrab(dragging);</code></pre>
     glm::vec2 panStart = glm::vec2(0.0f);
     glm::vec2 panEnd   = glm::vec2(0.0f);
     glm::vec2 pointer  = glm::vec2(0.0f);
+
+    float      aspect      = 0.0f;
+    bool       zoomAtPoint = false;
+    glm::dvec3 zoomPoint   = glm::dvec3(0.0);
 };</pre>
   <div class="body">
     <p>One frame of input for <code>updateCamera</code> and <a href="#updateCameraRig"><code>updateCameraRig</code></a>, from <a href="#takeCameraInput"><code>takeCameraInput</code></a> or your own code.</p>
@@ -573,6 +577,8 @@ engine.setMouseGrab(dragging);</code></pre>
       <dt>panStart, panEnd</dt><dd>The pan drag of this frame, in the same NDC: a trackball moves its center by it; a free-fly camera looks with it too. Which button gives which drag: <a href="#CameraButtons"><code>CameraButtons</code></a>.</dd>
       <dt>pointer</dt><dd>The pointer in the same NDC, where an orthographic view zooms. 0 (the center) when no event told where it is.</dd>
       <dt>wheelDelta</dt><dd>Wheel steps this frame (positive = away from you).</dd>
+      <dt>aspect</dt><dd>The view's width over its height, which <code>takeCameraInput</code> fills in. A trackball gives its projection this shape before it moves. 0: the projection keeps the shape it has.</dd>
+      <dt>zoomAtPoint, zoomPoint</dt><dd>With <code>true</code>, the wheel of a perspective view zooms at <code>zoomPoint</code>, a point of the world that stays where it is in the picture. The trackball's <code>radius</code> becomes the point's depth, and <code>center</code> goes there, straight ahead: a pan and an orbit afterwards are those of what you zoomed at. Set them yourself, for example from a <a href="../guides/picking.html">pick</a> of what is under the pointer. With <code>false</code>, it zooms toward the trackball's center. How it works: <a href="../guides/camera-controllers.html#zoom-at-point">A perspective zoom at the pointer</a>.</dd>
       <dt>deltaTime</dt><dd>Seconds since the last frame, or <code>EngineConfig::fixedDeltaTime</code> when it is set. Used for free-fly movement and easing.</dd>
       <dt>forward … right</dt><dd>Held keys: W, S, A, D by position.</dd>
     </dl>
@@ -622,6 +628,7 @@ engine.render(scene, camera);</code></pre>
     CameraController    controller      = {.type = CameraController::Type::NONE};
     Transform           transform       = {};
     Transform           targetTransform = {};
+    glm::dvec3          centerLag       = glm::dvec3(0.0);
 };</pre>
   <div class="body">
     <p>What a controller keeps for one camera, in <code>rasm/cameraController.h</code>. Each engine camera holds one too (<a href="#Camera"><code>Camera::rig</code></a>).</p>
@@ -629,6 +636,7 @@ engine.render(scene, camera);</code></pre>
       <dt>controller</dt><dd>The controller and its state: <code>radius</code>, <code>yaw</code> and <code>pitch</code> change with the input.</dd>
       <dt>transform</dt><dd>The eased pose: the one to render, for <code>setCameraTransform</code>.</dd>
       <dt>targetTransform</dt><dd>The pose the controller wants; <code>transform</code> eases toward it. Set it yourself with the <code>NONE</code> controller to get a smoothed move.</dd>
+      <dt>centerLag</dt><dd>While a zoom at a point eases: how far the center that <code>transform</code> looks at is from the controller's. <code>updateCameraRig</code> keeps it; leave it alone.</dd>
     </dl>
   </div>
 </div>
@@ -645,7 +653,7 @@ engine.render(scene, camera);</code></pre>
 void updateCameraRig(CameraRig&amp; rig, CameraProjection&amp; projection, const CameraInput&amp; input);</pre>
   <div class="body">
     <p>One frame: the controller moves <code>targetTransform</code> by the input, then <code>transform</code> eases toward it with <code>easingSpeed</code>. With <code>NONE</code> only the easing runs. The same function moves the engine's cameras, so a rig and an engine camera with the same controller and input end in the same pose.</p>
-    <p>With the camera's <code>projection</code>, a trackball pans by the projection's size at its center (<var>r</var> · tan(<var>fovY</var> / 2), or half the box's smaller side), and for an orthographic projection the wheel scales the box by <code>CAMERA_WHEEL_ZOOM</code> a step and moves the center by the pointer's offset times (1 − the scale), at once: the point under <code>CameraInput::pointer</code> stays put. Set the changed projection back with <a href="#setCameraProjection"><code>setCameraProjection</code></a>. Keep the box's aspect the view's (<code>D49</code>): the engine fits the box's width to the view, so fit the height before each update, as <code>examples/27_cad_views</code> does. Without a projection, a trackball pans as a 45° perspective camera would, and the wheel scales the radius.</p>
+    <p>With the camera's <code>projection</code>, a trackball pans by the projection's size at its center (<var>r</var> · tan(<var>fovY</var> / 2), or half the box's smaller side), and for an orthographic projection the wheel scales the box by <code>CAMERA_WHEEL_ZOOM</code> a step and moves the center by the pointer's offset times (1 − the scale), at once: the point under <code>CameraInput::pointer</code> stays put. Set the changed projection back with <a href="#setCameraProjection"><code>setCameraProjection</code></a>. Before a pan, an orbit or a zoom, the projection takes <code>CameraInput::aspect</code>, the view's shape: an orthographic box keeps its width and gets a new height, as the view draws it. A perspective view's wheel scales the radius, or, with <code>CameraInput::zoomAtPoint</code>, the distance to <code>zoomPoint</code>, so that point stays where it is in the picture. Without a projection, a trackball pans as a 45° perspective camera would, and the wheel scales the radius.</p>
     <pre><code>rasm::updateCameraRig(view.rig, view.projection, rasm::takeCameraInput(view.input, capture, engine.getDeltaTime()));
 engine.setCameraTransform(view.camera, view.rig.transform);
 engine.setCameraProjection(view.camera, view.projection);</code></pre>
@@ -668,6 +676,7 @@ engine.setCameraProjection(view.camera, view.projection);</code></pre>
     glm::vec2   pointerNdc      = glm::vec2(0.0f);
     float       wheel           = 0.0f;
     CameraButtons buttons       = {};
+    float       aspect          = 0.0f;
 };</pre>
   <div class="body">
     <p>What one camera's input keeps between events, in <code>rasm/cameraInput.h</code>. Feed it a frame's events with <code>addCameraInputEvent</code>, then take the frame's <code>CameraInput</code> with <code>takeCameraInput</code>. The engine keeps one for the main window; keep one per view of your own.</p>
@@ -680,6 +689,7 @@ engine.setCameraProjection(view.camera, view.projection);</code></pre>
       <dt>pointerNdc</dt><dd>The pointer in the area's NDC, from the last move or button event: <code>CameraInput::pointer</code>.</dd>
       <dt>wheel</dt><dd>This frame's wheel steps with the pointer in the area, or not seen yet.</dd>
       <dt>buttons</dt><dd>Which drag each mouse button starts (<a href="#CameraButtons"><code>CameraButtons</code></a>). Set it before the events, for example a left-button pan in a flat view.</dd>
+      <dt>aspect</dt><dd>The last event's area, its width over its height: <code>CameraInput::aspect</code>.</dd>
     </dl>
   </div>
 </div>

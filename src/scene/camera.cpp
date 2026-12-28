@@ -1,5 +1,6 @@
 #include "rasm/camera.h"
 #include "rasm/renderer.h"
+#include "core/utils.h"
 #include "renderer/clipPlanes.h"
 #include "renderer/grid.h"
 #include "renderer/viewGraph.h"
@@ -13,27 +14,6 @@ namespace rasm
 {
     namespace
     {
-        void setProjectionAspect(CameraProjection &projection, float aspect)
-        {
-            if (projection.type == CameraProjection::Type::PERSPECTIVE)
-            {
-                projection.perspective.aspect = aspect;
-            }
-            else if (projection.type == CameraProjection::Type::ORTHOGRAPHIC)
-            {
-                // calculate the orthographic aspect ratio based on the new aspect
-                auto centerX = (projection.orthographic.left + projection.orthographic.right) * 0.5f;
-                auto centerY = (projection.orthographic.bottom + projection.orthographic.top) * 0.5f;
-                auto halfWidth = (projection.orthographic.right - projection.orthographic.left) * 0.5f;
-                auto halfHeight = halfWidth / aspect;
-
-                projection.orthographic.left = centerX - halfWidth;
-                projection.orthographic.right = centerX + halfWidth;
-                projection.orthographic.bottom = centerY - halfHeight;
-                projection.orthographic.top = centerY + halfHeight;
-            }
-        }
-
         bool hasInfiniteFar(const CameraProjection::Perspective &perspective)
         {
             return perspective.farZ == 0.0f || perspective.farZ == std::numeric_limits<float>::infinity();
