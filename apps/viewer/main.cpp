@@ -733,7 +733,15 @@ int main(int argc, char **argv)
         else if (i + 1 < argc && std::strcmp(argv[i], "--terrain") == 0)
             terrain = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--link") == 0)
+        {
             link = argv[++i];
+            const viewer::SharedView view = viewer::readLink(link);
+            if (view.scan.empty() && view.file.empty())
+            {
+                std::fprintf(stderr, "--link: this link names no scan, or is too long.\n");
+                return 1;
+            }
+        }
         else if (i + 1 < argc && std::strcmp(argv[i], "--image") == 0)
             image = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--measure") == 0)
@@ -823,6 +831,8 @@ int main(int argc, char **argv)
             openSource(viewer, reader, file.empty() ? link : file);
         else
             openShared(viewer, reader, viewer::readLink(address)); // the page's
+        if (address.size() > viewer::MAX_LINK_LENGTH)
+            viewer.error = "This link is too long to be read.";
         if (!file.empty() && !link.empty())
         {
             viewer.shared = viewer::readLink(link);
@@ -864,6 +874,9 @@ int main(int argc, char **argv)
                 if (failed)
                     std::fprintf(stderr, "error: %s\n", viewer.error.c_str());
             }
+            // A link to a file that came while another one was read, which was cancelled or failed.
+            if (viewer.view && viewer.shared && viewer.shared->scan.empty() && reader.getPath().empty())
+                applyShared(viewer);
             if (viewer.view)
             {
                 const rasm::ClipPlanes planes = viewer::getClipPlanes(viewer.cut, viewer.view->getScan());
@@ -917,7 +930,12 @@ int main(int argc, char **argv)
                 // A headless run has no map unless it is given one: that is not for the link's readers.
                 shown.map = shown.map || map.empty();
                 shown.terrain = shown.terrain || terrain.empty();
-                std::printf("%s\n", viewer::writeLink(viewer::VIEWER_PAGE, shown).c_str());
+                const std::string text = viewer::writeLink(viewer::VIEWER_PAGE, shown);
+                failed = text.size() > viewer::MAX_LINK_LENGTH;
+                if (failed)
+                    std::fprintf(stderr, "error: this view has too many measurements for a link\n");
+                else
+                    std::printf("%s\n", text.c_str());
             }
             if (wasWaiting && !waiting && !failed && !image.empty())
                 viewer.image.saveTo(image);
