@@ -76,21 +76,21 @@ namespace rasm
 
         // Tier B (RenderContext::bindsPassTextures): the textures the pass reads, which it binds as a group. The pass keeps
         // the list's memory from frame to frame.
-        void setPassTextures(Renderer &renderer, RenderContext &ctx, Pass &pass, const CommandBufferHandle &commandBuffer)
+        void setPassTextures(RenderContext &ctx, Pass &pass, const CommandBufferHandle &commandBuffer)
         {
             std::vector<TextureHandle> &textures = pass.readTextures;
             textures.assign(pass.inputTextures.begin(), pass.inputTextures.end());
             for (RenderTargetHandle renderTarget : pass.depthRenderTargets)
-                textures.push_back(renderer.getRenderTargetDepthTexture(renderTarget));
+                textures.push_back(ctx.getRenderTargetDepthTexture(renderTarget));
             for (RenderTargetHandle renderTarget : pass.inputRenderTargets)
             {
                 for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
-                    textures.push_back(renderer.getRenderTargetTexture(renderTarget, i));
+                    textures.push_back(ctx.getRenderTargetTexture(renderTarget, i));
             }
             for (RenderTargetHandle renderTarget : pass.previousRenderTargets)
             {
                 for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
-                    textures.push_back(renderer.getPreviousRenderTargetTexture(renderTarget, i));
+                    textures.push_back(ctx.getPreviousRenderTargetTexture(renderTarget, i));
             }
             ctx.setPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
             // A compute pass's storage target is written through its storage images, which a pass names by their slots: a
@@ -101,12 +101,12 @@ namespace rasm
                 uint32_t count = 0;
                 for (uint32_t i = 0; i < std::min(ctx.getRenderTarget(pass.outputRenderTarget).colorCount, MAX_COLOR_ATTACHMENTS); ++i)
                 {
-                    const uint32_t slot = renderer.getRenderTargetStorageIndex(pass.outputRenderTarget, i);
+                    const uint32_t slot = ctx.getRenderTargetStorageIndex(pass.outputRenderTarget, i);
                     if (slot != UINT32_MAX)
                         slots[count++] = slot;
                 }
                 if (count > 0)
-                    ctx.addPassStorageImages(commandBuffer, renderer.getBindlessDescriptorSet(), slots, count);
+                    ctx.addPassStorageImages(commandBuffer, slots, count);
             }
         }
 
@@ -609,7 +609,7 @@ namespace rasm
             // pass then waits for that queue's use of it, as for any texture.
             bool graphicsDepths = false;
             for (uint32_t i = 0; pass.async && renderer->asyncCompute && i < pass.depthRenderTargets.size(); ++i)
-                graphicsDepths |= textureAccess[renderer->getRenderTargetDepthTexture(pass.depthRenderTargets[i])].queues[static_cast<uint32_t>(QueueType::GRAPHICS)].writeStages != PipelineStage{};
+                graphicsDepths |= textureAccess[ctx.getRenderTargetDepthTexture(pass.depthRenderTargets[i])].queues[static_cast<uint32_t>(QueueType::GRAPHICS)].writeStages != PipelineStage{};
             if (graphicsDepths)
             {
                 if (!renderer->useQueue(QueueType::GRAPHICS))
@@ -617,18 +617,18 @@ namespace rasm
                 const uint64_t value = renderer->openBatchValue(QueueType::GRAPHICS);
                 for (auto renderTarget : pass.depthRenderTargets)
                 {
-                    const TextureHandle depth = renderer->getRenderTargetDepthTexture(renderTarget);
+                    const TextureHandle depth = ctx.getRenderTargetDepthTexture(renderTarget);
                     auto &access = textureAccess[depth];
                     if (access.queues[static_cast<uint32_t>(QueueType::GRAPHICS)].writeStages == PipelineStage{})
                         continue;
-                    ctx.transitionImageLayout(renderer->getCurrentFrameResources().commandBuffer, depth, TextureUsage::SAMPLED);
+                    ctx.transitionImageLayout(ctx.getCommandBuffer(), depth, TextureUsage::SAMPLED);
                     access.queues[static_cast<uint32_t>(QueueType::GRAPHICS)].value = value;
                 }
             }
             if (!renderer->useQueue(pass.async ? QueueType::COMPUTE : QueueType::GRAPHICS))
                 break;
             const QueueType queue = renderer->recordingQueue;
-            const auto commandBuffer = renderer->getCurrentFrameResources().commandBuffer;
+            const auto commandBuffer = ctx.getCommandBuffer();
 
             // Barriers are not allowed inside a render pass, so all of them go before the pass begins. beginPass
             // moves the attachments it draws to, and endPass leaves a render target's color SAMPLED for its readers.
@@ -656,22 +656,22 @@ namespace rasm
             for (auto texture : pass.inputTextures)
                 ctx.transitionImageLayout(commandBuffer, texture, TextureUsage::SAMPLED);
             for (auto renderTarget : pass.depthRenderTargets)
-                ctx.transitionImageLayout(commandBuffer, renderer->getRenderTargetDepthTexture(renderTarget), TextureUsage::SAMPLED);
+                ctx.transitionImageLayout(commandBuffer, ctx.getRenderTargetDepthTexture(renderTarget), TextureUsage::SAMPLED);
             // A drawn target's colors are SAMPLED already (endPass), a storage target's are STORAGE after its writer; so is
             // the previous copy of a storage history target, which the frame before wrote.
             for (auto renderTarget : pass.inputRenderTargets)
             {
                 for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
-                    ctx.transitionImageLayout(commandBuffer, renderer->getRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
+                    ctx.transitionImageLayout(commandBuffer, ctx.getRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
             }
             for (auto renderTarget : pass.previousRenderTargets)
             {
                 for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
-                    ctx.transitionImageLayout(commandBuffer, renderer->getPreviousRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
+                    ctx.transitionImageLayout(commandBuffer, ctx.getPreviousRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
             }
             // Tier B binds the pass's textures as a group: the ones it reads.
             if (ctx.bindsPassTextures())
-                setPassTextures(*renderer, ctx, pass, commandBuffer);
+                setPassTextures(ctx, pass, commandBuffer);
 
             if (pass.compute)
             {
@@ -682,7 +682,7 @@ namespace rasm
                     const auto transient = std::find(transientTargets.begin(), transientTargets.end(), pass.outputRenderTarget);
                     const bool first = transient != transientTargets.end() && transientFirstPasses[transient - transientTargets.begin()] == position;
                     for (uint32_t i = 0; i < ctx.getRenderTarget(pass.outputRenderTarget).colorCount; ++i)
-                        ctx.transitionImageLayout(commandBuffer, renderer->getRenderTargetTexture(pass.outputRenderTarget, i), TextureUsage::STORAGE, first);
+                        ctx.transitionImageLayout(commandBuffer, ctx.getRenderTargetTexture(pass.outputRenderTarget, i), TextureUsage::STORAGE, first);
                 }
                 for (auto texture : pass.outputTextures)
                     ctx.transitionImageLayout(commandBuffer, texture, TextureUsage::STORAGE);
@@ -1021,7 +1021,7 @@ namespace rasm
         for (auto renderTarget : pass.previousRenderTargets)
             useRenderTarget(renderTarget, true);
         for (auto renderTarget : pass.depthRenderTargets)
-            use(renderer->getRenderTargetDepthTexture(renderTarget));
+            use(renderer->getRenderContext().getRenderTargetDepthTexture(renderTarget));
         if (pass.outputRenderTarget.isValid())
             useRenderTarget(pass.outputRenderTarget, false);
         if (pass.writesSwapchain)

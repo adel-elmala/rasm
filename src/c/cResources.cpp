@@ -264,7 +264,7 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(texture.id, __func__, "texture"))
         return RASM_INVALID_INDEX;
-    return r->getBindlessTextureIndex(c::toCpp(texture));
+    return r->getRenderContext().getBindlessTextureIndex(c::toCpp(texture));
 }
 RASM_C_CATCH(RASM_INVALID_INDEX)
 
@@ -274,7 +274,7 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(texture.id, __func__, "texture") || !c::checkEnum(sampler, RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR + 1, __func__, "sampler"))
         return RASM_INVALID_INDEX;
-    return r->addBindlessTexture(r->getBindlessDescriptorSet(), c::toCpp(texture), static_cast<SamplerType>(sampler));
+    return r->getRenderContext().addBindlessTexture(c::toCpp(texture), static_cast<SamplerType>(sampler));
 }
 RASM_C_CATCH(RASM_INVALID_INDEX)
 
@@ -284,7 +284,7 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(target.id, __func__, "target"))
         return {};
-    return c::toC(r->getRenderTargetTexture(c::toCpp(target), attachment));
+    return c::toC(r->getRenderContext().getRenderTargetTexture(c::toCpp(target), attachment));
 }
 RASM_C_CATCH({})
 
@@ -294,7 +294,7 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(target.id, __func__, "target"))
         return {};
-    return c::toC(r->getPreviousRenderTargetTexture(c::toCpp(target), attachment));
+    return c::toC(r->getRenderContext().getPreviousRenderTargetTexture(c::toCpp(target), attachment));
 }
 RASM_C_CATCH({})
 
@@ -304,7 +304,7 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(target.id, __func__, "target"))
         return {};
-    return c::toC(r->getRenderTargetDepthTexture(c::toCpp(target)));
+    return c::toC(r->getRenderContext().getRenderTargetDepthTexture(c::toCpp(target)));
 }
 RASM_C_CATCH({})
 
@@ -314,7 +314,7 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(target.id, __func__, "target"))
         return RASM_INVALID_INDEX;
-    return r->getRenderTargetStorageIndex(c::toCpp(target), attachment);
+    return r->getRenderContext().getRenderTargetStorageIndex(c::toCpp(target), attachment);
 }
 RASM_C_CATCH(RASM_INVALID_INDEX)
 

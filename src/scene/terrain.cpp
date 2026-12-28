@@ -199,8 +199,8 @@ namespace rasm
         std::vector<TextureHandle> textures;
         if (desc.imagery.isValid())
         {
-            if (getBindlessTextureIndex(desc.imagery) == UINT32_MAX)
-                addBindlessTexture(bindlessDescriptorSet, desc.imagery, SamplerType::LINEAR_CLAMP);
+            if (ctx.getBindlessTextureIndex(desc.imagery) == UINT32_MAX)
+                ctx.addBindlessTexture(desc.imagery, SamplerType::LINEAR_CLAMP);
             textures.push_back(desc.imagery);
         }
         const MaterialHandle material = createMaterial(MaterialType::TERRAIN, textures);

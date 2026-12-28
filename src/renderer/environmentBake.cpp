@@ -57,7 +57,7 @@ namespace rasm
             {
                 const uint32_t slots[2] = {pushConstants.target, pushConstants.source | rhi::STORAGE_SLOT_READ};
                 ctx.setPassTextures(commandBuffer, &source, source.isValid() ? 1 : 0);
-                ctx.addPassStorageImages(commandBuffer, bindlessSet, slots, storageSource ? 2 : 1);
+                ctx.addPassStorageImages(commandBuffer, slots, storageSource ? 2 : 1);
             }
             ctx.bindPipeline(commandBuffer, pipeline);
             ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessSet, 0);
@@ -75,10 +75,10 @@ namespace rasm
             const uint32_t irradianceSlot = specularSlot + SPECULAR_MIPS;
             bool ok = true;
             for (uint32_t mip = 0; mip < cubeMips; ++mip)
-                ok = ctx.updateBindlessStorageImage(bindlessSet, ENVIRONMENT_STORAGE_SLOT + mip, environment.cube, mip) && ok;
+                ok = ctx.updateBindlessStorageImage(ENVIRONMENT_STORAGE_SLOT + mip, environment.cube, mip) && ok;
             for (uint32_t mip = 0; mip < SPECULAR_MIPS; ++mip)
-                ok = ctx.updateBindlessStorageImage(bindlessSet, specularSlot + mip, environment.specular, mip) && ok;
-            ok = ctx.updateBindlessStorageImage(bindlessSet, irradianceSlot, environment.irradiance, 0) && ok;
+                ok = ctx.updateBindlessStorageImage(specularSlot + mip, environment.specular, mip) && ok;
+            ok = ctx.updateBindlessStorageImage(irradianceSlot, environment.irradiance, 0) && ok;
             ok = ok && ctx.transitionImageLayout(commandBuffer, environment.cube, TextureUsage::STORAGE, true);
             if (!ok)
                 return false;
@@ -157,7 +157,7 @@ namespace rasm
             spdlog::error("Failed to create the BRDF LUT.");
             return false;
         }
-        environments->brdfLutSlot = addBindlessTexture(bindlessDescriptorSet, environments->brdfLut, SamplerType::LINEAR_CLAMP);
+        environments->brdfLutSlot = ctx.addBindlessTexture(environments->brdfLut, SamplerType::LINEAR_CLAMP);
         return environments->brdfLutSlot != UINT32_MAX;
     }
 
@@ -193,7 +193,7 @@ namespace rasm
         const uint32_t timer = beginGpuTimer(commandBuffer, "Environment Bake");
         if (bakeLut)
         {
-            const bool ok = ctx.updateBindlessStorageImage(bindlessDescriptorSet, BRDF_LUT_STORAGE_SLOT, state.brdfLut, 0) &&
+            const bool ok = ctx.updateBindlessStorageImage(BRDF_LUT_STORAGE_SLOT, state.brdfLut, 0) &&
                             ctx.transitionImageLayout(commandBuffer, state.brdfLut, TextureUsage::STORAGE, true);
             if (ok)
                 dispatchBake(ctx, commandBuffer, state.brdfPipeline, bindlessDescriptorSet, {.target = BRDF_LUT_STORAGE_SLOT, .size = BRDF_LUT_SIZE}, 1);

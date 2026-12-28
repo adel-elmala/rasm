@@ -140,7 +140,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 - [x] A smooth start: measure a cloud's first frames on the Mac (done 2026-12-28: `P35`; the viewer's first start on Metal froze for 4 s in Apple's shader compiler, now 1.5 to 2 s, `P58`). The long frame of `P35` on Windows stays open **[hardware]**.
 - [x] The same frame in every run of `29_point_streaming` (`C19`, seen on Windows and on the Mac; done 2026-12-28).
 - [ ] The API the viewer showed to be wrong. These break names, so they go into one release, 0.3. The old names go away, in C too: RASM has no users yet, so the C API is version 2 and carries nothing of version 1 (decided by the owner, 2026-12-28).
-  - [ ] A smaller public surface for `Engine` and `Renderer` (`D87`).
+  - [x] A smaller public surface for `Engine` and `Renderer`: what a custom pass needs is on the `RenderContext` its callback gets (`D87`, done 2026-12-28).
   - [ ] Backend-neutral names in the low-level API, and in the C API (`D69`, `C3`).
   - [x] `cpuFrameMs` is `frameMs` (`C14`), and the C API without its second names and its rules for 1.x callers (done 2026-12-28).
 

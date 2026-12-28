@@ -61,8 +61,8 @@ namespace rasm
                     }
                 }
                 const RenderTarget &target = ctx.getRenderTarget(resolved);
-                const gfx::ResolvePushConstants pushConstants{.source = getBindlessTextureIndex(getRenderTargetTexture(source)),
-                                                              .target = getRenderTargetStorageIndex(resolved),
+                const gfx::ResolvePushConstants pushConstants{.source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
+                                                              .target = ctx.getRenderTargetStorageIndex(resolved),
                                                               .samples = ctx.getRenderTarget(source).samples,
                                                               .exposure = registry.cameras[camera.index].exposure};
                 const auto commandBuffer = frameResources[frameCount].commandBuffer;

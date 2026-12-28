@@ -118,7 +118,7 @@ struct Handle
   <tr><td><code>RenderTargetHandle</code></td><td>an offscreen color + depth target: <a href="render-graph.html#createRenderTarget">createRenderTarget</a></td></tr>
   <tr><td><code>PipelineHandle</code></td><td>a graphics or compute pipeline: <a href="render-graph.html#createPipeline">createPipeline</a>, <a href="render-graph.html#createComputePipeline">createComputePipeline</a></td></tr>
   <tr><td><code>ShaderHandle</code></td><td>a compiled shader: <a href="low-level.html#createShader">createShader</a></td></tr>
-  <tr><td><code>CommandBufferHandle</code></td><td>a command buffer: <a href="low-level.html#createCommandBuffer">createCommandBuffer</a>; the one being recorded in <code>FrameResources</code></td></tr>
+  <tr><td><code>CommandBufferHandle</code></td><td>a command buffer: <a href="low-level.html#createCommandBuffer">createCommandBuffer</a>; the one being recorded from <a href="low-level.html#getCommandBuffer">getCommandBuffer</a></td></tr>
   <tr><td><code>FenceHandle</code></td><td>a timeline fence: <a href="low-level.html#createFence">createFence</a></td></tr>
   <tr><td><code>QueryPoolHandle</code></td><td>timestamp queries: <a href="low-level.html#createTimestampQueryPool">createTimestampQueryPool</a></td></tr>
   <tr><td><code>EnvironmentHandle</code></td><td>an environment, an HDR sky photo that lights scenes: <a href="scene.html#loadEnvironment">loadEnvironment</a></td></tr>
@@ -561,23 +561,6 @@ constexpr uint32_t  INSPECT_TILES           = 24;</pre>
   </div>
 </div>
 
-<div class="api" id="FrameResources">
-  <pre class="sig">struct FrameResources
-{
-    CommandBufferHandle commandBuffer;
-    uint64_t            fenceValue          = 0;
-    uint64_t            computeFenceValue   = 0;
-};</pre>
-  <div class="body">
-    <p>One frame slot's objects, from <a href="low-level.html#getCurrentFrameResources">getCurrentFrameResources</a>.</p>
-    <dl>
-      <dt>commandBuffer</dt><dd>The command buffer being recorded right now. Record into it between <code>beginFrame</code> and <code>endFrame</code>. With <code>EngineConfig::asyncCompute</code> a frame has several, one per batch of passes on one queue, and the render graph moves this field between them as passes change queue. So fetch it inside each pass.</dd>
-      <dt>fenceValue</dt><dd>The frame fence value that this slot's last graphics submit signals; <code>beginFrame</code> waits for it.</dd>
-      <dt>computeFenceValue</dt><dd>The compute fence value that this slot's last compute submit signals. With async compute <code>beginFrame</code> waits for it too. 0 without a compute queue.</dd>
-    </dl>
-  </div>
-</div>
-
 <div class="api" id="RenderTarget">
   <pre class="sig">struct RenderTargetAttachments
 {
@@ -910,7 +893,7 @@ engine.addInputEvent({.type = rasm::InputEventType::TEXT, .codepoint = 0x00E9});
   <tr><th>Constant and header</th><th>Value</th><th>What it limits</th></tr>
   <tr id="MAX_FRAMES_IN_FLIGHT"><td><code>MAX_FRAMES_IN_FLIGHT</code><br><code>rasm/types.h</code></td><td>2</td><td>Frame slots. The CPU records one frame while the GPU runs the other.</td></tr>
   <tr id="MAX_COLOR_ATTACHMENTS"><td><code>MAX_COLOR_ATTACHMENTS</code><br><code>rasm/types.h</code></td><td>4</td><td>Color attachments of one render target or pipeline. Vulkan guarantees at least 4.</td></tr>
-  <tr id="ANY_BINDLESS_SLOT"><td><code>ANY_BINDLESS_SLOT</code><br><code>rasm/types.h</code></td><td>0xFFFFFFFF</td><td>The <code>slot</code> argument of <a href="low-level.html#updateBindlessDescriptorSet"><code>updateBindlessDescriptorSet</code></a> and <a href="materials.html#addBindlessTexture"><code>addBindlessTexture</code></a> that asks for any free slot, and their default. No bindless index is this value.</td></tr>
+  <tr id="ANY_BINDLESS_SLOT"><td><code>ANY_BINDLESS_SLOT</code><br><code>rasm/types.h</code></td><td>0xFFFFFFFF</td><td>The <code>slot</code> argument of <a href="low-level.html#addBindlessTexture"><code>addBindlessTexture</code></a> that asks for any free slot, and its default. No bindless index is this value.</td></tr>
   <tr id="MAX_BINDLESS_TEXTURES"><td><code>MAX_BINDLESS_TEXTURES</code><br><code>rasm/types.h</code></td><td>65536</td><td>The most bindless texture slots <code>RendererConfig::maxBindlessTextures</code> may ask for (a slot fits the low 16 bits of a bindless index; a backend may put its sampler's bits above them, as D3D12 does). As the <code>slot</code> argument it still asks for any free slot where the samplers add no bits (Vulkan) and is refused elsewhere; <code>ANY_BINDLESS_SLOT</code> does on every backend. The slots the set has: <code>maxBindlessTextures</code>, 16384 by default, lowered with a warning to what the device allows (Vulkan: <samp>maxDescriptorSetUpdateAfterBindSampledImages</samp> and <samp>Samplers</samp>, per stage too); the renderer's <code>getConfig</code> gives the count it got. Each loaded texture takes 1. A render target takes 1 per color texture, and 1 per depth texture with <code>EngineConfig::occlusionCulling</code>, on a depth-only target or with a <code>MOTION_FORMAT</code> color; a history target twice that. A destroyed texture's slot is reused once the GPU is done with it.</td></tr>
   <tr id="MAX_DESCRIPTOR_TYPES"><td><code>MAX_DESCRIPTOR_TYPES</code><br><code>rasm/types.h</code></td><td>1</td><td>Entries in <code>DescriptorPoolDesc::sizes</code>.</td></tr>
   <tr id="MAX_BINDLESS_STORAGE_IMAGES"><td><code>MAX_BINDLESS_STORAGE_IMAGES</code><br><code>rasm/types.h</code></td><td>1024</td><td>Storage image slots, binding 1 of the bindless set: one mip of a texture each, which compute writes (<a href="low-level.html#updateBindlessStorageImage"><code>updateBindlessStorageImage</code></a>). The first <code>RESERVED_STORAGE_IMAGES</code> (32) are the environment bake's, which uses up to 19 of them for one frame at a time. Each color of a <a href="render-graph.html#RenderTargetDesc">storage render target</a> takes one of the others for the target's life; <a href="engine.html#addBloomPasses"><code>addBloomPasses</code></a> takes 11. A target that does not fit logs an error that names this limit and is not made. Startup checks it against the device (Vulkan: <samp>maxDescriptorSetUpdateAfterBindStorageImages</samp>), with an error that names both numbers.</td></tr>

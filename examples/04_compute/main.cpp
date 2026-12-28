@@ -141,9 +141,9 @@ int main(int argc, char **argv)
             builder.write(particles);
         },
 
-        [&engine, &animatePipeline, &frame, particlesAddress](rasm::RenderContext &ctx)
+        [&animatePipeline, &frame, particlesAddress](rasm::RenderContext &ctx)
         {
-            auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+            auto commandBuffer = ctx.getCommandBuffer();
             const AnimatePushConstants pushConstants = {.positions = particlesAddress, .count = PARTICLE_COUNT, .time = frame * FRAME_TIME};
 
             // The graph puts barriers around the pass, so the previous frame's draw is done reading the
@@ -163,7 +163,7 @@ int main(int argc, char **argv)
 
         [&engine, &drawPipeline, particlesAddress](rasm::RenderContext &ctx)
         {
-            auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+            auto commandBuffer = ctx.getCommandBuffer();
             const auto &window = engine.getMainWindow();
             const DrawPushConstants pushConstants = {.positions = particlesAddress,
                                                      .aspect = static_cast<float>(window.pixelWidth) / static_cast<float>(window.pixelHeight),

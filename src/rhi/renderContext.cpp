@@ -356,6 +356,8 @@ namespace rasm
         DescriptorSetLayoutHandle                                                                                               bindlessLayout  = {};
         DescriptorPoolHandle                                                                                                    bindlessPool    = {};
         DescriptorSetHandle                                                                                                     bindlessSet     = {};
+        uint32_t                                                                                                                frameSlot       = 0;        // the frame slot that records now, and its open command buffer (setFrame)
+        CommandBufferHandle                                                                                                     frameCommands   = {};
         rhi::UploadManager                                                                                                      uploads;        // the frames': on the graphics queue, in order with them
         rhi::UploadManager                                                                                                      transferUploads;    // the loads', with a transfer queue (loadUploads)
         bool                                                                                                                    loading         = false;    // between beginLoadUploads and endLoadUploads
@@ -758,6 +760,46 @@ namespace rasm
             return false;
         }
         return true;
+    }
+
+    void RenderContext::setFrame(uint32_t slot, const CommandBufferHandle &commandBuffer)
+    {
+        impl->frameSlot = slot;
+        impl->frameCommands = commandBuffer;
+    }
+
+    CommandBufferHandle RenderContext::getCommandBuffer() const
+    {
+        return impl->frameCommands;
+    }
+
+    TextureHandle RenderContext::getRenderTargetTexture(const RenderTargetHandle &renderTarget, uint32_t attachment)
+    {
+        const RenderTarget &rt = getRenderTarget(renderTarget);
+        if (attachment >= rt.colorCount)
+            return {};
+        return rt.attachments[impl->frameSlot].color[attachment];
+    }
+
+    TextureHandle RenderContext::getPreviousRenderTargetTexture(const RenderTargetHandle &renderTarget, uint32_t attachment)
+    {
+        const RenderTarget &rt = getRenderTarget(renderTarget);
+        if (!rt.history || attachment >= rt.colorCount)
+            return {};
+        return rt.attachments[(impl->frameSlot + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT].color[attachment];
+    }
+
+    TextureHandle RenderContext::getRenderTargetDepthTexture(const RenderTargetHandle &renderTarget)
+    {
+        return getRenderTarget(renderTarget).attachments[impl->frameSlot].depth;
+    }
+
+    uint32_t RenderContext::getRenderTargetStorageIndex(const RenderTargetHandle &renderTarget, uint32_t attachment)
+    {
+        const RenderTarget &rt = getRenderTarget(renderTarget);
+        if (attachment >= rt.colorCount)
+            return UINT32_MAX;
+        return rt.storageSlots[impl->frameSlot][attachment];
     }
 
     DescriptorSetLayoutHandle RenderContext::getBindlessDescriptorSetLayout() const
@@ -1461,11 +1503,11 @@ namespace rasm
             const auto &attachment = renderTarget.attachments[i];
             bool bindless = true;
             for (uint32_t c = 0; c < colorCount && bindless; ++c)
-                bindless = updateBindlessDescriptorSet(impl->bindlessSet, attachment.color[c], SamplerType::LINEAR_CLAMP, colorSlots[i][c]) != UINT32_MAX;
+                bindless = addBindlessTexture(attachment.color[c], SamplerType::LINEAR_CLAMP, colorSlots[i][c]) != UINT32_MAX;
             if (bindless && sampledDepth)
-                bindless = updateBindlessDescriptorSet(impl->bindlessSet, attachment.depth, SamplerType::NEAREST_CLAMP, depthSlots[i]) != UINT32_MAX;
+                bindless = addBindlessTexture(attachment.depth, SamplerType::NEAREST_CLAMP, depthSlots[i]) != UINT32_MAX;
             for (uint32_t c = 0; c < colorCount && bindless && desc.storage; ++c)
-                bindless = updateBindlessStorageImage(impl->bindlessSet, renderTarget.storageSlots[i][c], attachment.color[c], 0);
+                bindless = updateBindlessStorageImage(renderTarget.storageSlots[i][c], attachment.color[c], 0);
             if (!bindless)
             {
                 spdlog::error("Failed to make render target '{}' bindless.", desc.name);
@@ -1952,16 +1994,14 @@ namespace rasm
         rhiCommandBuffer->setMaterialTextures(rhiTextures, used);
     }
 
-    // The storage images of one set: slots of another set take the place of the ones named before.
-    void RenderContext::addPassStorageImages(const CommandBufferHandle &commandBuffer, const DescriptorSetHandle &bindlessSet, const uint32_t *slots, uint32_t count)
+    // The storage images the pass's shaders write, added to those named since setPassTextures.
+    void RenderContext::addPassStorageImages(const CommandBufferHandle &commandBuffer, const uint32_t *slots, uint32_t count)
     {
         if (!bindsPassTextures())
             return;
-        auto *rhiSet = lookup(impl->descriptorSets, bindlessSet, __func__);
+        auto *rhiSet = lookup(impl->descriptorSets, impl->bindlessSet, __func__);
         if (!rhiSet)
             return;
-        if (rhiSet != impl->passStorageSet)
-            impl->passStorageSlots.clear();
         impl->passStorageSet = rhiSet;
         for (uint32_t i = 0; i < count; ++i)
         {
@@ -2019,7 +2059,7 @@ namespace rasm
     // takes a free one. Asked for a slot, it takes that one from the texture that held it, which then has none, and gives
     // back the one it had. A slot is free again once the GPU is done with its last texture. A bindless index this
     // returned names its slot too: its slot is the index without the sampler's bits a backend adds (D70).
-    uint32_t RenderContext::updateBindlessDescriptorSet(const DescriptorSetHandle &bindlessSet, const TextureHandle &texture, SamplerType sampler, uint32_t slot)
+    uint32_t RenderContext::addBindlessTexture(const TextureHandle &texture, SamplerType sampler, uint32_t slot)
     {
         if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type."))
             return UINT32_MAX;
@@ -2032,7 +2072,7 @@ namespace rasm
         if (!checkArgument(any || slot < impl->bindlessCapacity, __func__, "the slot is past the bindless set's slots (RendererConfig::maxBindlessTextures)."))
             return UINT32_MAX;
 
-        auto *descriptorSet = lookup(impl->descriptorSets, bindlessSet, __func__);
+        auto *descriptorSet = lookup(impl->descriptorSets, impl->bindlessSet, __func__);
         auto *rhiTexture = lookup(impl->textures, texture, __func__);
         if (!descriptorSet || !rhiTexture)
             return UINT32_MAX;
@@ -2042,7 +2082,7 @@ namespace rasm
         if (any && textureSlot != UINT32_MAX)
         {
             if (impl->slotSamplers[textureSlot] != sampler)
-                spdlog::error("updateBindlessDescriptorSet: texture '{}' already has slot {} with another sampler; a texture holds one slot. Make a second texture to sample it another way.",
+                spdlog::error("addBindlessTexture: texture '{}' already has slot {} with another sampler; a texture holds one slot. Make a second texture to sample it another way.",
                               rhiTexture->desc.name, textureSlot);
             return impl->getTextureIndex(textureSlot);
         }
@@ -2177,9 +2217,9 @@ namespace rasm
 
     // A storage slot holds one mip of a texture, written by compute in the STORAGE state. A slot the GPU may still use
     // must not be rewritten: the caller waits for the frames that used it.
-    bool RenderContext::updateBindlessStorageImage(const DescriptorSetHandle &bindlessSet, uint32_t slot, const TextureHandle &texture, uint32_t mip)
+    bool RenderContext::updateBindlessStorageImage(uint32_t slot, const TextureHandle &texture, uint32_t mip)
     {
-        auto *descriptorSet = lookup(impl->descriptorSets, bindlessSet, __func__);
+        auto *descriptorSet = lookup(impl->descriptorSets, impl->bindlessSet, __func__);
         auto *rhiTexture = lookup(impl->textures, texture, __func__);
         if (!descriptorSet || !rhiTexture || !checkArgument(slot < descriptorSet->storageImageCount, __func__, "the slot is past the set layout's storageImageCount.") ||
             !checkArgument(rhiTexture->desc.usage == TextureUsage::SAMPLED_STORAGE, __func__, "the texture is not a SAMPLED_STORAGE texture.") ||

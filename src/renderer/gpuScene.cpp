@@ -428,7 +428,7 @@ namespace rasm
             points.flags |= (log ? gfx::POINT_LOG : 0u) | (range.clamp ? gfx::POINT_CLAMP : 0u);
         }
 
-        gfx::Material convertToGfxMaterial(Renderer &engine, const Material &mat)
+        gfx::Material convertToGfxMaterial(const RenderContext &ctx, const Material &mat)
         {
             gfx::Material gmat{};
 
@@ -440,26 +440,26 @@ namespace rasm
             auto texCoordOf = [](uint32_t texCoord) -> uint32_t
             { return texCoord < MAX_VERTEX_UV_SETS ? texCoord : 0u; };
 
-            gmat.pbr.baseColorTextureIndex = engine.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::ALBEDO)]);
+            gmat.pbr.baseColorTextureIndex = ctx.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::ALBEDO)]);
             gmat.pbr.baseColorTextureCoordinate = texCoordOf(mat.texCoords[static_cast<uint32_t>(PbrSlot::ALBEDO)]);
-            gmat.pbr.metallicRoughnessTextureIndex = engine.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::METALLIC)]);
+            gmat.pbr.metallicRoughnessTextureIndex = ctx.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::METALLIC)]);
             gmat.pbr.metallicRoughnessTextureCoordinate = texCoordOf(mat.texCoords[static_cast<uint32_t>(PbrSlot::METALLIC)]);
 
             gmat.pbr.metallicFactor = mat.params[static_cast<uint32_t>(PbrParam::METALLIC)];
             gmat.pbr.roughnessFactor = mat.params[static_cast<uint32_t>(PbrParam::ROUGHNESS)];
 
             // normal map
-            gmat.normal.normalTextureIndex = engine.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::NORMAL)]);
+            gmat.normal.normalTextureIndex = ctx.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::NORMAL)]);
             gmat.normal.normalTextureCoordinate = texCoordOf(mat.texCoords[static_cast<uint32_t>(PbrSlot::NORMAL)]);
             gmat.normal.scale = mat.params[static_cast<uint32_t>(PbrParam::NORMAL_SCALE)];
 
             // occlusion map
-            gmat.occlusion.occlusionTextureIndex = engine.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::OCCLUSION)]);
+            gmat.occlusion.occlusionTextureIndex = ctx.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::OCCLUSION)]);
             gmat.occlusion.occlusionTextureCoordinate = texCoordOf(mat.texCoords[static_cast<uint32_t>(PbrSlot::OCCLUSION)]);
             gmat.occlusion.strength = mat.params[static_cast<uint32_t>(PbrParam::OCCLUSION_STRENGTH)];
 
             // emissive map
-            gmat.emissive.emissiveTextureIndex = engine.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::EMISSIVE)]);
+            gmat.emissive.emissiveTextureIndex = ctx.getBindlessTextureIndex(mat.textures[static_cast<uint32_t>(PbrSlot::EMISSIVE)]);
             gmat.emissive.emissiveTextureCoordinate = texCoordOf(mat.texCoords[static_cast<uint32_t>(PbrSlot::EMISSIVE)]);
             // KHR_materials_emissive_strength scales the factor, which may then pass 1.
             const float emissiveStrength = mat.params[static_cast<uint32_t>(PbrParam::EMISSIVE_STRENGTH)];
@@ -470,14 +470,14 @@ namespace rasm
         }
 
         // Most materials have no texture transform, so their shading skips the transforms and does not load them.
-        gfx::MaterialData toMaterialData(Renderer &engine, const Material &mat, Format normalMapFormat, Format heightsFormat, uint32_t fontSlot, float fontRange)
+        gfx::MaterialData toMaterialData(const RenderContext &ctx, const Material &mat, Format normalMapFormat, Format heightsFormat, uint32_t fontSlot, float fontRange)
         {
-            gfx::MaterialData row{.material = convertToGfxMaterial(engine, mat),
+            gfx::MaterialData row{.material = convertToGfxMaterial(ctx, mat),
                                   .materialId = getGfxMaterialId(mat.type),
                                   .alphaMode = mat.alphaMode,
                                   .alphaCutoff = mat.alphaCutoff,
                                   .flags = (mat.doubleSided ? gfx::MATERIAL_DOUBLE_SIDED : 0u) | (mat.clipped ? 0u : gfx::MATERIAL_UNCLIPPED)};
-            const BlendMethod blendMethod = getBlendMethod(mat, engine.getRenderContext().hasIndependentBlend());
+            const BlendMethod blendMethod = getBlendMethod(mat, ctx.hasIndependentBlend());
             if (blendMethod == BlendMethod::WEIGHTED)
                 row.flags |= gfx::MATERIAL_WEIGHTED;
             if (blendMethod == BlendMethod::ADDITIVE)
@@ -497,7 +497,7 @@ namespace rasm
             if (mat.type == MaterialType::TERRAIN)
             {
                 const TerrainMaterial &terrain = mat.terrain;
-                row.terrain = {.heights = engine.getBindlessTextureIndex(terrain.heights),
+                row.terrain = {.heights = ctx.getBindlessTextureIndex(terrain.heights),
                                .heightKind = heightsFormat == Format::R32_SFLOAT ? gfx::TERRAIN_HEIGHTS_FLOAT : gfx::TERRAIN_HEIGHTS_UNORM16,
                                .heightScale = terrain.heightScale,
                                .heightOffset = terrain.heightOffset,
@@ -529,7 +529,7 @@ namespace rasm
                 // material's does (lib/vector.slang reads it there).
                 if (vector.colorMode == PointColorMode::SCALAR)
                 {
-                    row.points = {.color = glm::vec4(1.0f), .flags = gfx::POINT_SCALAR, .colormap = engine.getBindlessTextureIndex(vector.colormap)};
+                    row.points = {.color = glm::vec4(1.0f), .flags = gfx::POINT_SCALAR, .colormap = ctx.getBindlessTextureIndex(vector.colormap)};
                     writeScalarRange(vector.range, row.points);
                 }
             }
@@ -540,7 +540,7 @@ namespace rasm
                 const GlyphMaterial &glyphs = mat.glyphs;
                 row.points = {.color = glm::vec4(1.0f),
                               .flags = glyphs.colorMode == PointColorMode::SCALAR ? gfx::POINT_SCALAR : 0u,
-                              .colormap = engine.getBindlessTextureIndex(glyphs.colormap)};
+                              .colormap = ctx.getBindlessTextureIndex(glyphs.colormap)};
                 writeScalarRange(glyphs.range, row.points);
             }
             if (mat.type == MaterialType::POINTS)
@@ -551,7 +551,7 @@ namespace rasm
                               .size = points.size,
                               .flags = (points.sizeUnit == VectorUnit::METRES ? gfx::POINT_METRES : 0u) | shapes[std::min(static_cast<uint32_t>(points.shape), 2u)] |
                                        (points.colorMode == PointColorMode::SCALAR ? gfx::POINT_SCALAR : 0u) | (points.sizeMode == PointSizeMode::ADAPTIVE ? gfx::POINT_ADAPTIVE : 0u) | std::min(points.scalar, MAX_POINT_SCALARS) << gfx::POINT_SCALAR_INDEX_SHIFT | getPointMaxSizeBits(points.maxSize),
-                              .colormap = engine.getBindlessTextureIndex(points.colormap),
+                              .colormap = ctx.getBindlessTextureIndex(points.colormap),
                               .density = std::max(points.density, 0.0f)};
                 writeScalarRange(points.range, row.points);
             }
@@ -1032,10 +1032,10 @@ namespace rasm
         if (materialRef.type == MaterialType::VECTOR && isLive(materialRef.vector.font))
         {
             const Font &font = registry.fonts[materialRef.vector.font.index];
-            fontSlot = getBindlessTextureIndex(font.atlas);
+            fontSlot = ctx.getBindlessTextureIndex(font.atlas);
             fontRange = font.distanceRange;
         }
-        const gfx::MaterialData row = toMaterialData(*this, materialRef, normalMapFormat, heightsFormat, fontSlot, fontRange);
+        const gfx::MaterialData row = toMaterialData(ctx, materialRef, normalMapFormat, heightsFormat, fontSlot, fontRange);
         gpuScene->materials.setRow(static_cast<uint32_t>(material.index), &row);
     }
 
@@ -2009,7 +2009,7 @@ namespace rasm
             {
                 getFrustumPlanes(sceneData.projection * sceneData.view, sceneData.frustumPlanes);
                 sceneData.nearZ = getNearZ(registry.cameras[view.camera.index]);
-                sceneData.depthTexture = getBindlessTextureIndex(target.attachments[frame].depth);
+                sceneData.depthTexture = ctx.getBindlessTextureIndex(target.attachments[frame].depth);
                 sceneData.depthSamples = target.samples;
                 sceneData.viewportWidth = target.width;
                 sceneData.viewportHeight = target.height;
@@ -2355,7 +2355,7 @@ namespace rasm
 
         // Occlusion culling samples the pass's depth, which is in the bindless set from its creation
         // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment.
-        const uint32_t depthSlot = getBindlessTextureIndex(depthTexture);
+        const uint32_t depthSlot = ctx.getBindlessTextureIndex(depthTexture);
         if (culled && config.occlusionCulling && gpuScene->hizPipeline.isValid() && depthSlot != UINT32_MAX && view.visibility.isValid())
         {
             uint32_t texelCount = 0;
@@ -2541,7 +2541,7 @@ namespace rasm
             {
                 gfx::ShadowMap &map = sceneData.shadowMaps[mapCount++];
                 map.matrix = cube ? shadowMaps[s][i].projection : toRenderMatrix(glm::dmat4(shadowMaps[s][i].projection) * shadowMaps[s][i].view, origin);
-                map.texture = getBindlessTextureIndex(ctx.getRenderTarget(shadow.maps[i]).attachments[frame].depth);
+                map.texture = ctx.getBindlessTextureIndex(ctx.getRenderTarget(shadow.maps[i]).attachments[frame].depth);
                 map.split = splits[s][i];
             }
         }

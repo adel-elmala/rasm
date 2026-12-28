@@ -246,7 +246,7 @@ int main(int argc, char **argv)
     if (!tv.isValid())
         return 1;
     // A target without history keeps one texture, and its handle stays when the target is resized.
-    const rasm::TextureHandle tvPicture = engine.getRenderTargetTexture(tv);
+    const rasm::TextureHandle tvPicture = engine.getRenderContext().getRenderTargetTexture(tv);
 
     auto add = [&](const char *name, rasm::MaterialHandle material, const glm::vec3 &position, const glm::vec3 &scale)
     { engine.addEntityToScene(scene, engine.createEntity(name, cube, material, rasm::Transform{position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), scale})); };

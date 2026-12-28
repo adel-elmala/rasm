@@ -533,9 +533,9 @@ namespace rasm
             if (texture.isValid() && isLoaded(texture))
             {
                 // A texture no material samples yet gets its slot here, as a material would give it.
-                textureSlot = getBindlessTextureIndex(texture);
+                textureSlot = ctx.getBindlessTextureIndex(texture);
                 if (textureSlot == INVALID_TEXTURE_INDEX)
-                    textureSlot = addBindlessTexture(bindlessDescriptorSet, texture);
+                    textureSlot = ctx.addBindlessTexture(texture);
             }
             if (textureSlot != state.textureSlot)
             {

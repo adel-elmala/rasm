@@ -18,7 +18,7 @@ namespace rasm
     // The most slots of binding 0 of the bindless set RendererConfig::maxBindlessTextures may ask for: a slot fits the
     // low 16 bits of a bindless index, and a backend may put its sampler's bits above them (D3D12).
     constexpr uint32_t  MAX_BINDLESS_TEXTURES       = 1u << 16;
-    // The slot argument of RenderContext::updateBindlessDescriptorSet and Renderer::addBindlessTexture that asks for any
+    // The slot argument of RenderContext::addBindlessTexture that asks for any
     // free slot. No bindless index is this value.
     constexpr uint32_t  ANY_BINDLESS_SLOT           = 0xFFFFFFFF;
     // Binding 1 of the bindless set: storage images, each one mip of a texture, that compute shaders write. The slots
@@ -507,13 +507,6 @@ namespace rasm
         uint32_t     running                 = 0;
         uint64_t     decodedBytes            = 0;        // of EngineConfig::loadMemoryBudget
         uint64_t     peakDecodedBytes        = 0;        // since the engine started
-    };
-
-    struct FrameResources
-    {
-        CommandBufferHandle commandBuffer;
-        uint64_t            fenceValue          = 0; // frameFence value the slot's last graphics submit signals
-        uint64_t            computeFenceValue   = 0;
     };
 
     struct Swapchain

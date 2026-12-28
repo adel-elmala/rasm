@@ -58,7 +58,6 @@
   <tr><td><a href="#setMeshletPath"><code>setMeshletPath</code></a>, <a href="#setMeshletPath"><code>getMeshletPath</code></a></td><td>cull and draw big meshes by meshlets, or whole</td><td>this page</td></tr>
   <tr><td><a href="#setComputePoints"><code>setComputePoints</code></a>, <a href="#setComputePoints"><code>getComputePoints</code></a></td><td>small points by the compute path, or every point by triangles</td><td>this page</td></tr>
   <tr><td><a href="#setInspection"><code>setInspection</code></a>, <a href="#getInspection"><code>getInspection</code></a></td><td>show a render target, depth, Hi-Z level, light clusters or an entity's GPU table rows in the RASM window</td><td>this page</td></tr>
-  <tr><td><a href="#getCurrentFrameResources"><code>getCurrentFrameResources</code></a></td><td>this frame's command buffer and depth</td><td>this page</td></tr>
   <tr><td><a href="#recreateSwapchain"><code>recreateSwapchain</code></a></td><td>rebuild after a resize</td><td>this page</td></tr>
   <tr><td><a href="#waitForLoads"><code>waitForLoads</code></a></td><td>finish every background load now</td><td>this page</td></tr>
   <tr><td><a href="#AssetLoader"><code>AssetLoader</code></a> / <a href="#getAssetLoader"><code>getAssetLoader</code></a></td><td>load files on worker threads, for a Renderer or an Engine</td><td>this page</td></tr>
@@ -115,7 +114,6 @@
   <tr><td><a href="materials.html#getMaterial"><code>getMaterial</code></a> / <a href="materials.html#updateMaterial"><code>updateMaterial</code></a></td><td>read and change a material</td><td>materials.html</td></tr>
   <tr><td><a href="materials.html#loadTexture"><code>loadTexture</code></a></td><td>texture from a file, in the background</td><td>materials.html</td></tr>
   <tr><td><a href="materials.html#isLoaded-texture"><code>isLoaded(TextureHandle)</code></a></td><td>are the pixels uploaded</td><td>materials.html</td></tr>
-  <tr><td><a href="materials.html#addBindlessTexture"><code>addBindlessTexture</code></a> / <a href="materials.html#getBindlessTextureIndex"><code>getBindlessTextureIndex</code></a></td><td>texture slots for shaders</td><td>materials.html</td></tr>
   <tr><td><a href="camera.html#createCamera"><code>createCamera</code></a></td><td>new camera</td><td>camera.html</td></tr>
   <tr><td><a href="camera.html#getCameraTransform"><code>getCameraTransform</code></a> / <a href="camera.html#setCameraTransform"><code>setCameraTransform</code></a></td><td>camera position and rotation</td><td>camera.html</td></tr>
   <tr><td><a href="camera.html#getCameraProjection"><code>getCameraProjection</code></a> / <a href="camera.html#setCameraProjection"><code>setCameraProjection</code></a></td><td>perspective or orthographic</td><td>camera.html</td></tr>
@@ -141,12 +139,7 @@
   <tr><td><a href="#getPoolStats"><code>getPoolStats</code></a></td><td>live objects and pool use, for streaming budgets</td><td>engine.html</td></tr>
   <tr><td><a href="#getLoadStats"><code>getLoadStats</code></a></td><td>load workers, queued loads, decoded memory</td><td>engine.html</td></tr>
   <tr><td><a href="render-graph.html#setRenderTarget"><code>setRenderTarget</code></a> / <a href="render-graph.html#resetRenderTarget"><code>resetRenderTarget</code></a></td><td>where the next pass draws</td><td>render-graph.html</td></tr>
-  <tr><td><a href="render-graph.html#getRenderTargetTexture"><code>getRenderTargetTexture</code></a></td><td>read a target in a later pass</td><td>render-graph.html</td></tr>
-  <tr><td><a href="render-graph.html#getPreviousRenderTargetTexture"><code>getPreviousRenderTargetTexture</code></a></td><td>read last frame's copy of a history target</td><td>render-graph.html</td></tr>
-  <tr><td><a href="render-graph.html#getRenderTargetDepthTexture"><code>getRenderTargetDepthTexture</code></a></td><td>read a target's depth in a later pass</td><td>render-graph.html</td></tr>
-  <tr><td><a href="render-graph.html#getRenderTargetStorageIndex"><code>getRenderTargetStorageIndex</code></a></td><td>write a storage target's color in a compute pass</td><td>render-graph.html</td></tr>
-  <tr><td><a href="low-level.html#getRenderContext"><code>getRenderContext</code></a></td><td>the low-level API</td><td>low-level.html</td></tr>
-  <tr><td><a href="low-level.html#getBindlessDescriptorSet"><code>getBindlessDescriptorSet</code></a></td><td>the texture set to bind</td><td>low-level.html</td></tr>
+  <tr><td><a href="low-level.html#getRenderContext"><code>getRenderContext</code></a></td><td>the low-level API: the command buffer, texture slots for shaders, the textures of a render target, buffers and pipelines</td><td>low-level.html</td></tr>
 </table>
 </div>
 
@@ -472,7 +465,7 @@ const rasm::RenderTargetHandle tv = engine.createRenderTarget({.name = "tv",
                                                                .height = TV_HEIGHT,
                                                                .colorFormats = {rasm::Format::R8G8B8A8_SRGB},
                                                                .clearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)});
-const rasm::TextureHandle tvPicture = engine.getRenderTargetTexture(tv);</code></pre>
+const rasm::TextureHandle tvPicture = engine.getRenderContext().getRenderTargetTexture(tv);</code></pre>
   </div>
 </div>
 
@@ -855,16 +848,6 @@ if ((bloom &amp;&amp; !bloomTarget.isValid()) || !engine.addToneMapPass(graph, r
     <pre><code>// From examples/06_shadows/main.cpp: post_rt holds the vignetted HDR image
 if (!engine.addToneMapPass(graph, postTarget, camera))
     return 1;</code></pre>
-  </div>
-</div>
-
-<div class="api" id="getCurrentFrameResources">
-  <pre class="sig">const FrameResources&amp; getCurrentFrameResources();</pre>
-  <div class="body">
-    <p>The current frame slot's <a href="types.html#FrameResources"><code>FrameResources</code></a>: <code>commandBuffer</code> (the one being recorded: record your own draws and dispatches into it), <code>fenceValue</code> and <code>computeFenceValue</code>. Fetch it every frame, because the slot changes every frame. With <code>EngineConfig::asyncCompute</code> fetch it inside each pass, because the command buffer changes when a pass runs on the other queue.</p>
-    <pre><code>auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
-ctx.bindPipeline(commandBuffer, pipeline);
-ctx.draw(commandBuffer, 3);</code></pre>
   </div>
 </div>
 
@@ -1436,7 +1419,7 @@ for (uint32_t i = 0; i &lt; stats.gpuTimerCount; ++i)
   <div class="body">
     <p>Writes a start timestamp into the frame's command buffer. The GPU time until the matching <code>endGpuTimer</code> appears in <code>getFrameStats</code> and the overlay. Passes and render graph compute passes are already timed for you.</p>
     <dl>
-      <dt>commandBuffer</dt><dd>The frame's command buffer, from <a href="#getCurrentFrameResources"><code>getCurrentFrameResources</code></a>.</dd>
+      <dt>commandBuffer</dt><dd>The frame's command buffer, from <a href="low-level.html#getCommandBuffer"><code>RenderContext::getCommandBuffer</code></a>.</dd>
       <dt>name</dt><dd>Label in the stats.</dd>
       <dt>returns</dt><dd>The timer id, or <code>UINT32_MAX</code> when nothing is measured: measuring is off, the GPU has no timestamps, or the frame used all its timers (a warning is logged once).</dd>
     </dl>
@@ -1854,7 +1837,7 @@ engine.render(scene, camera);</code></pre>
   <div class="body">
     <p>The same for one layer (a cube face) and mip of a readable texture, as it is at the end of the frame. A render target is readable when it is made with <a href="render-graph.html#RenderTargetDesc"><code>RenderTargetDesc::readable</code></a>; take its texture for the frame with <a href="render-graph.html#getRenderTargetTexture"><code>getRenderTargetTexture</code></a>. Returns an invalid handle, with an error that names the reason, for a texture that is not readable, a multisampled one (read its resolve), a block-compressed or 3-channel format, a depth asked for as <code>RGBA8_SRGB</code>, or a layer it does not have. A mip it does not have makes the copy fail at the end of the frame, and <code>takeReadback</code> returns false.</p>
     <pre><code>// The HDR scene color as floats, e.g. for its average brightness.
-const rasm::ReadbackHandle hdr = engine.readTexture(engine.getRenderTargetTexture(sceneTarget), rasm::ReadbackFormat::RGBA32_FLOAT);</code></pre>
+const rasm::ReadbackHandle hdr = engine.readTexture(engine.getRenderContext().getRenderTargetTexture(sceneTarget), rasm::ReadbackFormat::RGBA32_FLOAT);</code></pre>
   </div>
 </div>
 
@@ -2077,7 +2060,7 @@ const uint64_t address = engine.getRenderContext().getBufferDeviceAddress(partic
 <div class="api" id="createTexture">
   <pre class="sig">TextureHandle createTexture(const TextureDesc&amp; desc);</pre>
   <div class="body">
-    <p>Creates a new, empty texture. Fill it with <a href="low-level.html#fillTexture"><code>RenderContext::fillTexture</code></a>, and add it to the bindless set (<a href="materials.html#addBindlessTexture"><code>addBindlessTexture</code></a>) to sample it in a shader, or give it to a material. For image files use <a href="materials.html#loadTexture"><code>loadTexture</code></a> instead. Returns an invalid handle on failure. <a href="#destroyTexture"><code>destroyTexture</code></a> frees it.</p>
+    <p>Creates a new, empty texture. Fill it with <a href="low-level.html#fillTexture"><code>RenderContext::fillTexture</code></a>, and add it to the bindless set (<a href="low-level.html#addBindlessTexture"><code>RenderContext::addBindlessTexture</code></a>) to sample it in a shader, or give it to a material. For image files use <a href="materials.html#loadTexture"><code>loadTexture</code></a> instead. Returns an invalid handle on failure. <a href="#destroyTexture"><code>destroyTexture</code></a> frees it.</p>
   </div>
 </div>
 

@@ -112,7 +112,7 @@ int main(int argc, char **argv)
 
     // Both copies go into the next frame, frame N. The scene target's texture is the one of that frame's slot.
     const rasm::ReadbackHandle frameCopy = engine.readFrame(rasm::ReadbackFormat::RGBA8_SRGB);
-    const rasm::ReadbackHandle hdrCopy = engine.readTexture(engine.getRenderTargetTexture(sceneTarget), rasm::ReadbackFormat::RGBA32_FLOAT);
+    const rasm::ReadbackHandle hdrCopy = engine.readTexture(engine.getRenderContext().getRenderTargetTexture(sceneTarget), rasm::ReadbackFormat::RGBA32_FLOAT);
     if (!frameCopy.isValid() || !hdrCopy.isValid())
         return 1;
     uint32_t extraFrames = 0;

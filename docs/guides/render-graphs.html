@@ -1241,9 +1241,9 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
 
 <p>A target created with <code>history = true</code> is RASM's <b>imported history resource</b>: it holds one set per frame slot. A pass draws this frame's copy and reads the copy the previous frame drew with <code>PassBuilder::readPrevious</code>. That read adds no edge, so a pass may read the old copy of the target it draws to. <code>RenderContext::createRenderTarget</code> marks each new copy, and <code>Renderer::beginFrame</code> clears it to <code>clearColor</code> before any pass, so the first frame does not read garbage, in a graph or not (more in <a href="temporal-history.html#in-rasm">History buffers</a>). Look the textures up in <code>execute</code>, every frame:</p>
 
-<pre><code>auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
-auto current = engine.getBindlessTextureIndex(engine.getRenderTargetTexture(trailHandle));
-auto previous = engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTexture(trailHandle));</code></pre>
+<pre><code>auto commandBuffer = ctx.getCommandBuffer();
+auto current = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(trailHandle));
+auto previous = ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(trailHandle));</code></pre>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
 
@@ -1280,7 +1280,7 @@ auto previous = engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTex
   <tr><td>The scene passes, and the graph of <code>Renderer::render</code></td><td><code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code>; <code>ViewGraph::render</code> in <code>src/renderer/viewGraph.cpp</code>, one graph for a list of views (<a href="multiple-views.html">Many views of one scene</a>)</td></tr>
   <tr><td>Pass begin and end, frame end</td><td><code>Renderer::beginPass</code>, <code>Renderer::endPass</code>, <code>Renderer::endFrame</code> in <code>src/renderer/renderer.cpp</code></td></tr>
   <tr><td>Transient layout</td><td><code>RenderGraph::transientLifetimes</code> in <code>src/renderer/renderGraph.cpp</code>; <code>RenderContext::placeTransientRenderTargets</code>, <code>RenderContext::destroyRenderTargets</code>, <code>RenderContext::aliasingBarrier</code> in <code>src/rhi/renderContext.cpp</code>; <code>rhi::packAliased</code> in <code>src/rhi/memoryAliasing.cpp</code>; <code>VulkanDevice::createPlacedTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>Render targets and history</td><td><code>RenderContext::createRenderTarget</code> in <code>src/rhi/renderContext.cpp</code>; <code>Renderer::getRenderTargetTexture</code>, <code>Renderer::getPreviousRenderTargetTexture</code>, <code>Renderer::getRenderTargetDepthTexture</code> in <code>src/renderer/renderer.cpp</code>; <code>RenderContext::clearNewHistory</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>Render targets and history</td><td><code>RenderContext::createRenderTarget</code>, <code>RenderContext::getRenderTargetTexture</code>, <code>RenderContext::getPreviousRenderTargetTexture</code>, <code>RenderContext::getRenderTargetDepthTexture</code>, <code>RenderContext::clearNewHistory</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Debugging</td><td><code>RenderGraph::dump</code> in <code>src/renderer/renderGraph.cpp</code>: the passes in run order and a lifetime table. <kbd>F3</kbd> logs it for the graph of <code>Renderer::render</code> (<code>Renderer::pollEvents</code> sets <code>graphDumpRequested</code>, <code>Renderer::render</code> hands it to <code>ViewGraph::render</code>)</td></tr>
   <tr><td>Tests</td><td><code>tests/renderGraphTests.cpp</code> (sort, checks, buffer barriers, per-frame buffers, lifetimes, the dump), <code>tests/memoryAliasingTests.cpp</code>, <code>tests/textureStatesTests.cpp</code></td></tr>
   <tr><td>From C</td><td><code>rasm_render_graph_add_pass</code> and the <code>rasm_cmd_</code> functions in <code>src/c/cGraph.cpp</code>: a pass's resources as a list in place of the setup lambda, and a C callback in place of the execute lambda (<a href="../api/c-api.html#graph">C API</a>, <a href="stable-c-abi.html#callbacks">callbacks</a>)</td></tr>
@@ -1292,7 +1292,7 @@ auto previous = engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTex
   <strong>Keep these true</strong>
   <ul>
     <li>Declare every resource a pass reads or writes with <code>PassBuilder</code>. An undeclared use is not sorted and gets no barrier, and on the other queue no wait.</li>
-    <li>Get the command buffer from <code>getCurrentFrameResources</code> inside <code>execute</code>. With async compute it changes from pass to pass, as recording moves between the queues' batches.</li>
+    <li>Get the command buffer from <code>ctx.getCommandBuffer()</code> inside <code>execute</code>. With async compute it changes from pass to pass, as recording moves between the queues' batches.</li>
     <li>Look up <code>getRenderTargetTexture</code>, <code>getPreviousRenderTargetTexture</code> and their bindless indices inside <code>execute</code>, every frame. For a history target they change every frame.</li>
     <li>No dispatch or <code>memoryBarrier</code> inside a graphics pass: <code>RenderContext</code> refuses both. Use <code>addComputePass</code>.</li>
     <li>Add the passes that write one resource in the order they must run: the add order is the write order.</li>

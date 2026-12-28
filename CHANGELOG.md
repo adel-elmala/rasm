@@ -65,6 +65,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   | `reserved`, `reserved_2` of `rasm_material_desc` | gone |
   | `cpu_frame_ms` | `frame_ms` |
 
+- **What a pass of your own needs is now on `RenderContext`**, which the pass callback already gets as `ctx`, and no longer on `Engine` and `Renderer` (`D87`). A callback needs no reference to the engine any more. Outside a callback, call them on `engine.getRenderContext()`.
+
+  | Before | Now |
+  |---|---|
+  | `engine.getCurrentFrameResources().commandBuffer` | `ctx.getCommandBuffer()` |
+  | `engine.getBindlessTextureIndex(texture)` | `ctx.getBindlessTextureIndex(texture)` |
+  | `engine.getBindlessDescriptorSet()` | `ctx.getBindlessDescriptorSet()` |
+  | `engine.addBindlessTexture(set, texture, ...)`, `ctx.updateBindlessDescriptorSet(set, texture, ...)` | `ctx.addBindlessTexture(texture, ...)` |
+  | `engine.getRenderTargetTexture(target)`, and `getPreviousRenderTargetTexture`, `getRenderTargetDepthTexture`, `getRenderTargetStorageIndex` | the same names on `ctx` |
+  | `ctx.updateBindlessStorageImage(set, slot, ...)`, `ctx.addPassStorageImages(commandBuffer, set, ...)` | the same without `set` |
+  | `rasm::FrameResources` | gone: it is the renderer's own |
+
 - The first start on Metal is faster: Apple's compiler gets a seventh of the shader text. The viewer's longest first frame goes from about 4 s to 1.5 to 2 s on an M4 Pro, and a Metal shader pack from 506 MB to 69 MB (`P58`). Starts with RASM's shader cache in place and frame times are the same.
 - The left mouse button moves the picture and the right one turns it, in place of the other way around (`CameraButtons`' defaults, and C's `rasm_camera_buttons_init`). Shift with the left button turns too. In a web page one finger moves the picture and two turn it. For the buttons of before: `setCameraButtons({.left = ORBIT, .right = PAN, .shiftLeft = PAN})`.
 - Every orbit camera with a perspective view moves and zooms at what is under the pointer: what you grab stays under the mouse, and the wheel goes toward it, not toward the center. Before, a drag after a zoom could hardly move the picture (`D104`). RASM asks a small pick for it when a drag starts or the wheel turns. An application's own rig gets it with `Renderer::takeCameraInput`.

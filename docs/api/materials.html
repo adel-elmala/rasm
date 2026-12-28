@@ -541,16 +541,16 @@ engine.updateMaterial(pulse, values);</code></pre>
 
 <h2 id="bindless"><span class="n">5</span>Bindless textures</h2>
 
-<p>All textures that shaders can sample sit in one descriptor set: an array of <code>RendererConfig::maxBindlessTextures</code> slots (16384 by default), binding 0 of set 0, seen by every shader stage, compute included. Materials fill it for you. You need these functions only for your own shaders, like the full-screen passes of <code>examples/01_render_graph/main.cpp</code>:</p>
+<p>All textures that shaders can sample sit in one descriptor set: an array of <code>RendererConfig::maxBindlessTextures</code> slots (16384 by default), binding 0 of set 0, seen by every shader stage, compute included. Materials fill it for you. For your own shaders, like the full-screen passes of <code>examples/01_render_graph/main.cpp</code>, you need three calls of <a href="low-level.html"><code>RenderContext</code></a>: <a href="low-level.html#getBindlessTextureIndex"><code>getBindlessTextureIndex</code></a> for the index a shader samples with, <a href="low-level.html#getBindlessDescriptorSet"><code>getBindlessDescriptorSet</code></a> for the set to bind, and <a href="low-level.html#addBindlessTexture"><code>addBindlessTexture</code></a> for a texture of your own that no material uses:</p>
 
 <pre><code>// Slang: the array the engine binds, declared by gpuPtr.slang; getTexture(index) reads a slot
 #include "gpuPtr.slang"
 
 // C++: find the slot, then pass it in a push constant
-const rasm::TextureHandle texture = engine.getRenderTargetTexture(rtHandle);
-uint32_t textureIndex = engine.getBindlessTextureIndex(texture);
+const rasm::TextureHandle texture = ctx.getRenderTargetTexture(rtHandle);
+uint32_t textureIndex = ctx.getBindlessTextureIndex(texture);
 ctx.bindDescriptorSet(commandBuffer, overlayPipeline,
-                      engine.getBindlessDescriptorSet(), 0);
+                      ctx.getBindlessDescriptorSet(), 0);
 ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(textureIndex), 0);</code></pre>
 
 <p>Read a slot with <code>getTexture(index)</code> (and <code>getCubeTexture</code>, <code>getMsTexture</code>, ... for the other kinds), so the shader compiles for all four backends. A shader that includes <code>shaders/lib/core.slang</code> or <code>shaders/lib/gpuPtr.slang</code> must not declare the arrays itself.</p>
@@ -564,30 +564,8 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
   <tr><td>the engine, for each <code>D32_SFLOAT</code> depth texture of a render target or the window, with <code>EngineConfig::occlusionCulling</code>; always for a depth-only target and a target with a <code>MOTION_FORMAT</code> color</td><td><code>NEAREST_CLAMP</code></td></tr>
   <tr><td><a href="engine.html#getUiTexture"><code>getUiTexture</code></a>, for a loaded texture that has no slot yet</td><td><code>LINEAR_REPEAT</code></td></tr>
   <tr><td>the UI, with <code>EngineConfig::ui</code>, for ImGui's own textures (its font atlas); it reuses the slot of a UI texture it destroys</td><td><code>LINEAR_CLAMP</code></td></tr>
-  <tr><td>you, with <code>addBindlessTexture</code></td><td>your choice</td></tr>
+  <tr><td>you, with <a href="low-level.html#addBindlessTexture"><code>RenderContext::addBindlessTexture</code></a></td><td>your choice</td></tr>
 </table>
-</div>
-
-<div class="api" id="addBindlessTexture">
-  <pre class="sig">uint32_t addBindlessTexture(const DescriptorSetHandle&amp; bindlessSet, const TextureHandle&amp; texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = ANY_BINDLESS_SLOT);</pre>
-  <div class="body">
-    <p>Writes the texture into a slot of the bindless set, with one of the shared samplers. The slot is usable at once.</p>
-    <dl>
-      <dt>bindlessSet</dt><dd>Pass <a href="low-level.html#getBindlessDescriptorSet"><code>getBindlessDescriptorSet()</code></a>.</dd>
-      <dt>texture</dt><dd>Any texture created as sampled.</dd>
-      <dt>sampler</dt><dd>Filter and edge mode, see <a href="#SamplerType"><code>SamplerType</code></a>.</dd>
-      <dt>slot</dt><dd><code>ANY_BINDLESS_SLOT</code> (the default): the texture's own slot if it has one, else a free slot. A number below the set's slot count, or a bindless index this returned: that slot, replacing what was there; the texture that held it loses it.</dd>
-      <dt>returns</dt><dd>The texture's bindless index, what a shader passes to <code>getTexture</code> (the slot on Vulkan; the backend adds its sampler's bits, see <a href="low-level.html#getBindlessTextureIndex">getBindlessTextureIndex</a>), or <code>UINT32_MAX</code> on error ("Failed to add bindless texture." is logged): every slot of the set (<code>RendererConfig::maxBindlessTextures</code>) held or waiting for the GPU, a bad slot or sampler, or an unknown or destroyed texture.</dd>
-    </dl>
-    <p>A texture holds one slot: a second call without a slot returns it unchanged, since a frame in flight may sample it (a different sampler logs an error; make a second texture for it). The slot is freed with the texture (<a href="engine.html#destroyTexture"><code>destroyTexture</code></a>), once no frame in flight samples it, and then reused.</p>
-  </div>
-</div>
-
-<div class="api" id="getBindlessTextureIndex">
-  <pre class="sig">uint32_t getBindlessTextureIndex(const TextureHandle&amp; texture);</pre>
-  <div class="body">
-    <p>The texture's bindless index (its slot in the bindless set on Vulkan), or <code>UINT32_MAX</code> if it was never added. For a render target, ask with <code>getRenderTargetTexture</code> (or <a href="render-graph.html#getRenderTargetDepthTexture"><code>getRenderTargetDepthTexture</code></a> for its depth) every frame, because a history target has a texture per frame slot.</p>
-  </div>
 </div>
 
 <div class="api" id="SamplerType">

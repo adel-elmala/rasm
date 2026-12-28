@@ -203,7 +203,7 @@ namespace rasm
         cache.movedBytes += bytes;
         pendingTextures.emplace(texture, PendingTextureLoad{.handle = texture, .path = name, .levels = std::move(levels), .bytes = bytes});
         renderer->loadingTextures.insert(texture);
-        renderer->addBindlessTexture(renderer->bindlessDescriptorSet, texture, sampler);
+        renderer->ctx.addBindlessTexture(texture, sampler);
         cache.imageTextures[cacheKey] = texture;
         return texture;
     }

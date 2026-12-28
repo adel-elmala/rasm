@@ -218,10 +218,10 @@ int main(int argc, char **argv)
         },
         [&](rasm::RenderContext &ctx)
         {
-            auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
-            const uint32_t sceneColor = engine.getBindlessTextureIndex(engine.getRenderTargetTexture(sceneTarget));
+            auto commandBuffer = ctx.getCommandBuffer();
+            const uint32_t sceneColor = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(sceneTarget));
             ctx.bindPipeline(commandBuffer, postPipeline);
-            ctx.bindDescriptorSet(commandBuffer, postPipeline, engine.getBindlessDescriptorSet(), 0);
+            ctx.bindDescriptorSet(commandBuffer, postPipeline, ctx.getBindlessDescriptorSet(), 0);
             ctx.pushConstants(commandBuffer, postPipeline, &sceneColor, sizeof(sceneColor), 0);
             ctx.draw(commandBuffer, 3);
         });
@@ -289,12 +289,12 @@ int main(int argc, char **argv)
         },
         [&](rasm::RenderContext &ctx)
         {
-            auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+            auto commandBuffer = ctx.getCommandBuffer();
             InsetPushConstants pushConstants = {};
             for (uint32_t i = 0; i < CASCADE_COUNT; ++i)
-                pushConstants.cascades[i] = engine.getBindlessTextureIndex(engine.getRenderTargetDepthTexture(shadow.maps[i]));
+                pushConstants.cascades[i] = ctx.getBindlessTextureIndex(ctx.getRenderTargetDepthTexture(shadow.maps[i]));
             ctx.bindPipeline(commandBuffer, insetPipeline);
-            ctx.bindDescriptorSet(commandBuffer, insetPipeline, engine.getBindlessDescriptorSet(), 0);
+            ctx.bindDescriptorSet(commandBuffer, insetPipeline, ctx.getBindlessDescriptorSet(), 0);
             ctx.pushConstants(commandBuffer, insetPipeline, &pushConstants, sizeof(pushConstants), 0);
             ctx.draw(commandBuffer, 3);
         });

@@ -39,7 +39,7 @@
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>Record into <code>engine.getCurrentFrameResources().commandBuffer</code>, between <code>beginFrame</code> and <code>endFrame</code>. The engine begins, ends and submits it. Fetch it inside each pass: with async compute the graph moves it between the queues.</li>
+    <li>Record into <code>ctx.getCommandBuffer()</code>, between <code>beginFrame</code> and <code>endFrame</code>. The engine begins, ends and submits it. Fetch it inside each pass: with async compute the graph moves it between the queues.</li>
     <li>Draws go inside a render pass, dispatches and barriers outside. Calls in the wrong place are refused.</li>
     <li>Shaders read buffers through device addresses (<code>getBufferDeviceAddress</code>), passed in the 16-byte push constant. There are no vertex buffers.</li>
     <li><code>fillBuffer</code> writes mapped buffers at once and queues the others for the next submit.</li>
@@ -63,23 +63,29 @@
 <div class="api" id="getRenderContext">
   <pre class="sig">RenderContext&amp; getRenderContext();</pre>
   <div class="body">
-    <p>The engine's one <code>RenderContext</code>. It lives as long as the engine.</p>
+    <p>The engine's one <code>RenderContext</code>. It lives as long as the engine. A render graph gives the same one to each pass callback, as <code>ctx</code>.</p>
   </div>
 </div>
 
-<div class="api" id="getCurrentFrameResources">
-  <pre class="sig">const FrameResources&amp; getCurrentFrameResources();</pre>
+<div class="api" id="getCommandBuffer">
+  <pre class="sig">CommandBufferHandle getCommandBuffer() const;</pre>
   <div class="body">
-    <p>The resources of the current frame slot (0 or 1): the <code>commandBuffer</code> being recorded and the slot's fence values. The swapchain has no depth: a pass that needs one draws into a render target. See <a href="types.html#FrameResources">FrameResources</a>. Between <code>beginFrame</code> and <code>endFrame</code> the command buffer is recording; record your commands into it. The slot changes in <code>endFrame</code>, so fetch it every frame. With <code>EngineConfig::asyncCompute</code> the command buffer also changes from pass to pass (an async compute pass records into one of the compute queue), so fetch it inside the pass that records.</p>
+    <p>The command buffer the frame records into now: record your draws and dispatches into it, between <code>beginFrame</code> and <code>endFrame</code>. Ask in each pass callback, and every frame. With <code>EngineConfig::asyncCompute</code> it changes from pass to pass, because an async compute pass records into one of the compute queue.</p>
+    <pre><code>auto commandBuffer = ctx.getCommandBuffer();
+ctx.bindPipeline(commandBuffer, pipeline);
+ctx.draw(commandBuffer, 3);</code></pre>
   </div>
 </div>
 
 <div class="api" id="getBindlessDescriptorSet">
-  <pre class="sig">DescriptorSetHandle getBindlessDescriptorSet();</pre>
+  <pre class="sig">DescriptorSetHandle getBindlessDescriptorSet() const;
+DescriptorSetLayoutHandle getBindlessDescriptorSetLayout() const;</pre>
   <div class="body">
-    <p>The renderer's bindless texture set, which its <code>RenderContext</code> made (<code>RenderContext::getBindlessDescriptorSet</code> returns the same handle, and <code>getBindlessDescriptorSetLayout</code> its layout): <code>RendererConfig::maxBindlessTextures</code> combined image samplers (<code>getBindlessTextureCapacity</code>) at set 0, binding 0, visible to every shader stage (<code>ShaderType::ALL</code>). Pipelines from <code>createPipeline</code> and <code>createComputePipeline</code> use its layout. Bind it with <code>bindDescriptorSet(commandBuffer, pipeline, set, 0)</code> before drawing or dispatching with a pipeline that samples textures. See <a href="materials.html">Materials and textures</a> for how textures get a slot.</p>
+    <p>The one bindless texture set and its layout: <code>RendererConfig::maxBindlessTextures</code> combined image samplers (<code>getBindlessTextureCapacity</code>) at set 0, binding 0, visible to every shader stage (<code>ShaderType::ALL</code>). Pipelines from <code>createPipeline</code> and <code>createComputePipeline</code> use its layout. Bind it with <code>bindDescriptorSet(commandBuffer, pipeline, set, 0)</code> before drawing or dispatching with a pipeline that samples textures. See <a href="materials.html#bindless">Bindless textures</a> for how textures get a slot.</p>
   </div>
 </div>
+
+<p>The textures of a render target come from <a href="render-graph.html#getRenderTargetTexture"><code>getRenderTargetTexture</code></a>, <a href="render-graph.html#getPreviousRenderTargetTexture"><code>getPreviousRenderTargetTexture</code></a>, <a href="render-graph.html#getRenderTargetDepthTexture"><code>getRenderTargetDepthTexture</code></a> and <a href="render-graph.html#getRenderTargetStorageIndex"><code>getRenderTargetStorageIndex</code></a>, with the render graph they belong to.</p>
 
 <h2><span class="n">3</span>Recording commands</h2>
 
@@ -130,7 +136,7 @@
                        const DescriptorSetHandle&amp; descriptorSet,
                        uint32_t setIndex = 0);</pre>
   <div class="body">
-    <p>Binds a descriptor set for <code>pipeline</code>'s bind point. Every pipeline has exactly one set, at index 0, so <code>setIndex</code> is 0. In practice the set is <code>getBindlessDescriptorSet()</code>.</p>
+    <p>Binds a descriptor set for <code>pipeline</code>'s bind point. Every pipeline has exactly one set, at index 0, so <code>setIndex</code> is 0. In practice the set is <a href="#getBindlessDescriptorSet"><code>getBindlessDescriptorSet()</code></a>.</p>
   </div>
 </div>
 
@@ -792,12 +798,12 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="setPassTextures">
   <pre class="sig">void setPassTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);
 void addPassTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);
-void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const DescriptorSetHandle&amp; bindlessSet, const uint32_t* slots, uint32_t count);</pre>
+void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const uint32_t* slots, uint32_t count);</pre>
   <div class="body">
     <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, the textures the next draws and dispatches sample. <code>setPassTextures</code> starts a pass's list with these, <code>addPassTextures</code> adds to it, and <code>addPassStorageImages</code> adds storage images by their slots in the bindless set (<a href="#updateBindlessStorageImage">updateBindlessStorageImage</a>). The render graph calls <code>setPassTextures</code> before each pass with every texture the pass reads (<a href="render-graph.html">PassBuilder</a> <code>read</code>, <code>readPrevious</code>, <code>readDepth</code>), so a graph pass only adds what it samples beyond those. A shader's <code>getTexture(index)</code> still gets the texture's bindless index; a texture the pass did not name samples as 0. A pass binds at most 12 2D textures that filter, of at most 6 samplers (slot <var>k</var> reads with sampler <var>k</var> mod 6), 8 that do not (depth, such as shadow maps, 32-bit floats and 16-bit UNORM; they share one nearest sampler), 3 cubes that filter, 4 that do not (a point light's shadow), 3 multisampled colors and a multisampled depth, and 2 storage images; one more of a kind is left out with an error. The render graph also names a compute pass's storage target as its storage images. A draw's material textures go through <a href="#setMaterialTextures">setMaterialTextures</a> instead. On Vulkan and Direct3D 12 they do nothing.</p>
     <dl>
       <dt>textures, count</dt><dd>Handles of textures in the bindless set; a dead one is skipped, a repeated one kept once.</dd>
-      <dt>bindlessSet, slots</dt><dd>The set and the slots of its storage images; slots of another set replace the ones named before.</dd>
+      <dt>slots, count</dt><dd>Slots of storage images in binding 1 of the bindless set.</dd>
     </dl>
   </div>
 </div>
@@ -838,27 +844,28 @@ void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const De
 <div class="api" id="getBindlessTextureIndex">
   <pre class="sig">uint32_t getBindlessTextureIndex(const TextureHandle&amp; texture) const;</pre>
   <div class="body">
-    <p>The texture's bindless index, what a shader passes to <code>getTexture</code>, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed: its slot in binding 0 of the bindless set, with the bits the backend adds for its sampler. On Vulkan there are none, so the index is the slot; Direct3D 12 puts the sampler's heap slot in bits 16 to 31, and Metal its sampler table slot. Two array reads, no hash. <a href="materials.html#getBindlessTextureIndex">Renderer::getBindlessTextureIndex</a> calls it.</p>
+    <p>The texture's bindless index, what a shader passes to <code>getTexture</code>, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed: its slot in binding 0 of the bindless set, with the bits the backend adds for its sampler. On Vulkan there are none, so the index is the slot; Direct3D 12 puts the sampler's heap slot in bits 16 to 31, and Metal its sampler table slot. Two array reads, no hash. For a render target, ask with <a href="render-graph.html#getRenderTargetTexture"><code>getRenderTargetTexture</code></a> (or <a href="render-graph.html#getRenderTargetDepthTexture"><code>getRenderTargetDepthTexture</code></a> for its depth) every frame, because a history target has a texture per frame slot.</p>
   </div>
 </div>
 
-<div class="api" id="updateBindlessDescriptorSet">
-  <pre class="sig">uint32_t updateBindlessDescriptorSet(
-    const DescriptorSetHandle&amp; bindlessSet,
+<div class="api" id="addBindlessTexture">
+  <pre class="sig">uint32_t addBindlessTexture(
     const TextureHandle&amp; texture,
     SamplerType sampler = SamplerType::LINEAR_REPEAT,
     uint32_t slot = ANY_BINDLESS_SLOT);</pre>
   <div class="body">
-    <p>Writes <code>texture</code> with <code>sampler</code> into a slot of the bindless set and returns the texture's bindless index, which shaders pass to <code>getTexture</code> (the slot on Vulkan; see <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a>). The descriptor promises the sampled layout, so the texture must be in it when a shader reads it. A texture holds one slot until it is destroyed; <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a> gives it. <a href="materials.html#addBindlessTexture">Renderer::addBindlessTexture</a> calls this.</p>
+    <p>Writes <code>texture</code> with <code>sampler</code> into a slot of the bindless set and returns the texture's bindless index, which shaders pass to <code>getTexture</code> (the slot on Vulkan; see <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a>). The descriptor promises the sampled layout, so the texture must be in it when a shader reads it. A texture holds one slot until it is destroyed; <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a> gives it. Materials, the glTF import and render targets add theirs for you (<a href="materials.html#bindless">who adds what</a>).</p>
     <dl>
+      <dt>texture</dt><dd>Any texture created as sampled.</dd>
+      <dt>sampler</dt><dd>One of the shared samplers: filter and edge mode, see <a href="materials.html#SamplerType"><code>SamplerType</code></a>.</dd>
       <dt>slot</dt><dd><code>ANY_BINDLESS_SLOT</code> (the default; <code>MAX_BINDLESS_TEXTURES</code> still means it on Vulkan): the texture's own slot when it has one, unchanged (a frame in flight may sample it; another sampler logs an error: make a second texture), else a freed slot, else the next one never used. A slot, or a bindless index this returned (its slot is the index without the sampler's bits), takes that slot: the texture that held it loses it, and the texture gives back the slot it had. A slot that waits for the GPU after a destroy is refused. Only name a slot no frame in flight samples.</dd>
     </dl>
-    <p><span class="tag">errors</span> When every slot is held or still waits for the GPU, it logs how many wait and returns <code>UINT32_MAX</code>, as does a slot past the set's slots, <code>MAX_BINDLESS_TEXTURES</code> on a backend whose samplers add bits to an index (D3D12), or an unknown set or texture.</p>
+    <p><span class="tag">errors</span> When every slot is held or still waits for the GPU, it logs how many wait and returns <code>UINT32_MAX</code>, as does a slot past the set's slots, <code>MAX_BINDLESS_TEXTURES</code> on a backend whose samplers add bits to an index (D3D12), or an unknown texture.</p>
   </div>
 </div>
 
 <div class="api" id="updateBindlessStorageImage">
-  <pre class="sig">bool updateBindlessStorageImage(const DescriptorSetHandle&amp; bindlessSet, uint32_t slot, const TextureHandle&amp; texture, uint32_t mip);</pre>
+  <pre class="sig">bool updateBindlessStorageImage(uint32_t slot, const TextureHandle&amp; texture, uint32_t mip);</pre>
   <div class="body">
     <p>Writes one mip of a <code>SAMPLED_STORAGE</code> texture into slot <code>slot</code> of binding 1 of the bindless set, for compute shaders to write. A cube's mip has all 6 faces, so the binding is an array of 2D arrays, <code>rgba16f</code>. A shader reaches it through <code>shaders/lib/gpuPtr.slang</code>, which declares it:</p>
     <pre><code class="lang-slang">#include "gpuPtr.slang"
@@ -866,7 +873,7 @@ void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const De
 getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
     <p>On WebGPU a shader can only write a storage image: reading one through <code>getStorageImage</code> does not compile there. A shader that runs on every backend reads the whole texture as a sampled one, in a pass that does not write it. So an application cannot build a mip chain this way on WebGPU, where each dispatch reads one mip and writes the next (<code>D91</code>).</p>
     <p>Move the texture to <code>STORAGE</code> with <code>transitionImageLayout</code> before the dispatches, and to <code>SAMPLED</code> after them. A dispatch that reads a mip another one wrote needs <code>memoryBarrier(COMPUTE, COMPUTE)</code> between them. The slot is overwritten even while earlier frames are on the GPU, so it must not be one they still use: wait for those frames (<code>getFenceValue</code>) before you reuse a slot.</p>
-    <p><span class="tag">errors</span> A slot at or past the set layout's <code>storageImageCount</code> (<code>MAX_BINDLESS_STORAGE_IMAGES</code> for the engine's set; 0 for a layout without binding 1), a texture that is not <code>SAMPLED_STORAGE</code>, a mip it does not have, or an unknown set or texture logs an error and returns <code>false</code>.</p>
+    <p><span class="tag">errors</span> A slot at or past <code>MAX_BINDLESS_STORAGE_IMAGES</code>, a texture that is not <code>SAMPLED_STORAGE</code>, a mip it does not have, or an unknown texture logs an error and returns <code>false</code>.</p>
   </div>
 </div>
 

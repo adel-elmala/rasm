@@ -963,7 +963,7 @@ auto pipeline = engine.createPipeline("background", source, compositeHandle);</c
   <tr><td>Blend state for every color</td><td><code>VulkanDevice::createGraphicsPipeline</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Starting the pass</td><td><code>Renderer::beginPass</code> in <code>src/renderer/renderer.cpp</code>; <code>RenderContext::beginRendering</code>; <code>VulkanCommandBuffer::beginRendering</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
   <tr><td>The format check</td><td><code>RenderContext::bindPipeline</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Reading color <var>i</var></td><td><code>Renderer::endPass</code>, <code>Renderer::getRenderTargetTexture</code> in <code>src/renderer/renderer.cpp</code></td></tr>
+  <tr><td>Reading color <var>i</var></td><td><code>Renderer::endPass</code> in <code>src/renderer/renderer.cpp</code>, <code>RenderContext::getRenderTargetTexture</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>The scene's colors: color, and motion</td><td><code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code>; <code>RASM_MOTION_VECTORS</code> in <code>shaders/passes/rasm.slang</code></td></tr>
   <tr><td>The example</td><td>the Background and Present passes in <code>examples/01_render_graph/main.cpp</code></td></tr>
 </table>
