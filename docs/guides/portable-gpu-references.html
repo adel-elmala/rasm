@@ -640,7 +640,7 @@ if (notNull((*scene).stats))
   <tr><th>This page</th><th>RASM</th></tr>
   <tr><td>Atomics</td><td>Macros on Vulkan, so the instructions keep the order they have with a plain pointer. Functions elsewhere. On WebGPU, atomics work only in a pool of their own (<code>BufferDesc::gpuAtomics</code>).</td></tr>
   <tr><td>SRV or UAV</td><td>The UAV for everything. On NVIDIA's D3D12 driver a loop of loads that depend on each other took 3 times as long through the SRV.</td></tr>
-  <tr><td>Data every thread reads</td><td>On D3D12 and WebGPU, <code>(*pc.scene)</code> reads the view's <code>SceneData</code> from a constant buffer (<code>gSceneData</code>), not through the reference.</td></tr>
+  <tr><td>Data every thread reads</td><td>On D3D12 and WebGPU, <code>(*pc.scene)</code> reads the view's <code>SceneData</code> from a constant buffer (<code>gSceneData</code>), not through the reference. On Metal it goes through the reference, but as 16-byte rows, so a read of one field loads that field only.</td></tr>
   <tr><td>A texture's index</td><td><code>getBindlessTextureIndex</code> returns the slot, with <code>rhi::Sampler::textureIndexBits</code> in the high half: the sampler's slot on D3D12 and Metal, 0 on Vulkan.</td></tr>
   <tr><td>A texture as an argument</td><td><code>BindlessTexture</code>: a <var>Sampler2D</var> on Vulkan, a texture and a sampler side by side on D3D12.</td></tr>
   <tr><td>The largest buffer</td><td><code>DeviceFacts::maxStorageBufferBytes</code>. On D3D12 a view reaches 512 MiB, far below 4 GB.</td></tr>

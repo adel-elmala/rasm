@@ -48,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The first start on Metal is faster: Apple's compiler gets a seventh of the shader text. The viewer's longest first frame goes from about 4 s to 1.5 to 2 s on an M4 Pro, and a Metal shader pack from 506 MB to 69 MB (`P58`). Starts with RASM's shader cache in place and frame times are the same.
 - The left mouse button moves the picture and the right one turns it, in place of the other way around (`CameraButtons`' defaults, and C's `rasm_camera_buttons_init`). Shift with the left button turns too. In a web page one finger moves the picture and two turn it. For the buttons of before: `setCameraButtons({.left = ORBIT, .right = PAN, .shiftLeft = PAN})`.
 - Every orbit camera with a perspective view moves and zooms at what is under the pointer: what you grab stays under the mouse, and the wheel goes toward it, not toward the center. Before, a drag after a zoom could hardly move the picture (`D104`). RASM asks a small pick for it when a drag starts or the wheel turns. An application's own rig gets it with `Renderer::takeCameraInput`.
 - On WebGPU a shader only writes storage images: reading one through `getStorageImage` no longer compiles there, so RASM does not need the `texture-formats-tier2` feature, which Safari lacks (`D76`). Read the texture as a sampled one in a later pass.

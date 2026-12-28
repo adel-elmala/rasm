@@ -613,6 +613,7 @@
 <table>
   <tr><th>Slang writes</th><th>Metal's compiler</th><th>RASM</th></tr>
   <tr><td>a float array of a struct, loaded as one <var>as_type&lt;array&lt;float, N&gt;&gt;</var> of one word</td><td>refuses it</td><td><code>finishMsl</code> in <code>src/renderer/slangCompiler.cpp</code> writes N word loads</td></tr>
+  <tr><td>for one field of the scene data, a load of all its 662 words</td><td>takes it, but reads it all: 4 s before the first frame</td><td><code>(*scene)</code> in <code>shaders/lib/core.slang</code> is a <var>bit_cast</var> of the rows, which leaves the one field's words (<code>P58</code>)</td></tr>
   <tr><td><var>texture2d_ms</var>'s <var>read(int2)</var>, <var>get_width(0)</var></td><td>refuses them</td><td><code>readMs</code>, <code>readMsDepth</code>, <code>getMsWidth</code> and siblings, through <code>BindlessMsTexture</code></td></tr>
   <tr><td>no <var>fwidth</var></td><td>—</td><td><code>pixelChange</code>: <var>abs(ddx) + abs(ddy)</var>, the same sum</td></tr>
   <tr><td>no 64-bit atomic max</td><td>—</td><td><code>atomicMax64</code>: MSL's <var>atomic_max_explicit</var> on an <var>atomic_ulong</var></td></tr>
