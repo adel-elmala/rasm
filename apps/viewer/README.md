@@ -14,7 +14,7 @@ cmake --build --preset macOS-release --target rasm_viewer      # or x64-release,
 ./build/macOS-release/apps/viewer/rasm_viewer https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz
 ```
 
-From the web only the parts in view are downloaded, so the file must be COPC and its server must answer range requests, as cloud storage does. Any other LAS or LAZ file has to be downloaded first. On Linux the build needs `libcurl4-openssl-dev`.
+The file or the address comes first, before any option (`scan.laz --backend vulkan`). From the web only the parts in view are downloaded, so the file must be COPC and its server must answer range requests, as cloud storage does. Any other LAS or LAZ file has to be downloaded first. On Linux the build needs `libcurl4-openssl-dev`.
 
 In the web page, drop a file on the picture, choose one, or paste an address. A link can name the scan: `rasm_viewer.html?scan=<address of a COPC file>`. The scan's server must then let other sites read it (CORS). To build the page, see the [build guide](../../docs/build_guide.md).
 

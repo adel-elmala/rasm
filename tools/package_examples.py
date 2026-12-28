@@ -5,7 +5,7 @@
                                                             # --no-test: do not run the packed programs
 
 It builds the Release preset in a build folder of its own (build/<preset>-package) with RASM_EXAMPLE_PORTABLE, every
-backend of this system and no Tracy, whose client opens a network port. The examples' zip holds them, the shared libraries
+backend of this system (on macOS without WebGPU) and no Tracy, whose client opens a network port. The examples' zip holds them, the shared libraries
 they load, shaders/, assets/ and cooked/, the licenses of what is inside, test_report.py and a README. The viewer's holds
 the program (apps/viewer), its libraries, shaders/, the licenses and a README. Then it runs test_report.py on an unpacked
 copy of the first and opens a small scan with an unpacked copy of the second, in temporary folders away from this
@@ -85,6 +85,8 @@ window, or give it the file or the web address of a COPC file:
 
     %(program)s scan.laz
     %(program)s https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz
+
+The file or the address comes first, before any option: %(program)s scan.laz --backend vulkan
 
 Keep the files of this folder together: the program needs them. The first start compiles the shaders and takes a few
 seconds longer.
