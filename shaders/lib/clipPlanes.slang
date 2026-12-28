@@ -6,6 +6,7 @@
 // The camera's clip planes (Renderer::setCameraClipPlanes), in render space: a point is cut away behind any of them. A
 // shaded mesh is cut per pixel in the RASM_CLIP variants of rasm.slang, which only a view with planes draws with, since a
 // discard costs the early depth test. Points are kept or dropped by their centre, and culling drops whole draws.
+// A cascade's view has planes of its own: its casters lie inside them (getCasterPlanes), and only culling reads them.
 // The count is read once, before the loop: read in the loop's condition, it hung the GPU on Metal.
 bool isClipped(GpuPtr<SceneData> scene, float3 position)
 {

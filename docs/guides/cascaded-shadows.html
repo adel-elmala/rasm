@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cascaded Shadow Maps · RASM</title>
 <meta name="description" content="How cascaded shadow maps work: split the camera's view by depth, give each slice its own shadow map, fit a stable box around each slice, snap it to whole texels, and pick the cascade per pixel. Then how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/shadowCascades.cpp src/renderer/shadowCascades.h shaders/lib/shadow.slang shaders/lib/core.slang shaders/lib/pbr.slang src/renderer/gpuScene.cpp src/renderer/uberMaterialTypes.h include/rasm/scene.h include/rasm/renderer.h examples/06_shadows/main.cpp">
+<meta name="rasm-sources" content="src/renderer/shadowCascades.cpp src/renderer/shadowCascades.h shaders/lib/shadow.slang shaders/lib/clipPlanes.slang shaders/lib/core.slang shaders/lib/pbr.slang src/renderer/gpuScene.cpp src/renderer/uberMaterialTypes.h include/rasm/scene.h include/rasm/renderer.h examples/06_shadows/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -40,6 +40,7 @@
     <li>Near slices are small, so their texels are small: sharp shadows next to the camera, and still shadows far away.</li>
     <li>The <b>split depths</b> mix an even split and a logarithmic one, with one number, <b>lambda</b>.</li>
     <li>Each cascade's box surrounds a <b>sphere</b> around its slice, so its size does not change when the camera turns, and it moves in <b>whole texels</b>, so shadow edges do not crawl.</li>
+    <li>Only objects whose shadow can <b>reach the slice</b> are drawn into its map: far fewer than the box holds.</li>
     <li>The pixel shader picks the cascade by the pixel's <b>view depth</b>, and fades the shadow out at the end of the last one.</li>
   </ul>
 </div>
@@ -271,6 +272,61 @@
   <figcaption>The caster is outside the slice and outside its sphere, but inside the box, so it is drawn into the map. A box that started at the sphere would miss it, and the shadow would be cut off.</figcaption>
 </figure>
 
+<h3 id="casters">Which objects to draw into it</h3>
+
+<p>The box is much bigger than the slice: it holds a whole sphere, and the way to the light. Most objects in it throw their shadow where this cascade is never read. Drawing them costs time and changes no pixel. The question for each object is: <b>can its shadow reach the slice?</b></p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the slice</span>
+  <span><i class="shade"></i>where a caster can shadow the slice</span>
+  <span><i class="hot"></i>the cascade's box</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="The sun is straight above. Left, seen from the sun: the cascade's box is a square around the sphere, and the slice is a trapezoid that fills a fifth of it. A tree over the slice is drawn; a tree beside it and one beyond it are inside the box but skipped. Right, seen from the side: the slice swept up toward the sun. A bird high above the slice is drawn; a rock below it and a tree nearer to the camera are skipped.">
+    <text x="30" y="18" class="title">Seen from the sun</text>
+    <rect x="110" y="32" width="260" height="260" class="hot"/>
+    <circle cx="240" cy="162" r="130" class="ghost"/>
+    <polygon points="161,107 240,49 240,275 161,217" class="cpu"/>
+    <circle cx="86" cy="162" r="6" class="solid"/>
+    <text x="80" y="186" class="mid small">camera</text>
+    <circle cx="212" cy="140" r="9" class="ok"/>
+    <text x="212" y="166" class="mid small">drawn</text>
+    <circle cx="146" cy="66" r="9" class="bad"/>
+    <text x="146" y="90" class="mid small halo">skipped</text>
+    <circle cx="310" cy="190" r="9" class="bad"/>
+    <text x="310" y="214" class="mid small halo">skipped</text>
+    <text x="240" y="314" class="mid small">the slice is a fifth of the box</text>
+
+    <line x1="410" y1="10" x2="410" y2="320" class="dashed"/>
+
+    <text x="430" y="18" class="title">Seen from the side</text>
+    <polygon points="556,32 646,32 646,245 556,208" class="shade"/>
+    <polygon points="556,136 646,99 646,245 556,208" class="cpu"/>
+    <line x1="700" y1="36" x2="700" y2="96" class="arrow light" marker-end="url(#ah-light)"/>
+    <text x="700" y="118" class="mid small">sun</text>
+    <circle cx="470" cy="172" r="6" class="solid"/>
+    <text x="470" y="196" class="mid small">camera</text>
+    <circle cx="600" cy="62" r="9" class="ok"/>
+    <text x="600" y="88" class="mid small">drawn</text>
+    <circle cx="520" cy="80" r="9" class="bad"/>
+    <text x="520" y="104" class="mid small">skipped</text>
+    <circle cx="590" cy="262" r="9" class="bad"/>
+    <text x="590" y="286" class="mid small">skipped: its shadow falls down</text>
+  </svg>
+  <figcaption>To scale, for cascade 2 of the <a href="#example">worked example</a>. The slice swept toward the sun is a convex shape without a top, so a few planes describe it, and a bounding sphere is tested against them as against a <a href="frustum-culling.html">view frustum</a>.</figcaption>
+</figure>
+
+<p>The planes of that shape come from the slice's 6 faces and 12 edges, with <var>l</var> the direction toward the light:</p>
+
+<ol>
+  <li><b>Faces.</b> Keep a face when its inward normal <var>n</var> has <var>n</var> · <var>l</var> ≥ 0: it looks away from the light. A caster outside it throws its shadow further away. The faces that look at the light are left out: casters come in through them.</li>
+  <li><b>Edges.</b> Where a kept face meets one that was left out, add the plane that holds the edge and <var>l</var>. These are the vertical lines of the right picture. An edge along the light has no such plane: leave it out, or rounding makes one that cuts through the slice.</li>
+  <li><b>A margin.</b> Move every plane out by the few texels that a shadow lookup reads around its point (offset and filter).</li>
+</ol>
+
+<p>The box itself does not change, so neither do the texels: the shadows are the same, pixel for pixel, with fewer draws.</p>
+
 <h2 id="snap"><span class="n">5</span>Stable shadows: move in whole texels</h2>
 
 <p>The box follows the camera every frame. If it moves by part of a texel, the texel grid slides over the world, and every shadow edge is sampled at new places: edges crawl and flicker while the camera walks. Moving the box only in whole texels, along the light's own x and y, keeps the grid fixed in the world.</p>
@@ -375,12 +431,15 @@
 
 <p>Cascades 1 to 3 have their centre at their far end (<var>c</var> = <var>z<sub>f</sub></var>): their far corners are wider than the slice is long. Cascade 0 is the only one where the sphere's centre sits inside the slice (<var>c</var> = 4.26).</p>
 
+<p>Seen from a sun straight above a level camera, the slice of cascade 2 is 11.26 long and 15.8 to 32.4 wide: 271 square units. Its box is 37.2 × 37.2 = 1384. So only 20 % of the box can throw a shadow into the slice; the other 80 % need not be drawn.</p>
+
 <h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
 
 <dl class="pitfalls">
   <div><dt>Shadow edges crawl when the camera moves</dt><dd>The box is not snapped to whole texels.</dd></div>
   <div><dt>Shadow edges shimmer when the camera turns</dt><dd>The box is fitted tightly to the slice, so its size changes. Fit it around a sphere.</dd></div>
   <div><dt>A shadow is cut off, or a caster's shadow is missing</dt><dd>The box starts at the sphere, so casters between the slice and the light are clipped. Extend it toward the light.</dd></div>
+  <div><dt>Shadows flicker at the edges of the image or at a split</dt><dd>Casters are culled by the slice with no margin. A lookup reads a few texels beside its point, and may go on to the next cascade.</dd></div>
   <div><dt>A visible line where the shadow changes sharpness</dt><dd>The seam between two cascades. A higher resolution, a lambda closer to even, or blending the two cascades over a short band hides it.</dd></div>
   <div><dt>The shadow ends in a hard line far away</dt><dd>No fade at the shadow distance.</dd></div>
   <div><dt>Blocky shadows next to the camera even with cascades</dt><dd>Lambda too low (cascade 0 is too long), or too high (cascade 0 ends before anything visible, and cascade 1 does the work).</dd></div>
@@ -449,7 +508,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
     <text x="660" y="338" class="mid small">× that light (shadows[i])</text>
     <text x="20" y="384" class="small">Four cascades and the shaded view use 5 of the 32 scene views (MAX_SCENE_VIEWS).</text>
   </svg>
-  <figcaption>Each cascade is an ordinary scene view of the application's camera, culled on the GPU with the cascade's own matrices. Its passes are named <samp>Cascade 0 Cull 1</samp>, <samp>Cascade 0 1</samp> and so on in the GPU timers and the graph dump. A cascade takes each caster's LOD from the camera and from the shaded view's target size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
+  <figcaption>Each cascade is an ordinary scene view of the application's camera, culled on the GPU with the cascade's own matrices and the planes around its casters. Its passes are named <samp>Cascade 0 Cull 1</samp>, <samp>Cascade 0 1</samp> and so on in the GPU timers and the graph dump. A cascade takes each caster's LOD from the camera and from the shaded view's target size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
 </figure>
 
 <h3>Where RASM follows this page, and where it differs</h3>
@@ -462,6 +521,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
   <tr><td>Splits</td><td>the lambda mix</td><td>The same formula in <code>getShadowSplits</code>, from the camera's near plane to <code>distance</code>, with <code>splitLambda</code>. An orthographic camera whose near plane is at or behind it gets the even split only. When the near plane has moved to <code>distance</code> or beyond, there is no shadow and the cascades draw nothing.</td></tr>
   <tr><td>Fit</td><td>a sphere on the view axis</td><td><code>fitShadowCascade</code>: the formula above, from the camera's projection fitted to the shaded view's target. The light's up axis is world +y, or +z when the light is almost vertical.</td></tr>
   <tr><td>Casters toward the light</td><td>extend the box</td><td>The box starts <code>distance</code> before the sphere, toward the light.</td></tr>
+  <tr><td>Which casters</td><td>the slice swept toward the light</td><td><code>getCasterPlanes</code>: at most <code>MAX_CLIP_PLANES</code> (8) planes, 8 texels further out. A ninth is left out, which only keeps more casters. That slice starts one cascade early, because a lookup pushed off that cascade's edge reads this one; for an orthographic camera it starts at the near plane, because there such a lookup can skip a cascade. They go into the view's <code>SceneData::clipPlanes</code>, so culling tests them with the test of <a href="clipping-planes.html">clipping planes</a>, <code>isSphereClipped</code>. Only whole draws are dropped, and none whose material has <code>clipped</code> set to false.</td></tr>
   <tr><td>Snap</td><td>whole texels</td><td>Yes: the sphere's centre, rounded down to whole texels in the light's frame, in world space and in doubles. The views draw in their camera's render space, whose origin moves with the camera; a grid snapped there would move with it (<a href="large-world-precision.html">large worlds</a>). The cascade's view is a world-space <code>glm::dmat4</code> that each view moves into its render space.</td></tr>
   <tr><td>Who fits</td><td>once per frame</td><td><code>prepareSceneView</code> of every view of the shadow calls <code>getShadowMaps</code> with the same inputs, so the drawing and the reading views agree.</td></tr>
   <tr><td>Picking</td><td>by view depth</td><td><code>sampleShadow</code>: the first cascade whose <code>split</code> (in <code>SceneData::shadowMaps</code>) is at least the view depth; a lookup that <code>sampleShadowMap</code> finds off the map goes on to the next. Unrolled over <code>MAX_SHADOW_CASCADES</code>.</td></tr>
@@ -476,7 +536,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The API</td><td><code>ShadowDesc</code>, <code>SceneShadow</code>, <code>MAX_SHADOW_CASCADES</code> in <code>include/rasm/scene.h</code>; <code>Renderer::addShadowPasses</code>, <code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Split and fit math</td><td><code>getShadowSplits</code>, <code>fitShadowCascade</code>, <code>ShadowCascade</code> in <code>src/renderer/shadowCascades.cpp</code>; tested in <code>tests/shadowCascadesTests.cpp</code></td></tr>
+  <tr><td>Split and fit math</td><td><code>getShadowSplits</code>, <code>fitShadowCascade</code>, <code>getCasterPlanes</code>, <code>ShadowCascade</code> in <code>src/renderer/shadowCascades.cpp</code>; tested in <code>tests/shadowCascadesTests.cpp</code></td></tr>
   <tr><td>Fitting every frame</td><td><code>getShadowMaps</code> and <code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>GPU fields</td><td><code>shadowMaps</code> in <code>SceneData</code> (a cascade's <code>matrix</code>, <code>texture</code> and <code>split</code>) and the light's <code>ShadowedLight</code> in <code>shadowedLights</code> (<code>firstMap</code>, <code>mapCount</code>): <code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>The lookup</td><td><code>sampleShadow</code> and <code>sampleShadowMap</code> in <code>shaders/lib/shadow.slang</code>; applied by <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code></td></tr>
@@ -489,6 +549,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
   <ul>
     <li>The views that draw the cascades and the view that reads them must fit with the same inputs in the same frame: the same camera, the same aspect ratio, the same <code>SceneShadow</code>. <code>addScenePasses</code> rejects a shadow that <code>addShadowPasses</code> did not make for the same scene and camera in the same graph, and a second view of the same camera that reads the same shadow. A view of another camera may read the same maps only after it drew them again from its own camera: the graph orders those draws after the earlier readers.</li>
     <li>The sphere's radius must not depend on the camera's direction, and the box must move in whole texels, or shadows shimmer and crawl.</li>
+    <li><code>SHADOW_LOOKUP_TEXELS</code> in <code>src/renderer/gpuScene.cpp</code> must cover what <code>offsetLookup</code> and the PCF of <code>shaders/lib/shadow.slang</code> read around a point, or shadows go missing at the image's edges.</li>
     <li><code>MAX_SHADOW_CASCADES</code> in <code>include/rasm/scene.h</code> and in <code>shaders/lib/core.slang</code> must match.</li>
     <li>The cascade loop in <code>sampleShadow</code> stays unrolled, so each texture index is uniform over the draw.</li>
     <li>The offsets read a texel's size from row 0 of a cascade's matrix and the point's clip w, which is 1 in the orthographic box.</li>

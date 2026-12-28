@@ -75,6 +75,7 @@ namespace rasm
         constexpr uint32_t GHOST_BOX_VERTICES = 36;                  // a box's 12 triangles, debugGhosts.slang
         constexpr uint32_t MESHLET_RUN_SHIFT = 4;                    // the meshlet dispatches' argument: the phase, and the run above it (cull.slang)
         constexpr uint32_t MESHLET_ARGS_SIZE = 4 * sizeof(uint32_t); // a run's dispatch group counts and its chunk count
+        constexpr float SHADOW_LOOKUP_TEXELS = 8.0f;                 // how far from its surface a shadow lookup reads, at most: the offset (4) and the filter (3) of shadow.slang
         constexpr uint32_t MESHLET_CHUNK_GROUP = 64;                 // chunks per sum of cull.slang's chunkSumsPtr; each run's chunks start at a multiple
 
         DrawSlotOffsets getDrawSlotOffsets(uint32_t capacity, uint32_t drawStride)
@@ -2433,6 +2434,17 @@ namespace rasm
                 continue;
             sceneData.projection = shadowMaps[0][i].projection;
             sceneData.view = toRenderMatrix(shadowMaps[0][i].view, origin);
+            // A cascade's box holds more than its slice of the view, so its casters are culled by the slice too. The slice
+            // starts one cascade early, where a lookup pushed off that cascade's edge reads this one (lib/shadow.slang).
+            // An orthographic slice is as wide near the camera as far away, so such a lookup can skip cascades: it starts
+            // at the camera.
+            const Light &light = registry.lights[view.shadows[0].light.index];
+            if (light.type == LightType::DIRECTIONAL)
+            {
+                const bool orthographic = cameraProjection[3][3] != 0.0f;
+                const float texel = 2.0f / (sceneData.projection[0][0] * static_cast<float>(ctx.getRenderTarget(view.renderTarget).width));
+                sceneData.clipPlaneCount = getCasterPlanes(cameraProjection, cameraView, light.direction, i < 2 || orthographic ? getNearZ(cameraRef) : splits[0][i - 2], splits[0][i], SHADOW_LOOKUP_TEXELS * texel, sceneData.clipPlanes);
+            }
         }
         view.mirrored = glm::determinant(glm::mat3(sceneData.view)) < 0.0f;
         writeRenderOrigin(sceneData, origin);

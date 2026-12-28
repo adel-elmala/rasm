@@ -65,4 +65,83 @@ namespace rasm
         cascade.projection = glm::ortho(-radius, radius, -radius, radius, 2.0f * radius + casterDistance, 0.0f);
         return cascade;
     }
+
+    // The planes around every caster whose shadow can reach the slice of the camera's view between nearDepth and
+    // farDepth: the slice, swept toward the light. A sphere behind one of them throws no shadow into the slice. They are
+    // the slice's faces that look away from the light, and a plane along the light through each edge between such a face
+    // and one that looks at it, all moved out by margin, in cameraView's space. At most MAX_CLIP_PLANES are written: one
+    // left out only keeps more casters.
+    uint32_t getCasterPlanes(const glm::mat4 &cameraProjection, const glm::mat4 &cameraView, const glm::vec3 &lightDirection, float nearDepth, float farDepth, float margin, glm::vec4 (&planes)[MAX_CLIP_PLANES])
+    {
+        // Corner bits: 1 is right, 2 is top, 4 is far.
+        const bool perspective = cameraProjection[3][3] == 0.0f;
+        const glm::mat4 cameraWorld = glm::inverse(cameraView);
+        glm::vec3 corners[8];
+        glm::vec3 center(0.0f);
+        for (uint32_t i = 0; i < 8; ++i)
+        {
+            const float depth = (i & 4) != 0 ? farDepth : nearDepth;
+            const glm::vec2 ndc((i & 1) != 0 ? 1.0f : -1.0f, (i & 2) != 0 ? 1.0f : -1.0f);
+            const glm::vec2 scale(cameraProjection[0][0], cameraProjection[1][1]);
+            const glm::vec2 side = perspective ? (ndc + glm::vec2(cameraProjection[2])) / scale * depth : (ndc - glm::vec2(cameraProjection[3])) / scale;
+            corners[i] = glm::vec3(cameraWorld * glm::vec4(side, -depth, 1.0f));
+            center += corners[i] / 8.0f;
+        }
+
+        uint32_t count = 0;
+        const glm::vec3 toLight = -glm::normalize(lightDirection);
+        const auto addPlane = [&](const glm::vec3 &normal, const glm::vec3 &point)
+        {
+            if (count < MAX_CLIP_PLANES)
+                planes[count++] = glm::vec4(normal, margin - glm::dot(normal, point));
+        };
+
+        // Face 2a + s holds the corners whose bit a is s. Each axis has its far, top or right face first.
+        bool kept[6] = {};
+        glm::vec3 normals[6];
+        for (uint32_t axis = 0; axis < 3; ++axis)
+        {
+            const uint32_t u = 1u << ((axis + 1) % 3);
+            const uint32_t v = 1u << ((axis + 2) % 3);
+            for (uint32_t side = 0; side < 2; ++side)
+            {
+                const uint32_t face = 2 * axis + side;
+                const uint32_t corner = side << axis;
+                // The diagonals: at a near plane close to 0, that face's edges are short, and its diagonals no shorter.
+                glm::vec3 normal = glm::normalize(glm::cross(corners[corner | u | v] - corners[corner], corners[corner | u] - corners[corner | v]));
+                normals[face] = glm::dot(normal, center - corners[corner]) < 0.0f ? -normal : normal;
+                kept[face] = glm::dot(normals[face], toLight) >= 0.0f;
+            }
+        }
+        for (uint32_t axis = 0; axis < 3; ++axis)
+        {
+            for (uint32_t side = 2; side-- > 0;)
+            {
+                if (kept[2 * axis + side])
+                    addPlane(normals[2 * axis + side], corners[side << axis]);
+            }
+        }
+        // The edge along axis, at the sides a and b of the two other axes, is between those two faces.
+        for (uint32_t axis = 0; axis < 3; ++axis)
+        {
+            const uint32_t aAxis = (axis + 1) % 3;
+            const uint32_t bAxis = (axis + 2) % 3;
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                const uint32_t a = i & 1;
+                const uint32_t b = i >> 1;
+                if (kept[2 * aAxis + a] == kept[2 * bAxis + b])
+                    continue;
+                const uint32_t corner = (a << aAxis) | (b << bAxis);
+                const glm::vec3 edge = corners[corner | (1u << axis)] - corners[corner];
+                const glm::vec3 normal = glm::cross(edge, toLight);
+                const float length = glm::length(normal);
+                // Along the light, an edge has no such plane: what is left of the cross product is rounding.
+                if (!(length > 1e-3f * glm::length(edge)))
+                    continue;
+                addPlane(glm::dot(normal, center - corners[corner]) < 0.0f ? -normal / length : normal / length, corners[corner]);
+            }
+        }
+        return count;
+    }
 }

@@ -262,8 +262,17 @@ Links name the file, and the text names the function, because line numbers move.
 
 Measured with changed copies of the shaders, whose pictures are the same (0.004 of 255 apart on average, or less):
 
-- **One shader for every material.** With what Sponza does not need taken out of `rasm.slang` and `pbr.slang` (other material types, UV sets, texture transforms, emissive and occlusion maps, local lights), a frame without shadows takes 0.71 ms, near the other two, and one with shadows 1.56. Skipping the same parts at run time behind one flag gives only a fifth of that (0.82 and 1.69), so most of the cost is the code being there: likely the registers it holds, which lets fewer pixels run at once. The GPU's own counters have not been read. Reading each UV and each material value only where it is used gives nearly nothing (0.82 and 1.73). Fix direction: compile the same source once more for plain materials, as is done for `MASK`, `BLEND` and decals, against the cost of more pipelines and draw runs.
-- **The cascades.** The four take about 0.7 ms: 0.57 to draw 750,000 triangles and 0.11 to cull. three.js draws a million triangles into its four, and all its shadow work, with reading them, takes 0.46. The opaque vertices are little of it: with every opaque triangle thrown away the frame is 0.14 ms faster, and without the tests for a skinned mesh and terrain 0.03. To check first: the `MASK` draws, and what storing the maps costs.
+- **One shader for every material.** With what Sponza does not need taken out of `rasm.slang` and `pbr.slang` (other material types, UV sets, texture transforms, emissive and occlusion maps, local lights), a frame without shadows takes 0.71 ms, near the other two, and one with shadows 1.56. Skipping the same parts at run time behind one flag gives only a fifth of that (0.82 and 1.69), so most of the cost is the code being there: the GPU's own counters (Xcode, 2026-12-28) show 31 % fewer instructions a pixel without it, and more pixels at once (fragment occupancy 41 % against 30). Reading each UV and each material value only where it is used gives nearly nothing (0.82 and 1.73). Fix direction: compile the same source once more for plain materials, as is done for `MASK`, `BLEND` and decals, against the cost of more pipelines and draw runs.
+- **The cascades.** *Partly fixed 2026-12-29:* a cascade drew every object in its box, which is fitted around a sphere and holds many whose shadow cannot reach the slice it serves. `getCasterPlanes` ([shadowCascades.cpp](../src/renderer/shadowCascades.cpp)) now gives its culling the slice's own planes. The pictures are the same: 105 pairs from the Bistro street, over five suns and shadow distances from 15 to 200, have no different pixel. In ms a frame, before and after:
+
+| | Before | After | Filament | three.js |
+|---|---|---|---|---|
+| Bistro (2,909 objects, 4.2 million triangles), no occlusion culling | 9.58 | 6.69 | 5.98 | 30.3 |
+| Bistro, RASM's defaults | 9.56 | 7.10 | | |
+| Sponza, no occlusion culling | 1.73 | 1.58 | 1.07 | 1.15 |
+| 64 Sponzas, seen from inside, RASM's defaults | 3.42 | 2.93 | 7.08 | 14.8 |
+
+  Still open: Filament's shadows in Bistro take 3.8 ms, and RASM's took 6.9 before this. What is left, measured in Bistro with changed shaders before the fix: the `MASK` draws' `discard` costs 1.6 ms, and their hashed threshold and the choice of a UV set 0.4 of it, which a `MASK` material does not need in a shadow map. Coarser LODs in the maps gain 0.3 ms at most.
 
 *Measured* (2026-12-28).
 
