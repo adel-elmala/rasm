@@ -48,6 +48,8 @@ namespace rasm::rhi
     constexpr uint32_t                  MATERIAL_SLOT_WORDS         = 8;            // gMaterialSlots: a bindless index per material slot (MATERIAL_TEXTURES), the raw slot's, then padding
     constexpr uint32_t                  NO_TEXTURE_SLOT             = 0xFFFFFFFF;
 
+    class WebGPUDevice;
+
     enum class LayoutKind : uint32_t
     {
         RENDER,
@@ -74,7 +76,7 @@ namespace rasm::rhi
                                         ~WebGPUBindings();
                                         WebGPUBindings(const WebGPUBindings&) = delete;
         WebGPUBindings&                 operator=(const WebGPUBindings&) = delete;
-        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool layouts);
+        bool                            initialize(WebGPUDevice& owner, WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool layouts);
         bool                            allocate(WebGPUBuffer& buffer);
         void                            free(const WebGPUBuffer& buffer);
         WGPUBuffer                      getUniformPool() const;
@@ -97,6 +99,7 @@ namespace rasm::rhi
         bool                            growAtomicPool(uint64_t bytes);
         WGPUTextureView                 createDefaultView(Format format, uint32_t samples, bool cube, WGPUTextureUsage usage, const char* name);
 
+        WebGPUDevice*                   owner                       = nullptr;      // for its error scopes
         WGPUDevice                      device                      = nullptr;
         WGPUQueue                       queue                       = nullptr;
         WGPULimits                      limits                      = {};

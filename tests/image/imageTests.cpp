@@ -2350,8 +2350,7 @@ namespace
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
         {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
         {.name = "points_large_triangles", .build = buildPointsLarge, .computePoints = false, .sameAs = "points_large"},
-        // The same points by triangles only, as a device without 64-bit atomics draws them: both paths take the same
-        // pixels, so the image matches the one the compute path drew. Under MSAA a view without the compute path keeps
+        // The same points by triangles only: both paths take the same pixels, so the image matches the one the compute path drew. Under MSAA a view without the compute path keeps
         // the points' triangles as they are, which leave out the samples of a pixel's edge past the square's left,
         // bottom and diagonal sides (0.7% of the pixels here), where the compute path covers them all.
         {.name = "points_triangles", .build = buildPoints,     .computePoints = false, .sameAs = "points", .picks = true},

@@ -148,7 +148,9 @@ namespace rasm
         uint64_t                        pointRasterBytes[MAX_FRAMES_IN_FLIGHT]                              = {};
         uint32_t                        pointBatchCapacity[MAX_FRAMES_IN_FLIGHT]                            = {};
         BufferHandle                    pointAtomics[MAX_FRAMES_IN_FLIGHT]                                  = {};   // with no 64-bit buffer atomics: the header and two words a pixel (gpuAtomics)
-        uint64_t                        pointAtomicBytes[MAX_FRAMES_IN_FLIGHT]                              = {};
+        uint64_t                        pointAtomicBytes                                                    = 0;    // each slot's; 0: none, as one of them could not be made
+        uint32_t                        pointAtomicsWait                                                    = 0;    // frames until they are asked for again, doubled with each failure in a row
+        uint32_t                        pointAtomicsDelay                                                   = 0;
         bool                            pointRasterStarted[MAX_FRAMES_IN_FLIGHT]                            = {};   // the slot's header holds a frame's chunks of small points, for recordPointReset
         bool                            rasterPoints                                                        = false;    // this frame's culls send small points to the compute path
         BufferHandle                    glyphCull[MAX_FRAMES_IN_FLIGHT]                                     = {};
@@ -292,7 +294,6 @@ namespace rasm
         PipelineHandle                  pointClearPipeline                                                  = {};
         PipelineHandle                  pointRasterPipeline                                                 = {};
         PipelineHandle                  pointCopyPipeline                                                   = {};       // with no 64-bit buffer atomics: the raster's pixels to where the resolve reads them
-        uint64_t                        pointAtomicsLimit                                                   = UINT64_MAX;   // a buffer of so many bytes could not be made: a view that needs as many keeps its triangles
         PipelineHandle                  glyphResetPipeline                                                  = {};
         PipelineHandle                  glyphCountPipeline                                                  = {};
         PipelineHandle                  glyphWritePipeline                                                  = {};

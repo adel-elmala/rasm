@@ -551,7 +551,7 @@ namespace rasm::rhi
         swapchainMutable = surface != VK_NULL_HANDLE && physicalDevice.enable_extension_if_present(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
         meshShaders = enableMeshShaders();
         // 64-bit atomics on buffers: the compute point rasterizer's depth | point words. Without them (MoltenVK, some
-        // mobile GPUs) every point is drawn by triangles.
+        // mobile GPUs) it runs twice.
         bufferInt64Atomics = physicalDevice.enable_extension_features_if_present(VkPhysicalDeviceVulkan12Features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .shaderBufferInt64Atomics = VK_TRUE});
         spdlog::info("64-bit buffer atomics: {}.", bufferInt64Atomics ? "yes" : "no");
         // RASM's shaders use no 8-bit push constant; an application's may, where the GPU has them.

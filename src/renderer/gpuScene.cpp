@@ -1944,7 +1944,6 @@ namespace rasm
             destroyViewBuffer(ctx, view.labelProbes[i]);
             destroyViewBuffer(ctx, view.pointRaster[i]);
             destroyViewBuffer(ctx, view.pointAtomics[i]);
-            view.pointAtomicBytes[i] = 0;
             destroyViewBuffer(ctx, view.glyphCull[i]);
             destroyViewBuffer(ctx, view.glyphAtomics[i]);
             view.glyphAtomicBytes[i] = 0;
@@ -1953,6 +1952,9 @@ namespace rasm
             destroyViewBuffer(ctx, view.particleDepth[i]);
             destroyViewBuffer(ctx, view.slotCounts[i]);
         }
+        view.pointAtomicBytes = 0;
+        view.pointAtomicsWait = 0;
+        view.pointAtomicsDelay = 0;
         if (view.weightedTarget.isValid())
             destroyRenderTarget(view.weightedTarget);
         destroyViewBuffer(ctx, view.labelFades);

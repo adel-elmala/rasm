@@ -1,4 +1,5 @@
 #include "rhi/webgpu/webgpuBindings.h"
+#include "rhi/webgpu/webgpuDevice.h"
 #include "rhi/webgpu/webgpuUtils.h"
 
 #include "spdlog/spdlog.h"
@@ -100,8 +101,9 @@ namespace rasm::rhi
 
     // Without layouts (Dawn's Null backend, which rasm-cook's WGSL check uses for Tint alone) the pools are made and no
     // pipeline can be.
-    bool WebGPUBindings::initialize(WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool layouts)
+    bool WebGPUBindings::initialize(WebGPUDevice &newOwner, WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool layouts)
     {
+        owner = &newOwner;
         device = newDevice;
         queue = newQueue;
         limits = newLimits;
@@ -310,18 +312,24 @@ namespace rasm::rhi
         return wgpuDeviceCreateBuffer(device, &desc);
     }
 
-    // Room for bytes more in the atomic pool: a larger buffer with the old one's words, copied on the queue now, before
-    // what is recorded but not submitted yet. So a count that the frame's earlier commands left in the old buffer is lost
-    // to its later ones: a frame that grows the pool may report too few draws.
+    // Room for bytes more in the atomic pool, or as many as the adapter allows: a larger buffer with the old one's words,
+    // copied on the queue now, before what is recorded but not submitted yet. So what the frame's earlier commands wrote
+    // in the old buffer is lost to its later ones: a frame that grows the pool may report too few draws.
     bool WebGPUBindings::growAtomicPool(uint64_t bytes)
     {
         const uint64_t largest = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) / POOL_ALIGNMENT * POOL_ALIGNMENT;
-        const uint64_t size = alignUp(atomicPool.size + bytes, ATOMIC_POOL_BYTES);
-        if (size > largest)
+        const uint64_t size = std::min(alignUp(atomicPool.size + bytes, ATOMIC_POOL_BYTES), largest);
+        if (size <= atomicPool.size)
             return false;
+        // Without the memory WebGPU gives a buffer that no command may use, and an error.
+        owner->pushErrorScope(WGPUErrorFilter_OutOfMemory);
         WGPUBuffer grown = createAtomicBuffer(size);
-        if (grown == nullptr)
+        if (!owner->popErrorScope("buffer", "Atomic Pool") || grown == nullptr)
+        {
+            if (grown != nullptr)
+                wgpuBufferRelease(grown);
             return false;
+        }
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
         wgpuCommandEncoderCopyBufferToBuffer(encoder, atomicPool.buffer, 0, grown, 0, atomicPool.size);
         WGPUCommandBuffer copy = wgpuCommandEncoderFinish(encoder, nullptr);

@@ -18,6 +18,49 @@ namespace rasm
         // Two words before the pixels: the rect that copyMain leaves for the resolve on a GPU without 64-bit atomics. Must
         // match POINT_RASTER_RECT_WORDS in shaders/passes/pointRaster.slang.
         constexpr uint64_t POINT_RASTER_RECT_WORDS = 2;
+        // Frames until a view asks again for atomics it had no memory for, at first and at most.
+        constexpr uint32_t FIRST_ATOMICS_WAIT = 8;
+        constexpr uint32_t LAST_ATOMICS_WAIT = 4096;
+    }
+
+    namespace
+    {
+        // The atomics of every frame slot, or of none: a view whose frames took turns between the compute path and the
+        // triangles would flicker, as only the first fills the LOD's holes. After a failure the points are triangles, and the
+        // buffers are asked for again later: the memory may be that of a view, or of a window's old size, that goes soon.
+        bool createPointAtomics(RenderContext &ctx, SceneView &view, uint64_t bytes)
+        {
+            if (view.pointAtomicsWait > 0)
+            {
+                --view.pointAtomicsWait;
+                return false;
+            }
+            bool made = true;
+            for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+            {
+                if (view.pointAtomics[i].isValid())
+                    ctx.destroyBuffer(view.pointAtomics[i]);
+                view.pointAtomics[i] = made ? ctx.createBuffer({.name = "Point Raster Atomics", .usage = BufferUsage::INDIRECT, .size = bytes, .gpuAtomics = true}) : BufferHandle{};
+                view.pointRasterStarted[i] = false;
+                made = made && view.pointAtomics[i].isValid();
+            }
+            view.pointAtomicBytes = made ? bytes : 0;
+            if (made)
+            {
+                view.pointAtomicsDelay = 0;
+                return true;
+            }
+            for (BufferHandle &buffer : view.pointAtomics)
+            {
+                if (buffer.isValid())
+                    ctx.destroyBuffer(buffer);
+                buffer = {};
+            }
+            view.pointAtomicsDelay = std::clamp(2 * view.pointAtomicsDelay, FIRST_ATOMICS_WAIT, LAST_ATOMICS_WAIT);
+            view.pointAtomicsWait = view.pointAtomicsDelay;
+            spdlog::warn("No room for {} bytes of point raster atomics a frame in flight: the view's points are triangles, and it asks again in {} frames.", bytes, view.pointAtomicsWait);
+            return false;
+        }
     }
 
     // A batch per POINT_BATCH_POINTS points of each chunk of the run, up to the raster dispatch's group limit; past it a
@@ -116,22 +159,8 @@ namespace rasm
             view.pointRasterStarted[frame] = false;
         }
         const uint64_t atomicBytes = words ? getPointAtomicsBytes(sceneData.viewportWidth, sceneData.viewportHeight) : 0;
-        if (view.pointAtomicBytes[frame] < atomicBytes)
-        {
-            if (atomicBytes >= gpuScene->pointAtomicsLimit)
-                return;
-            if (view.pointAtomics[frame].isValid())
-                ctx.destroyBuffer(view.pointAtomics[frame]);
-            view.pointAtomics[frame] = ctx.createBuffer({.name = "Point Raster Atomics", .usage = BufferUsage::INDIRECT, .size = atomicBytes, .gpuAtomics = true});
-            view.pointAtomicBytes[frame] = view.pointAtomics[frame].isValid() ? atomicBytes : 0;
-            view.pointRasterStarted[frame] = false;
-            if (!view.pointAtomics[frame].isValid())
-            {
-                gpuScene->pointAtomicsLimit = atomicBytes;
-                spdlog::warn("No room for {} bytes of point raster atomics; views of this size draw every point by triangles.", atomicBytes);
-                return;
-            }
-        }
+        if (view.pointAtomicBytes < atomicBytes && !createPointAtomics(ctx, view, atomicBytes))
+            return;
         view.pointBatchCapacity[frame] = capacity;
         const uint64_t address = ctx.getGpuReference(view.pointRaster[frame]);
         sceneData.pointRasterPtr = words ? ctx.getGpuReference(view.pointAtomics[frame]) : address;

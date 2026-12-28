@@ -89,7 +89,7 @@ namespace rasm::rhi
         void                        beginMapping(WGPUBuffer buffer, ReadMapping& mapping);
         void                        endMapping(WGPUBuffer buffer, ReadMapping& mapping);
         const void*                 getMapped(WGPUBuffer buffer, ReadMapping& mapping);             // null when it failed
-        void                        pushErrorScope();
+        void                        pushErrorScope(WGPUErrorFilter filter = WGPUErrorFilter_Validation);
         bool                        popErrorScope(const char* what, const std::string& name);
         WGPUTextureView             createView(WGPUTexture texture, WGPUTextureFormat format, WGPUTextureViewDimension dimension, uint32_t layer, const std::string& name);
 
