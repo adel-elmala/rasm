@@ -71,7 +71,7 @@ namespace rasm
         // A texture ImGui asks for, or one that changed: a new texture with all of its pixels in a slot nobody samples,
         // and the old one released. A texture that can't be made keeps the request, so ImGui's old texture stays drawn
         // and the next frame tries again.
-        void updateUiTexture(Renderer &engine, RenderContext &ctx, Ui &ui, ImTextureData &texture)
+        void updateUiTexture(RenderContext &ctx, Ui &ui, ImTextureData &texture)
         {
             if (texture.Status == ImTextureStatus_WantDestroy)
             {
@@ -108,7 +108,7 @@ namespace rasm
                     ctx.destroyTexture(handle);
                 return;
             }
-            const uint32_t index = engine.addBindlessTexture(engine.getBindlessDescriptorSet(), handle, SamplerType::LINEAR_CLAMP);
+            const uint32_t index = ctx.addBindlessTexture(handle, SamplerType::LINEAR_CLAMP);
             if (index == UINT32_MAX)
             {
                 ctx.destroyTexture(handle);
@@ -312,7 +312,7 @@ namespace rasm
             for (ImTextureData *texture : *drawData->Textures)
             {
                 if (texture->Status != ImTextureStatus_OK)
-                    updateUiTexture(*this, ctx, *ui, *texture);
+                    updateUiTexture(ctx, *ui, *texture);
             }
         }
         if (drawData->TotalVtxCount == 0 || drawData->TotalIdxCount == 0)
@@ -468,9 +468,9 @@ namespace rasm
     // A loaded texture that no material samples yet gets its bindless slot here, as a material would give it.
     uint64_t Renderer::getUiTexture(const TextureHandle &texture)
     {
-        uint32_t index = getBindlessTextureIndex(texture);
+        uint32_t index = ctx.getBindlessTextureIndex(texture);
         if (index == UINT32_MAX && texture.isValid() && isLoaded(texture))
-            index = addBindlessTexture(bindlessDescriptorSet, texture);
+            index = ctx.addBindlessTexture(texture);
         if (index == UINT32_MAX)
             return 0;
         // Tier B binds it in the UI pass's group (drawUi), which knows it by its slot.

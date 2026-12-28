@@ -263,8 +263,8 @@ namespace rasm
             if (exportFrame->frozen)
                 sceneData.weightedDepths = exportFrame->weightedDepths;
         }
-        sceneData.weightedAccum = getBindlessTextureIndex(weighted.attachments[frame].color[0]);
-        sceneData.weightedCoverage = getBindlessTextureIndex(weighted.attachments[frame].color[1]);
+        sceneData.weightedAccum = ctx.getBindlessTextureIndex(weighted.attachments[frame].color[0]);
+        sceneData.weightedCoverage = ctx.getBindlessTextureIndex(weighted.attachments[frame].color[1]);
         sceneData.weightedSamples = weighted.samples;
         view.drawWeightedGlyphs = weightedGlyphs && shaded.weightedGlyphPipeline.isValid();
         view.drawWeighted = weightedRun || view.drawWeightedGlyphs || weightedParticles;

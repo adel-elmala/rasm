@@ -647,8 +647,8 @@ namespace rasm
         const gfx::ExportParams params{
             .accumPtr = ctx.getBufferDeviceAddress(job.accum),
             .outputPtr = ctx.getBufferDeviceAddress(job.outputs[frame]),
-            .source = getBindlessTextureIndex(getRenderTargetTexture(source)),
-            .bloom = bloom.isValid() && bloomRuns(job.camera) ? getBindlessTextureIndex(getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
+            .source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
+            .bloom = bloom.isValid() && bloomRuns(job.camera) ? ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
             .exposure = camera.exposure,
             .bloomStrength = camera.bloomStrength,
             .offsetX = tile.x - tile.renderX,

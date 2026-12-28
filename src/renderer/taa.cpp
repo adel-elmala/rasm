@@ -167,10 +167,10 @@ namespace rasm
                 *state = {.size = size, .version = target.version, .historyResets = cameraData.historyResets, .position = cameraData.rig.transform.position, .rotation = cameraData.rig.transform.rotation, .valid = true};
 
                 const gfx::TaaPushConstants pushConstants{
-                    .colorAndMotion = packSlots(getBindlessTextureIndex(getRenderTargetTexture(source, 0)), getBindlessTextureIndex(getRenderTargetTexture(source, 1))),
-                    .depthAndTarget = packSlots(getBindlessTextureIndex(getRenderTargetDepthTexture(source)), getRenderTargetStorageIndex(history)) | (reset ? TAA_RESET : 0u) |
+                    .colorAndMotion = packSlots(ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source, 0)), ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source, 1))),
+                    .depthAndTarget = packSlots(ctx.getBindlessTextureIndex(ctx.getRenderTargetDepthTexture(source)), ctx.getRenderTargetStorageIndex(history)) | (reset ? TAA_RESET : 0u) |
                                       (sourceView->sky ? 0u : TAA_NO_SKY),
-                    .history = getBindlessTextureIndex(getPreviousRenderTargetTexture(history)),
+                    .history = ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(history)),
                     .exposure = cameraData.exposure};
                 const auto commandBuffer = frameResources[frameCount].commandBuffer;
                 ctx.bindPipeline(commandBuffer, taaPipeline);

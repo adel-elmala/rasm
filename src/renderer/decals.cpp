@@ -257,9 +257,9 @@ namespace rasm
                 loaded = false;
                 continue;
             }
-            slots[i] = getBindlessTextureIndex(textures[i]);
+            slots[i] = ctx.getBindlessTextureIndex(textures[i]);
             if (slots[i] == INVALID_TEXTURE_INDEX)
-                slots[i] = addBindlessTexture(bindlessDescriptorSet, textures[i]);
+                slots[i] = ctx.addBindlessTexture(textures[i]);
         }
         const bool wasReady = state.ready;
         state.ready = loaded && !state.albedoLost;

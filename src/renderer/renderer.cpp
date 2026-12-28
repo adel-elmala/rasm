@@ -180,6 +180,7 @@ namespace rasm
             }
             batchCommandBuffers[i][static_cast<uint32_t>(QueueType::GRAPHICS)].push_back(frameResources[i].commandBuffer);
         }
+        ctx.setFrame(static_cast<uint32_t>(frameCount), frameResources[frameCount].commandBuffer);
 
         // Each compute submit signals the next value, like the frame fence for graphics.
         if (config.asyncCompute && ctx.hasAsyncCompute())
@@ -991,6 +992,7 @@ namespace rasm
         }
 
         frameCount = (frameCount + 1) % MAX_FRAMES_IN_FLIGHT; // Toggle between 0 and 1 for double buffering
+        ctx.setFrame(static_cast<uint32_t>(frameCount), frameResources[frameCount].commandBuffer);
 
         FrameMark;
     }
@@ -1041,6 +1043,7 @@ namespace rasm
         }
         recordingQueue = queue;
         frameResources[frameCount].commandBuffer = commandBuffers[batchesUsed[q] - 1];
+        ctx.setFrame(static_cast<uint32_t>(frameCount), frameResources[frameCount].commandBuffer);
         return true;
     }
 
@@ -1341,11 +1344,6 @@ namespace rasm
         return ctx.queryVRAMStats();
     }
 
-    const FrameResources &Renderer::getCurrentFrameResources()
-    {
-        return frameResources[frameCount % MAX_FRAMES_IN_FLIGHT];
-    }
-
     RendererConfig Renderer::getConfig() const
     {
         return config;
@@ -1359,24 +1357,6 @@ namespace rasm
     RenderContext &Renderer::getRenderContext()
     {
         return ctx;
-    }
-
-    DescriptorSetHandle Renderer::getBindlessDescriptorSet()
-    {
-        return bindlessDescriptorSet;
-    }
-
-    uint32_t Renderer::addBindlessTexture(const DescriptorSetHandle &bindlessSet, const TextureHandle &texture, SamplerType sampler, uint32_t slot)
-    {
-        auto txtID = ctx.updateBindlessDescriptorSet(bindlessSet, texture, sampler, slot);
-        if (txtID == UINT32_MAX)
-            spdlog::error("Failed to add bindless texture.");
-        return txtID;
-    }
-
-    uint32_t Renderer::getBindlessTextureIndex(const TextureHandle &texture)
-    {
-        return ctx.getBindlessTextureIndex(texture);
     }
 
     PoolStats Renderer::getPoolStats() const
@@ -1436,35 +1416,6 @@ namespace rasm
     bool Renderer::isLive(const EnvironmentHandle &environment) const
     {
         return registry.environmentHandles.isAlive(environment.index, environment.generation);
-    }
-
-    TextureHandle Renderer::getRenderTargetTexture(const RenderTargetHandle &renderTarget, uint32_t attachment)
-    {
-        auto &rt = ctx.getRenderTarget(renderTarget);
-        if (attachment >= rt.colorCount)
-            return {};
-        return rt.attachments[frameCount % MAX_FRAMES_IN_FLIGHT].color[attachment];
-    }
-
-    TextureHandle Renderer::getRenderTargetDepthTexture(const RenderTargetHandle &renderTarget)
-    {
-        return ctx.getRenderTarget(renderTarget).attachments[frameCount % MAX_FRAMES_IN_FLIGHT].depth;
-    }
-
-    uint32_t Renderer::getRenderTargetStorageIndex(const RenderTargetHandle &renderTarget, uint32_t attachment)
-    {
-        auto &rt = ctx.getRenderTarget(renderTarget);
-        if (attachment >= rt.colorCount)
-            return UINT32_MAX;
-        return rt.storageSlots[frameCount % MAX_FRAMES_IN_FLIGHT][attachment];
-    }
-
-    TextureHandle Renderer::getPreviousRenderTargetTexture(const RenderTargetHandle &renderTarget, uint32_t attachment)
-    {
-        auto &rt = ctx.getRenderTarget(renderTarget);
-        if (!rt.history || attachment >= rt.colorCount)
-            return {};
-        return rt.attachments[(frameCount + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT].color[attachment];
     }
 
 } // namespace rasm

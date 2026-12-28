@@ -286,7 +286,6 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
         objects.pipeline = createDrawPipeline(context, format, vertex, fragment, rasm::BlendMode::NONE);
         if (!objects.pipeline.isValid())
             return false;
-        const rasm::DescriptorSetHandle bindlessSet = context.getBindlessDescriptorSet();
         if (storage)
         {
             objects.compute = context.createPipeline({.name = "Backend Test Storage", .computeShader = compute, .descriptorSetLayout = context.getBindlessDescriptorSetLayout()});
@@ -295,8 +294,8 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
             objects.textures[0] = context.createTexture({.name = "Backend Test Storage", .width = width, .height = height, .format = rasm::Format::R16G16B16A16_SFLOAT, .usage = rasm::TextureUsage::SAMPLED_STORAGE});
             objects.textureCount = 1;
             objects.pushConstants = {.first = 0, .width = width, .height = height};
-            return objects.compute.isValid() && objects.textures[0].isValid() && context.updateBindlessStorageImage(bindlessSet, 0, objects.textures[0], 0) &&
-                   context.updateBindlessDescriptorSet(bindlessSet, objects.textures[0], rasm::SamplerType::NEAREST_CLAMP) != UINT32_MAX;
+            return objects.compute.isValid() && objects.textures[0].isValid() && context.updateBindlessStorageImage(0, objects.textures[0], 0) &&
+                   context.addBindlessTexture(objects.textures[0], rasm::SamplerType::NEAREST_CLAMP) != UINT32_MAX;
         }
 
         objects.textures[0] = context.createTexture({.name = "Backend Test Checker", .width = 4, .height = 4, .format = rasm::Format::R8G8B8A8_UNORM});
@@ -310,8 +309,8 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
             std::fprintf(stderr, "error: the checker texture reports %llu bytes of memory.\n", static_cast<unsigned long long>(context.getTextureMemoryBytes(objects.textures[0])));
             return false;
         }
-        objects.pushConstants.first = context.updateBindlessDescriptorSet(bindlessSet, objects.textures[0], rasm::SamplerType::NEAREST_REPEAT);
-        objects.pushConstants.second = context.updateBindlessDescriptorSet(bindlessSet, objects.textures[1], rasm::SamplerType::LINEAR_CLAMP);
+        objects.pushConstants.first = context.addBindlessTexture(objects.textures[0], rasm::SamplerType::NEAREST_REPEAT);
+        objects.pushConstants.second = context.addBindlessTexture(objects.textures[1], rasm::SamplerType::LINEAR_CLAMP);
         return objects.pushConstants.first != UINT32_MAX && objects.pushConstants.second != UINT32_MAX;
     }
 
@@ -322,7 +321,7 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
         const uint32_t slot = 0;
         bool ok = context.transitionImageLayout(commandBuffer, objects.textures[0], rasm::TextureUsage::STORAGE, true);
         context.setPassTextures(commandBuffer, nullptr, 0);
-        context.addPassStorageImages(commandBuffer, bindlessSet, &slot, 1);
+        context.addPassStorageImages(commandBuffer, &slot, 1);
         context.bindPipeline(commandBuffer, objects.compute);
         context.bindDescriptorSet(commandBuffer, objects.compute, bindlessSet, 0);
         context.pushConstants(commandBuffer, objects.compute, &objects.pushConstants, sizeof(objects.pushConstants));

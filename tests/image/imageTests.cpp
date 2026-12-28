@@ -907,7 +907,7 @@ namespace
             return false;
         const rasm::MaterialHandle screen = createColorMaterial(engine, glm::vec3(0.02f), 0.3f);
         rasm::Material values = engine.getMaterial(screen);
-        values.textures[static_cast<uint32_t>(rasm::PbrSlot::EMISSIVE)] = engine.getRenderTargetTexture(content.viewTexture);
+        values.textures[static_cast<uint32_t>(rasm::PbrSlot::EMISSIVE)] = engine.getRenderContext().getRenderTargetTexture(content.viewTexture);
         for (uint32_t i = 0; i < 3; ++i)
             values.params[static_cast<uint32_t>(rasm::PbrParam::EMISSIVE_FACTOR) + i] = 1.0f;
         values.params[static_cast<uint32_t>(rasm::PbrParam::EMISSIVE_STRENGTH)] = 1.0f;
@@ -1902,12 +1902,12 @@ namespace
     ExampleGraphState exampleGraph;
 
     // Records one full-screen triangle that samples two bindless textures, as example 01 does.
-    void drawFullScreen(rasm::Engine &engine, rasm::RenderContext &ctx, rasm::PipelineHandle pipeline, uint32_t first, uint32_t second)
+    void drawFullScreen(rasm::RenderContext &ctx, rasm::PipelineHandle pipeline, uint32_t first, uint32_t second)
     {
-        const rasm::CommandBufferHandle commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+        const rasm::CommandBufferHandle commandBuffer = ctx.getCommandBuffer();
         const uint32_t indices[2] = {first, second};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, engine.getBindlessDescriptorSet(), 0);
+        ctx.bindDescriptorSet(commandBuffer, pipeline, ctx.getBindlessDescriptorSet(), 0);
         ctx.pushConstants(commandBuffer, pipeline, indices, sizeof(indices), 0);
         ctx.draw(commandBuffer, 3);
     }
@@ -1966,10 +1966,10 @@ namespace
                 builder.readPrevious(exampleGraph.trail);
                 builder.write(exampleGraph.trail);
             },
-            [&engine](rasm::RenderContext &ctx)
+            [](rasm::RenderContext &ctx)
             {
-                drawFullScreen(engine, ctx, exampleGraph.trailPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.scene)),
-                               engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTexture(exampleGraph.trail)));
+                drawFullScreen(ctx, exampleGraph.trailPipeline, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(exampleGraph.scene)),
+                               ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(exampleGraph.trail)));
             });
         exampleGraph.trailPipeline = engine.createPipeline("trail", fullScreenTriangle + R"(
             [shader("fragment")]
@@ -1989,8 +1989,8 @@ namespace
                 builder.read(exampleGraph.trail);
                 builder.write(exampleGraph.composite);
             },
-            [&engine](rasm::RenderContext &ctx)
-            { drawFullScreen(engine, ctx, exampleGraph.background, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.trail)), 0); });
+            [](rasm::RenderContext &ctx)
+            { drawFullScreen(ctx, exampleGraph.background, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(exampleGraph.trail)), 0); });
         exampleGraph.background = engine.createPipeline("background", fullScreenTriangle + R"(
             struct Targets
             {
@@ -2015,10 +2015,10 @@ namespace
                 builder.read(exampleGraph.composite);
                 builder.writeSwapchain();
             },
-            [&engine](rasm::RenderContext &ctx)
+            [](rasm::RenderContext &ctx)
             {
-                drawFullScreen(engine, ctx, exampleGraph.present, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.composite, 0)),
-                               engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.composite, 1)));
+                drawFullScreen(ctx, exampleGraph.present, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(exampleGraph.composite, 0)),
+                               ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(exampleGraph.composite, 1)));
             });
         return exampleGraph.present.isValid() && exampleGraph.trailPipeline.isValid() && exampleGraph.background.isValid();
     }
@@ -2119,9 +2119,9 @@ namespace
             "Animate",
             [](rasm::PassBuilder &builder)
             { builder.write(exampleGraph.particles); },
-            [&engine, positions](rasm::RenderContext &ctx)
+            [positions](rasm::RenderContext &ctx)
             {
-                const rasm::CommandBufferHandle commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+                const rasm::CommandBufferHandle commandBuffer = ctx.getCommandBuffer();
                 const ComputePushConstants pushConstants = {.positions = positions, .count = PARTICLE_COUNT, .time = TIME};
                 ctx.bindPipeline(commandBuffer, exampleGraph.animate);
                 ctx.pushConstants(commandBuffer, exampleGraph.animate, &pushConstants, sizeof(pushConstants));
@@ -2134,9 +2134,9 @@ namespace
                 builder.read(exampleGraph.particles);
                 builder.writeSwapchain();
             },
-            [&engine, positions](rasm::RenderContext &ctx)
+            [positions](rasm::RenderContext &ctx)
             {
-                const rasm::CommandBufferHandle commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+                const rasm::CommandBufferHandle commandBuffer = ctx.getCommandBuffer();
                 const ComputeDrawPushConstants pushConstants = {.positions = positions, .aspect = static_cast<float>(WIDTH) / static_cast<float>(HEIGHT), .count = PARTICLE_COUNT};
                 ctx.bindPipeline(commandBuffer, exampleGraph.draw);
                 ctx.pushConstants(commandBuffer, exampleGraph.draw, &pushConstants, sizeof(pushConstants));

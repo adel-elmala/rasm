@@ -85,6 +85,17 @@ namespace rasm
         bool                                resizeRenderTarget(const RenderTargetHandle& renderTarget, uint32_t width, uint32_t height);
         const RenderTarget&                 getRenderTarget(const RenderTargetHandle& handle);
         RenderTargetDesc                    getRenderTargetDesc(const RenderTargetHandle& handle);
+        // The command buffer the frame records into now: a pass callback records with it. Ask in each callback, since the
+        // frame's passes may go into several.
+        CommandBufferHandle                 getCommandBuffer() const;
+        // A render target's textures for the frame slot that records now, so fetch them every frame. Invalid for an
+        // attachment the target lacks, and for the previous one of a target without history.
+        TextureHandle                       getRenderTargetTexture(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);
+        TextureHandle                       getPreviousRenderTargetTexture(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);
+        TextureHandle                       getRenderTargetDepthTexture(const RenderTargetHandle& renderTarget);
+        // Slot of binding 1 of the bindless set that holds a storage target's color, the same for the target's life,
+        // or UINT32_MAX for a target that is not storage.
+        uint32_t                            getRenderTargetStorageIndex(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);
         // The set every texture slot and storage image is in, made by initialize; pipelines take its layout.
         DescriptorSetLayoutHandle           getBindlessDescriptorSetLayout() const;
         DescriptorSetHandle                 getBindlessDescriptorSet() const;
@@ -103,14 +114,14 @@ namespace rasm
         VRAMStats                           queryVRAMStats();
         // Puts the texture in a slot of binding 0 (slot, or a free one for ANY_BINDLESS_SLOT) and returns its bindless
         // index, or UINT32_MAX on failure. A bindless index it returned may be passed as slot: its low 16 bits are the slot.
-        uint32_t                            updateBindlessDescriptorSet(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = ANY_BINDLESS_SLOT);
+        uint32_t                            addBindlessTexture(const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = ANY_BINDLESS_SLOT);
         // What a shader passes to getTexture, or UINT32_MAX for none: the texture's slot in binding 0 of the bindless set,
         // with the bits the backend adds for its sampler (none on Vulkan; D3D12 and Metal put the sampler's slot above bit 16).
         uint32_t                            getBindlessTextureIndex(const TextureHandle& texture) const;
         bool                                isAlive(const TextureHandle& texture) const;
         bool                                isAlive(const BufferHandle& buffer) const;
         bool                                isAlive(const RenderTargetHandle& renderTarget) const;
-        bool                                updateBindlessStorageImage(const DescriptorSetHandle& bindlessSet, uint32_t slot, const TextureHandle& texture, uint32_t mip);
+        bool                                updateBindlessStorageImage(uint32_t slot, const TextureHandle& texture, uint32_t mip);
         TextureUsage                        getTextureState(const TextureHandle& texture);
         uint64_t                            getFenceValue(FenceHandle fence);
         bool                                waitForFence(FenceHandle fence, uint64_t value, uint64_t timeout = UINT64_MAX);
@@ -164,7 +175,7 @@ namespace rasm
         bool                                bindsPassTextures() const;
         void                                setPassTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
         void                                addPassTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
-        void                                addPassStorageImages(const CommandBufferHandle& commandBuffer, const DescriptorSetHandle& bindlessSet, const uint32_t* slots, uint32_t count);
+        void                                addPassStorageImages(const CommandBufferHandle& commandBuffer, const uint32_t* slots, uint32_t count);
         // A material's textures for the draws up to the next call, a group of their own beside the pass's (tier B's group
         // 2): the scene binds them per draw slot. Invalid handles leave their slot empty. Does nothing on Vulkan and D3D12.
         void                                setMaterialTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
@@ -223,8 +234,11 @@ namespace rasm
         void                                aliasingBarrier(const CommandBufferHandle& commandBuffer);
 
     private:
+        friend class Renderer;
         struct Impl;
 
+        // The Renderer says which frame slot records now, and into which command buffer.
+        void                                setFrame(uint32_t slot, const CommandBufferHandle& commandBuffer);
         bool                                createAttachments(RenderTarget& renderTarget, const RenderTargetDesc& desc, rhi::Heap* const* heaps, const uint64_t* offsets);
         void                                destroyAttachments(RenderTarget& renderTarget);
         bool                                placeGroup(uint32_t group);

@@ -137,12 +137,12 @@ int main(int argc, char **argv)
     }
 
     // Records one full-screen triangle that samples the given bindless textures.
-    auto drawFullScreen = [&engine](rasm::RenderContext &ctx, rasm::PipelineHandle pipeline, uint32_t first, uint32_t second)
+    auto drawFullScreen = [](rasm::RenderContext &ctx, rasm::PipelineHandle pipeline, uint32_t first, uint32_t second)
     {
-        auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+        auto commandBuffer = ctx.getCommandBuffer();
         const uint32_t indices[2] = {first, second};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, engine.getBindlessDescriptorSet(), 0);
+        ctx.bindDescriptorSet(commandBuffer, pipeline, ctx.getBindlessDescriptorSet(), 0);
         ctx.pushConstants(commandBuffer, pipeline, indices, sizeof(indices), 0);
         ctx.draw(commandBuffer, 3);
     };
@@ -168,10 +168,10 @@ int main(int argc, char **argv)
             builder.write(trailHandle);
         },
 
-        [&engine, &drawFullScreen, &trailPipeline, &rtHandle, &trailHandle](rasm::RenderContext &ctx)
+        [&drawFullScreen, &trailPipeline, &rtHandle, &trailHandle](rasm::RenderContext &ctx)
         {
-            drawFullScreen(ctx, trailPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(rtHandle)),
-                           engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTexture(trailHandle)));
+            drawFullScreen(ctx, trailPipeline, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(rtHandle)),
+                           ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(trailHandle)));
         });
 
     // Blends the forward image over last frame's trail, so a moving duck leaves a fading ghost.
@@ -208,9 +208,9 @@ int main(int argc, char **argv)
             builder.write(compositeHandle);
         },
 
-        [&engine, &drawFullScreen, &backgroundPipeline, &trailHandle](rasm::RenderContext &ctx)
+        [&drawFullScreen, &backgroundPipeline, &trailHandle](rasm::RenderContext &ctx)
         {
-            drawFullScreen(ctx, backgroundPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(trailHandle)), 0);
+            drawFullScreen(ctx, backgroundPipeline, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(trailHandle)), 0);
         });
 
     backgroundPipeline = engine.createPipeline("background", fullScreenTriangle + R"(
@@ -244,10 +244,10 @@ int main(int argc, char **argv)
             builder.writeSwapchain();
         },
 
-        [&engine, &drawFullScreen, &presentPipeline, &compositeHandle](rasm::RenderContext &ctx)
+        [&drawFullScreen, &presentPipeline, &compositeHandle](rasm::RenderContext &ctx)
         {
-            drawFullScreen(ctx, presentPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(compositeHandle, 0)),
-                           engine.getBindlessTextureIndex(engine.getRenderTargetTexture(compositeHandle, 1)));
+            drawFullScreen(ctx, presentPipeline, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(compositeHandle, 0)),
+                           ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(compositeHandle, 1)));
         });
 
     // The RASM window (F1) over the finished image.

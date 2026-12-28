@@ -275,7 +275,7 @@ namespace rasm
                 destroyTexture(texture);
             return {};
         }
-        addBindlessTexture(bindlessDescriptorSet, texture, SamplerType::LINEAR_CLAMP);
+        ctx.addBindlessTexture(texture, SamplerType::LINEAR_CLAMP);
         return texture;
     }
 

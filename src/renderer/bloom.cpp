@@ -166,8 +166,8 @@ namespace rasm
                         *activeLevels = findLevels();
                     if (level > *activeLevels)
                         return;
-                    const gfx::BloomPushConstants pushConstants{.source = getBindlessTextureIndex(getRenderTargetTexture(input)),
-                                                                .target = getRenderTargetStorageIndex(output),
+                    const gfx::BloomPushConstants pushConstants{.source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(input)),
+                                                                .target = ctx.getRenderTargetStorageIndex(output),
                                                                 .base = INVALID_TEXTURE_INDEX};
                     dispatchBloom(ctx, frameResources[frameCount].commandBuffer, level == 1 ? bloomFirstDownPipeline : bloomDownPipeline, bindlessDescriptorSet,
                                   pushConstants, ctx.getRenderTarget(output));
@@ -200,10 +200,10 @@ namespace rasm
                         return;
                     uint32_t lower = INVALID_TEXTURE_INDEX;
                     if (level < levels)
-                        lower = getBindlessTextureIndex(getRenderTargetTexture(level + 1 == levels ? below : upBelow));
+                        lower = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(level + 1 == levels ? below : upBelow));
                     const gfx::BloomPushConstants pushConstants{.source = lower,
-                                                                .target = getRenderTargetStorageIndex(output),
-                                                                .base = getBindlessTextureIndex(getRenderTargetTexture(base)),
+                                                                .target = ctx.getRenderTargetStorageIndex(output),
+                                                                .base = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(base)),
                                                                 .scale = level == 1 ? 1.0f / static_cast<float>(levels) : 1.0f};
                     dispatchBloom(ctx, frameResources[frameCount].commandBuffer, bloomUpPipeline, bindlessDescriptorSet, pushConstants, ctx.getRenderTarget(output));
                 });

@@ -41,8 +41,8 @@ namespace rasm
                 if (!textureHandle.isValid())
                     continue;
                 material.textures[i] = textureHandle;
-                if (getBindlessTextureIndex(textureHandle) == UINT32_MAX)
-                    addBindlessTexture(bindlessDescriptorSet, textureHandle);
+                if (ctx.getBindlessTextureIndex(textureHandle) == UINT32_MAX)
+                    ctx.addBindlessTexture(textureHandle);
             }
         }
 
@@ -148,8 +148,8 @@ namespace rasm
         bool texturesLoading = false;
         for (auto texture : values.textures)
         {
-            if (texture.isValid() && getBindlessTextureIndex(texture) == UINT32_MAX)
-                addBindlessTexture(bindlessDescriptorSet, texture);
+            if (texture.isValid() && ctx.getBindlessTextureIndex(texture) == UINT32_MAX)
+                ctx.addBindlessTexture(texture);
             texturesLoading = texturesLoading || (texture.isValid() && !isLoaded(texture));
         }
         TextureHandle heights = values.terrain.heights;
@@ -162,8 +162,8 @@ namespace rasm
                 heights = {};
             }
         }
-        if (heights.isValid() && getBindlessTextureIndex(heights) == UINT32_MAX)
-            addBindlessTexture(bindlessDescriptorSet, heights, SamplerType::NEAREST_CLAMP);
+        if (heights.isValid() && ctx.getBindlessTextureIndex(heights) == UINT32_MAX)
+            ctx.addBindlessTexture(heights, SamplerType::NEAREST_CLAMP);
         texturesLoading = texturesLoading || (heights.isValid() && !isLoaded(heights));
 
         Material &materialRef = registry.materials[material.index];

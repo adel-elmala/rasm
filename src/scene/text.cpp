@@ -107,7 +107,7 @@ namespace rasm
             return {};
         }
         // Its own slot, clamped, so a glyph at the atlas's edge does not read the other side.
-        addBindlessTexture(bindlessDescriptorSet, texture, SamplerType::LINEAR_CLAMP);
+        ctx.addBindlessTexture(texture, SamplerType::LINEAR_CLAMP);
         const FontHandle handle{slot.index, slot.generation};
         registry.fonts.resize(registry.fontHandles.size());
         registry.fonts[handle.index] = {.handle = handle, .atlas = texture, .distanceRange = atlas.distanceRange};

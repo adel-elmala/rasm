@@ -366,7 +366,7 @@ namespace rasm
 
         gfx::InspectParams params = {.scene = view != UINT32_MAX ? getSceneDataAddress(ctx, *gpuScene, frame, view) : 0,
                                      .source = INVALID_TEXTURE_INDEX,
-                                     .target = getRenderTargetStorageIndex(state.capture),
+                                     .target = ctx.getRenderTargetStorageIndex(state.capture),
                                      .channel = std::min(inspection.channel, 4u),
                                      .face = std::min(inspection.face, CUBE_FACES - 1),
                                      .level = inspection.level,
@@ -377,10 +377,10 @@ namespace rasm
         if (entry.kind == InspectKind::COLOR || entry.kind == InspectKind::DEPTH)
         {
             const RenderTarget &rt = ctx.getRenderTarget(entry.renderTarget);
-            const TextureHandle texture = entry.kind == InspectKind::COLOR ? getRenderTargetTexture(entry.renderTarget, entry.attachment) : getRenderTargetDepthTexture(entry.renderTarget);
+            const TextureHandle texture = entry.kind == InspectKind::COLOR ? ctx.getRenderTargetTexture(entry.renderTarget, entry.attachment) : ctx.getRenderTargetDepthTexture(entry.renderTarget);
             const bool motion = entry.kind == InspectKind::COLOR && rt.colorFormats[entry.attachment] == MOTION_FORMAT;
             params.mode = entry.kind == InspectKind::DEPTH ? gfx::INSPECT_MODE_DEPTH : (motion ? gfx::INSPECT_MODE_MOTION : gfx::INSPECT_MODE_COLOR);
-            params.source = getBindlessTextureIndex(texture);
+            params.source = ctx.getBindlessTextureIndex(texture);
             params.flags = (rt.samples > 1 ? gfx::INSPECT_FLAG_MULTISAMPLED : 0) | (ctx.getTextureDesc(texture).cube ? gfx::INSPECT_FLAG_CUBE : 0);
             sourceSize = glm::uvec2(rt.width, rt.height);
             if (params.source == UINT32_MAX)
@@ -401,7 +401,7 @@ namespace rasm
         if (!ctx.fillBuffer(state.params[frame], &params, sizeof(params), 0))
             return;
 
-        const auto commandBuffer = getCurrentFrameResources().commandBuffer;
+        const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const gfx::InspectPushConstants pushConstants{.params = ctx.getBufferDeviceAddress(state.params[frame])};
         ctx.bindPipeline(commandBuffer, state.pipeline);
         ctx.bindDescriptorSet(commandBuffer, state.pipeline, bindlessDescriptorSet, 0);
@@ -528,7 +528,7 @@ namespace rasm
         const float width = 400.0f * scale;
         const float height = width * static_cast<float>(region.y) / static_cast<float>(region.x);
         const ImVec2 uv1(static_cast<float>(region.x) / static_cast<float>(INSPECT_SIZE), static_cast<float>(region.y) / static_cast<float>(INSPECT_SIZE));
-        ImGui::Image(ImTextureRef(getUiTexture(getRenderTargetTexture(state.capture))), ImVec2(std::max(width, 1.0f), std::max(height, 1.0f)), ImVec2(0.0f, 0.0f), uv1);
+        ImGui::Image(ImTextureRef(getUiTexture(ctx.getRenderTargetTexture(state.capture))), ImVec2(std::max(width, 1.0f), std::max(height, 1.0f)), ImVec2(0.0f, 0.0f), uv1);
         ImGui::TextDisabled("Copied right after the last pass that writes it.");
     }
 

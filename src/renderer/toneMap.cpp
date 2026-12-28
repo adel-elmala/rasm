@@ -73,9 +73,9 @@ namespace rasm
                 const Camera &cameraData = registry.cameras[camera.index];
                 // The bloom passes ran this frame (addBloomPasses), so the target holds this frame's bloom.
                 const bool bloomed = bloom.isValid() && bloomRuns(camera);
-                const gfx::ToneMapPushConstants pushConstants{.source = getBindlessTextureIndex(getRenderTargetTexture(source)),
+                const gfx::ToneMapPushConstants pushConstants{.source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
                                                               .exposure = cameraData.exposure,
-                                                              .bloom = bloomed ? getBindlessTextureIndex(getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
+                                                              .bloom = bloomed ? ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
                                                               .bloomStrength = cameraData.bloomStrength};
                 const RenderTarget *targetData = target.isValid() ? &ctx.getRenderTarget(target) : nullptr;
                 const Swapchain &swapchain = frameOf(window).swapchain;

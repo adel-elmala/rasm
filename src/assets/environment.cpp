@@ -90,10 +90,10 @@ namespace rasm
         if (created)
         {
             // The image wraps around in u, so it repeats; the cubes are seamless, and clamp keeps mips from wrapping.
-            environment.sourceSlot = addBindlessTexture(bindlessDescriptorSet, environment.source, SamplerType::LINEAR_REPEAT);
-            environment.cubeSlot = addBindlessTexture(bindlessDescriptorSet, environment.cube, SamplerType::LINEAR_CLAMP);
-            environment.specularSlot = addBindlessTexture(bindlessDescriptorSet, environment.specular, SamplerType::LINEAR_CLAMP);
-            environment.irradianceSlot = addBindlessTexture(bindlessDescriptorSet, environment.irradiance, SamplerType::LINEAR_CLAMP);
+            environment.sourceSlot = ctx.addBindlessTexture(environment.source, SamplerType::LINEAR_REPEAT);
+            environment.cubeSlot = ctx.addBindlessTexture(environment.cube, SamplerType::LINEAR_CLAMP);
+            environment.specularSlot = ctx.addBindlessTexture(environment.specular, SamplerType::LINEAR_CLAMP);
+            environment.irradianceSlot = ctx.addBindlessTexture(environment.irradiance, SamplerType::LINEAR_CLAMP);
         }
         if (!created || environment.sourceSlot == UINT32_MAX || environment.cubeSlot == UINT32_MAX || environment.specularSlot == UINT32_MAX ||
             environment.irradianceSlot == UINT32_MAX)

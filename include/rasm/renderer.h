@@ -362,7 +362,7 @@ namespace rasm
         // later frame.
         ReadbackHandle              readFrame(WindowHandle window, ReadbackFormat format = ReadbackFormat::RGBA8_SRGB);
         // The same for one layer and mip of a readable texture (TextureDesc::readable), such as a readable render target's
-        // color or depth for this frame slot (getRenderTargetTexture). A depth reads only as RGBA32_FLOAT.
+        // color or depth for this frame slot (RenderContext::getRenderTargetTexture). A depth reads only as RGBA32_FLOAT.
         ReadbackHandle              readTexture(const TextureHandle& texture, ReadbackFormat format = ReadbackFormat::RGBA8_SRGB, uint32_t layer = 0, uint32_t mip = 0);
         // True once takeReadback would not wait: the GPU finished the frame that copied it, or the copy failed. With
         // MAX_FRAMES_IN_FLIGHT frames that is usually two frames after the request; poll it to avoid a stall.
@@ -403,8 +403,6 @@ namespace rasm
         bool                        recreateSwapchain(WindowHandle window);
         void                        setRenderTarget(const RenderTargetHandle& renderTarget, uint32_t face = 0);
         void                        resetRenderTarget();
-        DescriptorSetHandle         getBindlessDescriptorSet();
-        const FrameResources&       getCurrentFrameResources();
         RendererConfig              getConfig() const;
         const Window&               getMainWindow() const;
         RenderContext&              getRenderContext();
@@ -416,15 +414,6 @@ namespace rasm
         // and the stats overlay. Returns UINT32_MAX, which endGpuTimer ignores, when nothing is measured.
         uint32_t                    beginGpuTimer(const CommandBufferHandle& commandBuffer, const std::string& name);
         void                        endGpuTimer(const CommandBufferHandle& commandBuffer, uint32_t timer);
-        uint32_t                    addBindlessTexture(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = ANY_BINDLESS_SLOT);
-        uint32_t                    getBindlessTextureIndex(const TextureHandle& texture);
-        // The render target's color texture for the current frame slot, so fetch it every frame.
-        TextureHandle               getRenderTargetTexture(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);
-        TextureHandle               getPreviousRenderTargetTexture(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);
-        TextureHandle               getRenderTargetDepthTexture(const RenderTargetHandle& renderTarget);
-        // Slot of binding 1 of the bindless set that holds a storage target's color, the same for the target's life,
-        // or UINT32_MAX for a target that is not storage.
-        uint32_t                    getRenderTargetStorageIndex(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);
 
         // window related
         // Another window to draw into (a view's ViewOutput::window, or a pass's writeSwapchain(window)), with a swapchain

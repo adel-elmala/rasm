@@ -417,7 +417,7 @@ try
         if (callback == nullptr)
             return;
         rasm_commands &cmd = g->commands;
-        cmd.commandBuffer = cmd.renderer->getCurrentFrameResources().commandBuffer;
+        cmd.commandBuffer = cmd.renderer->getRenderContext().getCommandBuffer();
         cmd.pipeline = {};
         cmd.pipelineType = 0;
         cmd.indexBound = false;
@@ -649,7 +649,7 @@ try
     RenderContext &ctx = cmd->renderer->getRenderContext();
     const c::CallErrors errors;
     ctx.bindPipeline(cmd->commandBuffer, handle);
-    ctx.bindDescriptorSet(cmd->commandBuffer, handle, cmd->renderer->getBindlessDescriptorSet(), 0);
+    ctx.bindDescriptorSet(cmd->commandBuffer, handle, ctx.getBindlessDescriptorSet(), 0);
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
     cmd->pipeline = handle;
