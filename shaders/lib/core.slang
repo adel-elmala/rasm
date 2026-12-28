@@ -242,7 +242,8 @@ struct VectorData
 };
 
 // The head of a view's point raster buffer (passes/pointRaster.slang): the raster and clear dispatches' group counts,
-// indirect, and the pixels the compute path's chunks can reach. Must match rasm::gfx::PointRasterHeader.
+// indirect, the pixels the compute path's chunks can reach, and what the next frame's choice of path needs of every chunk
+// of small points (isRasterDense in points.slang). Must match rasm::gfx::PointRasterHeader.
 struct PointRasterHeader
 {
     uint32_t            rasterGroups;
@@ -255,7 +256,12 @@ struct PointRasterHeader
     uint32_t            rectMinY;
     uint32_t            rectMaxX;
     uint32_t            rectMaxY;
-    uint32_t            padding[2];
+    uint32_t            smallPoints;
+    uint32_t            smallMinX;
+    uint32_t            smallMinY;
+    uint32_t            smallMaxX;
+    uint32_t            smallMaxY;
+    uint32_t            dense;
 };
 
 // The byte offsets of PointRasterHeader's fields, for gpuPtr.slang's field forms on DXIL. tests/gpuPtrTests.cpp checks
@@ -270,6 +276,12 @@ static const uint POINT_RASTER_RECT_MIN_X_OFFSET    = 24;
 static const uint POINT_RASTER_RECT_MIN_Y_OFFSET    = 28;
 static const uint POINT_RASTER_RECT_MAX_X_OFFSET    = 32;
 static const uint POINT_RASTER_RECT_MAX_Y_OFFSET    = 36;
+static const uint POINT_RASTER_SMALL_POINTS_OFFSET  = 40;
+static const uint POINT_RASTER_SMALL_MIN_X_OFFSET   = 44;
+static const uint POINT_RASTER_SMALL_MIN_Y_OFFSET   = 48;
+static const uint POINT_RASTER_SMALL_MAX_X_OFFSET   = 52;
+static const uint POINT_RASTER_SMALL_MAX_Y_OFFSET   = 56;
+static const uint POINT_RASTER_DENSE_OFFSET         = 60;
 
 // The head of a view's glyph buffer (passes/glyphCull.slang): the cull's group count, indirect, the chunks it kept and
 // the glyph draw's command count. Must match rasm::gfx::GlyphCullHeader.

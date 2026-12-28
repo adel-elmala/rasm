@@ -30,7 +30,7 @@ static const float  POINT_STEP_SCALE        = 1.0 / 65535.0;
 static const float  POINT_RASTER_MAX_SIZE   = 6.0;      // a chunk whose points are this many pixels across or less at its centre goes to it
 static const float  POINT_RASTER_MAX_NEAR   = 8.0;      // and at its point nearest the camera (isRasterChunk has the other views' limits)
 static const float  POINT_RASTER_MAX_ORTHO  = 4.0;      // the same in an orthographic view
-static const float  POINT_RASTER_MIN_DENSITY = 0.125;   // and that draws this many points of 2 pixels per pixel of its rect on screen
+static const float  POINT_RASTER_MIN_DENSITY = 0.125;   // and that draws this many points of 2 pixels per pixel of its rect on screen, or whose view's chunks do together (isRasterDense)
 static const uint   POINT_BATCH_POINTS      = 1024;     // a group of the raster dispatch
 static const uint   POINT_RASTER_MAX_ROWS   = 1 << 16;  // a pixel's word keeps the instance row in 16 bits
 static const uint   POINT_CLEAR_GROUP_SIZE  = 256;
@@ -275,14 +275,14 @@ uint selectPointPrefix(GpuPtr<SceneData> scene, PointData style, uint total, flo
 // one size, POINT_RASTER_MAX_ORTHO; under MSAA, where the triangles' edges cover samples by their distance, only the
 // points that cover whole pixels on both paths, up to POINT_PIXELS_MAX_SIZE. Every shape takes it: the compute path cuts
 // each to the triangles' pixels (getPointShape). The sizes are in this view's own projection (not the LOD camera's,
-// which a frozen view keeps). The chunk must also draw POINT_RASTER_MIN_DENSITY points per pixel of its rect on
-// screen, a point of d pixels at its centre counting as (d / 2)^2 of 2 pixels, which cover as many pixels and save as
-// much more over a triangle. A chunk the camera is inside of, or one partly behind it, goes to the triangles. rect is
+// which a frozen view keeps). A chunk the camera is inside of, or one partly behind it, goes to the triangles. rect is
 // the pixels its points can reach: its box's corners on screen, and a point's reach past them, a whole largest
-// diameter (a SPHERE point's front moves its centre).
-bool isRasterChunk(GpuPtr<SceneData> scene, PointData style, float spacing, float3 center, float radius, uint count, out uint4 rect)
+// diameter (a SPHERE point's front moves its centre). weight is its points as points of 2 pixels (isRasterDense): one
+// of d pixels at its centre counts as (d / 2)^2, which cover as many pixels and save as much more over a triangle.
+bool isRasterChunk(GpuPtr<SceneData> scene, PointData style, float spacing, float3 center, float radius, uint count, out uint4 rect, out float weight)
 {
     rect                = uint4(0);
+    weight              = 0.0;
     float4x4 viewProjection = mul((*scene).projection, (*scene).view);
     bool orthographic   = (*scene).projection[3][3] != 0.0;
     float middle        = mul(viewProjection, float4(center, 1.0)).w;
@@ -311,8 +311,26 @@ bool isRasterChunk(GpuPtr<SceneData> scene, PointData style, float spacing, floa
     low                 = clamp(floor(low) - reach, 0.0, size - 1.0);
     high                = clamp(ceil(high) + reach, 0.0, size - 1.0);
     rect                = uint4(uint2(low), uint2(high));
-    float2 extent       = high - low + 1.0;
-    return float(count) * max(0.25 * typical * typical, 1.0) >= POINT_RASTER_MIN_DENSITY * extent.x * extent.y;
+    weight              = float(count) * max(0.25 * typical * typical, 1.0);
+    return true;
+}
+
+// Whether a chunk of small points (isRasterChunk) is worth the compute path. The path's own cost is the clear and the
+// resolve of the pixels its chunks reach, paid once for all of them, so the chunks are judged together: the points and
+// the rect of the view's chunks of small points, as the slot's last frame left them (resetMain in
+// passes/pointRaster.slang), must hold POINT_RASTER_MIN_DENSITY points per pixel. An octree's coarse nodes need it:
+// each is a few points over much of the screen. A chunk that is dense by itself takes the path anyway, so a view's
+// first frame has it too. The paths write the same pixels but for the resolve's hole fill (getHoleFill in
+// passes/pointRaster.slang), so a view may change its mind from a frame to the next.
+bool isRasterDense(GpuPtr<SceneData> scene, float weight, uint4 rect)
+{
+    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
+    atomicAddField(header, smallPoints, POINT_RASTER_SMALL_POINTS_OFFSET, uint(weight));
+    atomicMinField(header, smallMinX, POINT_RASTER_SMALL_MIN_X_OFFSET, rect.x);
+    atomicMinField(header, smallMinY, POINT_RASTER_SMALL_MIN_Y_OFFSET, rect.y);
+    atomicMaxField(header, smallMaxX, POINT_RASTER_SMALL_MAX_X_OFFSET, rect.z);
+    atomicMaxField(header, smallMaxY, POINT_RASTER_SMALL_MAX_Y_OFFSET, rect.w);
+    return (*header).dense != 0 || weight >= POINT_RASTER_MIN_DENSITY * float(rect.z - rect.x + 1) * float(rect.w - rect.y + 1);
 }
 
 // Adds a chunk's first count points to the view's batches, POINT_BATCH_POINTS a batch, marked POINT_BATCH_THINNED when

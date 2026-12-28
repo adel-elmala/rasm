@@ -703,7 +703,12 @@ namespace rasm
                                      {"rectMinY", offsetof(gfx::PointRasterHeader, rectMinY)},
                                      {"rectMaxX", offsetof(gfx::PointRasterHeader, rectMaxX)},
                                      {"rectMaxY", offsetof(gfx::PointRasterHeader, rectMaxY)},
-                                     {"padding", offsetof(gfx::PointRasterHeader, padding)}});
+                                     {"smallPoints", offsetof(gfx::PointRasterHeader, smallPoints)},
+                                     {"smallMinX", offsetof(gfx::PointRasterHeader, smallMinX)},
+                                     {"smallMinY", offsetof(gfx::PointRasterHeader, smallMinY)},
+                                     {"smallMaxX", offsetof(gfx::PointRasterHeader, smallMaxX)},
+                                     {"smallMaxY", offsetof(gfx::PointRasterHeader, smallMaxY)},
+                                     {"dense", offsetof(gfx::PointRasterHeader, dense)}});
             valid &= validateStruct(fieldStruct(layouts, scene, "glyphCullPtr"), "GlyphCullHeader", sizeof(gfx::GlyphCullHeader),
                                     {{"groups", offsetof(gfx::GlyphCullHeader, groups)},
                                      {"groupsY", offsetof(gfx::GlyphCullHeader, groupsY)},
