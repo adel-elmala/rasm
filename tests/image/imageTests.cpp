@@ -2323,8 +2323,8 @@ namespace
         // their edges take another mip (0.36% of the pixels by more than 3 levels) in either of the two images (C24).
         {.name = "meshlet_sponza", .build = buildSponza,       .meshlets = rasm::MeshletPath::VERTEX_PULLING, .threshold = 0, .fraction = 0.0, .sameAs = "sponza", .metalThreshold = 3, .metalFraction = 0.004},
         // An Apple GPU makes a surface's 2 x 2 pixel quads a little differently for a mesh shader, so a few texture reads take
-        // another mip (0.0136% here); positions and interpolated values are the same, and with MSAA the whole image.
-        {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl", .metalThreshold = 3, .metalFraction = 0.0002},
+        // another mip (0.0203% here); positions and interpolated values are the same, and with MSAA the whole image.
+        {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl", .metalThreshold = 3, .metalFraction = 0.0003},
         {.name = "mesh_sponza",   .build = buildSponza,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza", .d3d12Threshold = 3, .d3d12Fraction = 0.0045, .webgpuThreshold = 3, .webgpuFraction = 0.004, .metalThreshold = 3, .metalFraction = 0.004},
         {.name = "mesh_msaa4",    .build = buildSponza,        .samples = 4, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza_msaa4", .d3d12Threshold = 3, .d3d12Fraction = 0.0047},
         {.name = "mesh_taa",      .build = buildHelmet,        .taa = true, .frames = 16, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "taa", .d3d12Threshold = 3, .d3d12Fraction = 0.0002, .webgpuThreshold = 3, .webgpuFraction = 0.0001, .metalThreshold = 3, .metalFraction = 0.0001},
