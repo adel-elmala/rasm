@@ -58,6 +58,21 @@ namespace viewer
         return error ? fs::path() : path;
     }
 
+    fs::path getPicturesFolder()
+    {
+#if defined(_WIN32)
+        const fs::path home = getVariable("USERPROFILE");
+#else
+        const fs::path home = getVariable("HOME");
+#endif
+        if (home.empty())
+            return {};
+        const fs::path path = home / "Pictures";
+        std::error_code error;
+        fs::create_directories(path, error);
+        return error ? fs::path() : path;
+    }
+
     std::string hashText(const std::string &text)
     {
         uint64_t hash = 0xCBF29CE484222325ull;

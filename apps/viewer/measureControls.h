@@ -25,6 +25,7 @@ namespace viewer
         void                                clear();
         void                                add(const Measurement& measurement);
         bool                                isEmpty() const { return shapes.empty(); }
+        std::vector<Measurement>            getMeasurements() const;        // the ones that are done
         // Both inside the engine's UI callback. The tool's choice and the results, for a panel.
         void                                drawPanel(const CoordinateSystem& system);
         // The measurements over the picture of a perspective camera, and the user's clicks on it.

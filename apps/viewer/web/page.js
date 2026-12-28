@@ -174,13 +174,15 @@ Module.viewer = (() => {
             if (event.metaKey) addKey(event, false);
             if (text && viewer.typing) events.push({text: event.key.codePointAt(0)});
         });
+        // Another link to this page, given to the tab that shows it: a browser loads nothing for a new #.
+        window.addEventListener("hashchange", () => location.reload());
         document.addEventListener("keyup", (event) => addKey(event, false));
         document.addEventListener("paste", (event) => {
             if (!viewer.typing) return;
             event.preventDefault();
             // A text field takes no character while Control or Command is down, which it is here.
             events.push({key: "", down: false});
-            for (const character of event.clipboardData.getData("text").trim().slice(0, 2000)) events.push({text: character.codePointAt(0)});
+            for (const character of event.clipboardData.getData("text").trim().slice(0, 8000)) events.push({text: character.codePointAt(0)});
         });
     };
     const addKey = (event, down) => {
@@ -194,6 +196,19 @@ Module.viewer = (() => {
         input.accept = ".las,.laz";
         input.onchange = () => addFiles(input.files);
         input.click();
+    };
+    // A browser may refuse the clipboard: then the text is there to copy by hand.
+    viewer.copy = (text) => {
+        const show = () => window.prompt("The browser did not copy the link. Copy it from here:", text);
+        if (navigator.clipboard) navigator.clipboard.writeText(text).catch(show);
+        else show();
+    };
+    viewer.download = (bytes, name) => {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([bytes]));
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     };
     return viewer;
 })();

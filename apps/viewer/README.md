@@ -4,7 +4,7 @@ Open a LiDAR scan, see where it is on the map, measure it, and send what you see
 
 **[Open it in your browser](https://adel-elmala.github.io/rasm/live/rasm_viewer.html)**, or [with a scan of Autzen Stadium](https://adel-elmala.github.io/rasm/live/rasm_viewer.html?scan=https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz).
 
-*Status: started. The web page and the desktop app open a LAS or LAZ file and color it by height, intensity or class, with a legend, and cut it with a box or a plane. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. The rest of this page is what it will be.*
+*Status: started. The web page and the desktop app open a LAS or LAZ file and color it by height, intensity or class, with a legend, and cut it with a box or a plane. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. You can measure in it, save an image, and copy a link to what you see. The rest of this page is what it will be.*
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
@@ -29,6 +29,15 @@ The panel colors the scan by its own colors, by height, by intensity (how much o
 *Count the points* under *Cut* gives the number of points the cut keeps, or of the whole scan without a cut, and how many of them are of each class. It reads every one of these points from the file, not only those in the picture, so it can take a while for a large scan, and from a web address it downloads them. Another cut needs another count. `--count` counts at the start and prints the numbers.
 
 *Measure* in the panel has two tools. *Distance* takes two clicks on the scan, and gives the straight distance, the horizontal one and the difference in height. *Area* takes three clicks or more around an area. Click the last corner again to finish. It gives the area as on a map, the area along its slope (what a roof or a wall has) and the length of the outline. Only points of the scan can be clicked, not the map, and not what is cut away. The results are in the file's units, and stay in the picture until you remove them. `--measure x,y,z/x,y,z` starts with one between these points, in the file's coordinates.
+
+*Copy a link* makes a link that opens the same view: the camera, the coloring, the cut, the measurements, and whether the map is on. A scan from a web address opens with it. A file on your computer does not travel with the link: whoever opens the link is asked for their own copy of the file, by its name. Paste a link into *Open from the web*, or give it to the desktop app instead of a file, and it opens there too.
+
+- Everything a link says is behind its `#`, which a browser does not send to the page's server. Anyone who has the link can read it: the scan's address as you gave it (with the key of a signed address), or the file's name.
+- A link can turn the map off for the other person, never on. When it brings the UTM zone for a file of their own that names no coordinate system, the map stays off until they turn it on, because its server would learn where their file is. The address of your own map service is not in it.
+- A link longer than 8000 characters is not read, and *Copy a link* makes none: that is about 100 measurements.
+- `--link <link>` shows a link's view on the file given before it, and `--print-link` prints a link to the first view.
+
+*Save an image* saves the picture as a PNG with its legend, its measurements and the map's credit, without the panel and the cut's handles. It goes into your Pictures folder, or into the browser's downloads. `--image <file.png>` does it for the first view.
 
 Drag to move, drag with the right button (or hold Shift) to turn, and turn the wheel to zoom at what is under the pointer. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
 
@@ -56,7 +65,7 @@ The file stays on the user's computer. Nothing is uploaded and there is no accou
 | COPC file (a LAZ file sorted for streaming) | Any size, from disk or a web address: only the parts in view are read | The same |
 | Other LAS or LAZ file, from disk | Up to 30 million points, because the sorted copy is kept in memory. It is sorted each time the page opens it: 30 million points took 16 seconds and 3.5 GB in Chrome on an M4 Pro | Any size: it is sorted once into a file on disk, with a progress bar, and opens fast after that |
 
-A link holds the scan's web address and the view. For a scan that is only on the sender's computer, the link holds the view, and the other person opens their own copy of the file.
+A link holds the scan's web address and the view. For a scan that is only on the sender's computer, the link holds the file's name and the view, and the other person opens their own copy of the file.
 
 ## Where the scan is on Earth
 

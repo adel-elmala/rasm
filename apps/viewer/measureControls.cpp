@@ -79,6 +79,18 @@ namespace viewer
         shapes.push_back(std::move(shape));
     }
 
+    std::vector<Measurement> MeasureTool::getMeasurements() const
+    {
+        std::vector<Measurement> measurements;
+        for (const Shape &shape : shapes)
+        {
+            measurements.push_back({.points = {}, .area = shape.area});
+            for (const Corner &corner : shape.corners)
+                measurements.back().points.push_back(corner.position);
+        }
+        return measurements;
+    }
+
     void MeasureTool::choose(Tool chosen)
     {
         tool = chosen;

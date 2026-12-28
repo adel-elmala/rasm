@@ -134,6 +134,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 - [x] Measure:
   - [x] Distance, height and area from points the user clicks (`apps/viewer/measure.h`, done 2026-12-28), in the file's units and with the file's own positions, not the GPU's rounded ones.
   - [x] Count the points in the box by class, all of them and not only the drawn ones (done 2026-12-28). It reads the file and not the picture, so it needs no larger pick; `D48` stays open for applications.
+- [x] Share: a link that opens the same view with its cuts and measurements, and an image (`apps/viewer/shareLink.h`, `imageSaver.h`, done 2026-12-28).
 - [x] Cameras: a perspective zoom toward the point under the pointer (`CameraInput::point`; every trackball camera picks it, for a pan too, `D104`), and an orthographic zoom that uses the view's own shape (`D49`, done 2026-12-28).
 - [x] A set of drawn tiles per view, for a map and a detail view side by side (`D43`, done 2026-12-28): a scene for each view, and one streamer for both.
 - [x] A smooth start: measure a cloud's first frames on the Mac (done 2026-12-28: `P35`; the viewer's first start on Metal froze for 4 s in Apple's shader compiler, now 1.5 to 2 s, `P58`). The long frame of `P35` on Windows stays open **[hardware]**.
