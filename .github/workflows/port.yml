@@ -27,7 +27,7 @@ jobs:
         include:
           - { os: windows-latest, features: "d3d12,webgpu" }
           - { os: ubuntu-26.04, features: "" }
-          - { os: macos-latest, features: metal }
+          - { os: macos-latest, features: "metal,webgpu" }
     defaults:
       run:
         shell: bash

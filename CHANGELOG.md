@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer measures between points you click: distances, height differences and areas, from above and along the slope, in the file's units (`--measure`).
 - The viewer counts the points that the cut keeps, by class: every point of the file, not only the drawn ones (`--count`).
 - The viewer copies a link that opens the same view, with its coloring, cut and measurements, and saves the picture as a PNG (`--link`, `--print-link`, `--image`).
+- The viewer as a download for macOS and Windows on the release page: `tools/package_examples.py` packs it beside the examples.
 - A guide on [measuring in a scan](docs/guides/measuring.html), with labs.
 - `TileStreamer::addScene` and `updateCuts`: one streamer for views that need other detail, as a main view and a map beside it. Each scene has its own tiles to draw, and a tile that several want is loaded once (C API `rasm_tile_streamer_add_scene`, `rasm_tile_streamer_update_cuts`; `D43`). `24_map_tiles` uses it for its corner map.
 - `Renderer::takeCameraInput`: the frame's camera input for an application's own rig, with what the view shows under the pointer (`CameraInput::point`), so its pans and zooms work as those of the engine's cameras. `restartCameraInput` goes with it, for a camera that gets another pose. C API: `rasm_take_camera_input`, `rasm_camera_input_state_restart`, and `rasm_camera_input.has_point`, `point` and `aspect`.
@@ -37,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `measurePointSpacing` is public: the spacing a point chunk gets by itself, to cap it for a node of your own octree.
 - `InputEventType::FILE_DROP` and `InputEvent::path` (C API `RASM_INPUT_EVENT_TYPE_FILE_DROP`, `rasm_input_event.path`): a file dropped on a window of the SDL platform.
 - `PointCloudData::error` says why `loadPointCloud` could not read a file.
-- WebGPU on macOS (`-DRASM_WEBGPU=ON`), through Dawn's Metal backend: every example and every image test runs, headless or in a window. It has no GPU timers there (`D82`). `RASM_WEBGPU_BACKEND` also takes `metal`.
+- WebGPU on macOS (`-DRASM_WEBGPU=ON`), through Dawn's Metal backend: every example and every image test runs, headless or in a window. It has no GPU timers there (`D82`). `RASM_WEBGPU_BACKEND` also takes `metal`. The vcpkg port's `webgpu` feature builds there too.
 
 - Shader packs for WebGPU and Metal: `rasm-cook shaders --target wgsl|msl`, and `TARGET wgsl|msl` of `rasm_cook_shaders`. With one, a RASM built without Slang draws on them, and a first start on WebGPU takes a third of the time (`D81`).
 

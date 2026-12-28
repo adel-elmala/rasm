@@ -4,7 +4,9 @@ Open a LiDAR scan, see where it is on the map, measure it, and send what you see
 
 **[Open it in your browser](https://adel-elmala.github.io/rasm/live/rasm_viewer.html)**, or [with a scan of Autzen Stadium](https://adel-elmala.github.io/rasm/live/rasm_viewer.html?scan=https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz).
 
-*Status: started. The web page and the desktop app open a LAS or LAZ file and color it by height, intensity or class, with a legend, and cut it with a box or a plane. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. You can measure in it, save an image, and copy a link to what you see. The rest of this page is what it will be.*
+The web page and the desktop app open a LAS or LAZ file and color it by height, intensity or class, with a legend, and cut it with a box or a plane. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. You can measure in it, save an image, and copy a link to what you see.
+
+**The desktop app** for macOS and Windows is `rasm-viewer-<version>-<system>.zip` on the [release page](https://github.com/adel-elmala/rasm/releases), from version 0.3.0 on. Its README says what it needs. Or build it:
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
