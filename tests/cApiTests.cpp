@@ -1412,6 +1412,19 @@ TEST_CASE("the UI calls give RASM's Dear ImGui, and the layout check names the f
 }
 #endif
 
+TEST_CASE("a program built with version 2.0 still gets a renderer config")
+{
+    // 2.1 added occlusion_min_draws after what a 2.0 program knows, and must not write there.
+    constexpr uint32_t oldSize = offsetof(rasm_renderer_config, occlusion_min_draws);
+    rasm_renderer_config config;
+    config.occlusion_min_draws = 7;
+    REQUIRE(rasm_renderer_config_init(&config, oldSize) == RASM_OK);
+    CHECK(config.size == oldSize);
+    CHECK(config.present_mode == RASM_PRESENT_MODE_FIFO);
+    CHECK(config.occlusion_min_draws == 7);
+    CHECK(rasm_renderer_config_init(&config, oldSize - 1) == RASM_ERROR_INVALID_ARGUMENT);
+}
+
 TEST_CASE("the shader_pack starts NULL")
 {
     rasm_renderer_config config;

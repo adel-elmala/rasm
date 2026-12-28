@@ -29,6 +29,7 @@
 //   --swap-aa      the left view with 4x MSAA, the right one with TAA
 //   --at-origin    the box at the world's origin instead
 //   --wall         a wall in front of the box: the arrows behind it fail the Hi-Z test and are not drawn
+//                  (EngineConfig::occlusionMinDraws = 0: the scene has fewer draws than its default asks for)
 //   --bench        the GPU time per pass (exampleBench.h), at 1920 x 1080
 
 namespace
@@ -315,6 +316,8 @@ int main(int argc, char **argv)
         .shaderDir = RASM_EXAMPLE_SHADER_DIR};
     // A chunk takes 4 units of header and 4 units of 8 B a glyph: position and value, orientation, scale.
     config.geometryPoolPoints = blockCount * (4 + 4 * blockGlyphs);
+    if (options.wall)
+        config.occlusionMinDraws = 0;
     applyExampleArgs(args, config);
     ExampleBench bench{.on = hasBenchFlag(argc, argv), .warmup = getBenchWarmup(argc, argv)};
     if (bench.on)

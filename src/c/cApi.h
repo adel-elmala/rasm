@@ -121,6 +121,8 @@ namespace rasm::c
     // A sized struct: source's first size bytes over target, which holds the defaults. Refuses null and a size under
     // minSize: the struct's size in version 2.0, so its sizeof until a field is added. A field that would land in the
     // struct's tail padding leaves the size as it is: put a padding word before it, which old programs never set.
+    // The size of rasm_renderer_config in 2.0: what comes after it is optional.
+    constexpr size_t        RENDERER_CONFIG_MIN_SIZE = offsetof(rasm_renderer_config, occlusion_min_draws);
     bool                    readSized(const void* source, size_t minSize, void* target, size_t targetSize, const char* function, const char* name);
     // The other way: source's fields over target's, as far as target's size reaches; its size stays.
     bool                    writeSized(void* target, size_t minSize, const void* source, size_t sourceSize, const char* function, const char* name);

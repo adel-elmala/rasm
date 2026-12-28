@@ -551,7 +551,7 @@ namespace rasm::c
     bool readRendererConfig(const rasm_renderer_config *source, rasm_renderer_config &config, const char *function, const char *name)
     {
         config = toC(RendererConfig{});
-        if (!readSized(source, sizeof(rasm_renderer_config), &config, sizeof(config), function, name))
+        if (!readSized(source, RENDERER_CONFIG_MIN_SIZE, &config, sizeof(config), function, name))
             return false;
         return checkEnum(config.native_window.type, RASM_NATIVE_WINDOW_TYPE_CANVAS + 1, function, "config->native_window.type") &&
                checkEnum(config.preferred_backend, RASM_BACKEND_WEBGPU + 1, function, "config->preferred_backend") &&

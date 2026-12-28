@@ -22,7 +22,7 @@
 // in front of it hides behind a hill, and every rock shows only its front half. With meshlets (EngineConfig::meshletPath:
 // mesh shaders here, or vertex pulling where the GPU has none) each visible tile and rock is culled again per meshlet: by
 // the frustum, by its normal cone (the back half of a rock) and by the Hi-Z. The sun casts four shadow cascades, which
-// cull their meshlets the same way. The RASM window (F1) switches the path while it runs.
+// cull their meshlets by their own frustum only. The RASM window (F1) switches the path while it runs.
 //
 //   --meshlets off|vp|mesh|auto   draw each tile and rock whole, or by meshlets: vertex pulling, mesh shaders (the
 //                       default here), or the engine's default (mesh shaders where the GPU has them, else whole)
