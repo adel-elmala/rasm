@@ -663,6 +663,36 @@ namespace rasm
         text = std::move(out);
     }
 
+    void mergeWgslReads(std::string &text)
+    {
+        constexpr std::string_view OFFSET = " + u32(";
+        constexpr std::string_view OFFSET_END = "))/4]";
+        std::string out;
+        out.reserve(text.size());
+        size_t copied = 0;
+        for (size_t at = text.find("gPool"); at != std::string::npos; at = text.find("gPool", at + 1))
+        {
+            // The index, "[(" to ")/4]", on the pool's own line: its last term is the offset, a number.
+            const size_t open = identifierEnd(text, at);
+            const size_t end = text.find(OFFSET_END, open);
+            if (text.compare(open, 2, "[(") != 0 || end == std::string::npos || end > text.find('\n', open))
+                continue;
+            const size_t digits = text.find_last_not_of("0123456789", end - 1) + 1;
+            const size_t offset = digits - std::min(digits, OFFSET.size());
+            if (digits == end || end - digits > 9 || offset <= open || text.compare(offset, OFFSET.size(), OFFSET) != 0)
+                continue;
+            const unsigned long bytes = std::stoul(text.substr(digits, end - digits));
+            // Another index or another pool's read before this one's end, or an offset inside a word.
+            if (text.find(']', open) != end + OFFSET_END.size() - 1 || text.find("gPool", open) < end || bytes % 4 != 0)
+                continue;
+            out.append(text, copied, offset - copied);
+            out.append(")/4 + " + std::to_string(bytes / 4) + "u]");
+            copied = end + OFFSET_END.size();
+        }
+        out.append(text, copied);
+        text = std::move(out);
+    }
+
     void simplifyWgslVariables(std::string &text)
     {
         text = splitLocalStructs(text);

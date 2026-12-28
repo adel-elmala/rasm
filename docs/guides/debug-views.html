@@ -212,7 +212,7 @@
 
 <h2 id="lights"><span class="n">4</span>Count the lights of a pixel</h2>
 
-<p>With <a href="clustered-lighting.html">clustered lighting</a>, a pixel shades only the lights of its cluster: the box of the view, a screen tile times a depth slice, that it falls in. The light count view writes that number, plus the lights that reach every pixel (a sun), and shows it with the same heat ramp.</p>
+<p>With <a href="clustered-lighting.html">clustered lighting</a>, a pixel looks only at the lights of its cluster: the box of the view, a screen tile times a depth slice, that it falls in. The light count view writes that number, plus the lights that reach every pixel (a sun), and shows it with the same heat ramp.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 200" role="img" aria-label="Seen from the side: the view cut into depth slices. A pixel's ray hits a surface inside one cluster. Two light spheres reach that cluster, and a sun reaches everything, so the pixel counts 3.">
@@ -229,7 +229,7 @@
     <text x="660" y="190" class="mid small">misses</text>
     <text x="40" y="180" class="small">count = 2 lights of the cluster + 1 sun = 3</text>
   </svg>
-  <figcaption>The count is what the shading loops over, so it is the light part of the pixel's cost. A light whose sphere is much bigger than its visible glow raises the count for nothing.</figcaption>
+  <figcaption>The count is what the shading loops over, so it follows the light part of the pixel's cost. A light of the cluster that does not reach the pixel is counted, but costs only a short test. A light whose sphere is much bigger than its visible glow raises the count for nothing.</figcaption>
 </figure>
 
 <h2 id="lods"><span class="n">5</span>Tint by LOD</h2>
