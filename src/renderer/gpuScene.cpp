@@ -1633,12 +1633,16 @@ namespace rasm
             if (depthOnly)
                 return;
             // A cube's faces keep the per-pixel test (the pass reads a 2D depth).
-            if (!ctx.getRenderTargetDesc(renderTarget).cube)
+            const RenderTargetDesc &targetDesc = ctx.getRenderTargetDesc(renderTarget);
+            // As canReadDepth in renderGraph.cpp: without it the pass finds no depth slot and hides no label (B62).
+            const bool sampledDepth = targetDesc.depthFormat == Format::D32_SFLOAT && (config.occlusionCulling || targetDesc.colorFormats[1] == MOTION_FORMAT);
+            if (!targetDesc.cube)
                 graph.addComputePass(
                     "Label Depth",
                     [&](PassBuilder &builder)
                     {
-                        builder.readDepth(renderTarget);
+                        if (sampledDepth)
+                            builder.readDepth(renderTarget);
                         builder.read(sceneView.labelProbes);
                         builder.write(sceneView.labelBuffers);
                         builder.readPrevious(sceneView.labelFades);
@@ -1861,8 +1865,9 @@ namespace rasm
 
         // The view's visibility, one flag per instance row, is kept across frames and shared by both frame slots: the
         // GPU runs the frames in order. Rows start unseen, so a new instance is drawn late first. Without these
-        // buffers the view is only frustum culled, like a cube's faces: the Hi-Z build reads a 2D depth.
-        if (config.occlusionCulling && !ctx.getRenderTargetDesc(renderTarget).cube)
+        // buffers the view is only frustum culled, as every depth-only view is: a shadow map's hidden draws cost less than
+        // its Hi-Z and its second cull (P59).
+        if (config.occlusionCulling && !depthOnly)
         {
             bool created = true;
             for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
@@ -2257,7 +2262,7 @@ namespace rasm
         }
 
         // Without the Hi-Z pipeline it is still frustum culled.
-        if (culled && config.occlusionCulling && !gpuScene->hizPipeline.isValid())
+        if (culled && view.visibility.isValid() && !gpuScene->hizPipeline.isValid())
         {
             gpuScene->hizPipeline = createComputePipeline("hiz", readShaderFile(config, "passes/hiz.slang"), "hizMain");
             if (!gpuScene->hizPipeline.isValid())
@@ -2355,9 +2360,17 @@ namespace rasm
         }
 
         // Occlusion culling samples the pass's depth, which is in the bindless set from its creation
-        // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment.
+        // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment. Its cost is nearly the same for any
+        // scene, so a view with little to draw leaves it out.
         const uint32_t depthSlot = ctx.getBindlessTextureIndex(depthTexture);
-        if (culled && config.occlusionCulling && gpuScene->hizPipeline.isValid() && depthSlot != UINT32_MAX && view.visibility.isValid())
+        uint32_t cullCount = drawCount;
+        for (const DrawRun &run : drawList.runs)
+            cullCount += meshletDraws && run.alphaMode != AlphaMode::BLEND ? run.chunks : 0;
+        // Frozen culling draws what the last late pass saw, so it needs one: a view that had none stays frustum culled,
+        // whatever its count does while it is frozen.
+        const bool frozen = cullingFrozen && !view.depthOnly && exportFrame == nullptr;
+        const bool worthCulling = frozen ? view.occlusionCulled : cullCount >= config.occlusionMinDraws;
+        if (culled && worthCulling && gpuScene->hizPipeline.isValid() && depthSlot != UINT32_MAX && view.visibility.isValid())
         {
             uint32_t texelCount = 0;
             const uint32_t levelCount = getHizLevelCount(width, height, texelCount);
@@ -2377,8 +2390,9 @@ namespace rasm
         // which no late pass takes, and its draws go unsorted. A depth-only view is not frozen: the shadow maps
         // follow the camera.
         // An export culls every tile with its own frustum, whatever the debug toggles.
-        const bool frozen = cullingFrozen && !view.depthOnly && exportFrame == nullptr;
         view.late = view.hizLevelCount > 0 && !frozen;
+        if (!frozen)
+            view.occlusionCulled = view.late;
         if (frozen && view.hizLevelCount > 0)
             view.sortBlend = false;
 

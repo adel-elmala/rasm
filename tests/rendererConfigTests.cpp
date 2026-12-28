@@ -52,6 +52,7 @@ TEST_CASE("The config conversions copy every field")
         .showStats = true,
         .fixedDeltaTime = 0.25f,
         .occlusionCulling = false,
+        .occlusionMinDraws = 7,
         .meshLods = false,
         .lodErrorPixels = 2.5f,
         .forcedLod = 3,
@@ -108,6 +109,7 @@ TEST_CASE("The config conversions copy every field")
     CHECK(renderer.showStats != defaults.showStats);
     CHECK(renderer.fixedDeltaTime == 0.25f);
     CHECK(renderer.occlusionCulling != defaults.occlusionCulling);
+    CHECK(renderer.occlusionMinDraws == 7);
     CHECK(renderer.meshLods != defaults.meshLods);
     CHECK(renderer.lodErrorPixels == 2.5f);
     CHECK(renderer.forcedLod == 3);

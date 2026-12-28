@@ -118,6 +118,9 @@ namespace rasm::c
     // The snprintf rule: writes what fits with its terminating zero, returns the full length.
     uint32_t                copyString(const std::string& text, char* buffer, uint32_t capacity);
 
+    // The size of rasm_renderer_config in 2.0: what comes after it is optional.
+    constexpr size_t        RENDERER_CONFIG_MIN_SIZE = offsetof(rasm_renderer_config, occlusion_min_draws);
+
     // A sized struct: source's first size bytes over target, which holds the defaults. Refuses null and a size under
     // minSize: the struct's size in version 2.0, so its sizeof until a field is added. A field that would land in the
     // struct's tail padding leaves the size as it is: put a padding word before it, which old programs never set.

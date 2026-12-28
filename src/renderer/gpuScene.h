@@ -189,6 +189,7 @@ namespace rasm
         bool                            late                                                                = false;
         DebugView                       debugView                                                           = DebugView::NONE;
         bool                            frozen                                                              = false;
+        bool                            occlusionCulled                                                     = false;    // the last frame that was not frozen had a late pass, which left the visibility
         glm::vec4                       frozenPlanes[6]                                                     = {};
         float                           frozenLodPixelsPerUnit                                              = 0.0f;
         glm::vec4                       frozenLodDepthPlane                                                 = glm::vec4(0.0f);

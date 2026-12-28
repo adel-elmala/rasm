@@ -572,7 +572,7 @@ engine.render(views, 4);</code></pre>
     <text x="290" y="248" class="small">the frame's graphics queue, in order</text>
     <text x="290" y="268" class="small">A view without shadows adds no pass and no map.</text>
   </svg>
-  <figcaption>Every reader of A's maps (Scene 1, Scene 2, Transparent, and the Hi-Z of A's own cascades) runs before B's first cascade pass, which clears the map (<code>Pass::clearsOutput</code>) instead of loading A's depth. Two views of one camera (the TV and a window rect of the security camera) get a set each; so do views whose map size or cascade count differ.</figcaption>
+  <figcaption>Every reader of A's maps (Scene 1, Scene 2 and Transparent) runs before B's first cascade pass, which clears the map (<code>Pass::clearsOutput</code>) instead of loading A's depth. Two views of one camera (the TV and a window rect of the security camera) get a set each; so do views whose map size or cascade count differ.</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>

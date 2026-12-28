@@ -13,7 +13,7 @@ rasm_result RASM_CALL rasm_renderer_config_init(rasm_renderer_config *config, ui
 try
 {
     const rasm_renderer_config defaults = c::toC(RendererConfig{});
-    return c::initSized(config, size, sizeof(rasm_renderer_config), &defaults, sizeof(defaults), __func__, "config");
+    return c::initSized(config, size, c::RENDERER_CONFIG_MIN_SIZE, &defaults, sizeof(defaults), __func__, "config");
 }
 RASM_C_CATCH_RESULT
 

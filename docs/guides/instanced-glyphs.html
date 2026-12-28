@@ -570,7 +570,7 @@
   <div><b>32 B</b><span>a glyph in the point pool</span><small>+ 8 B per view and frame slot</small></div>
 </div>
 
-<p>The 8 B per view and frame slot are the cull's places and the list. More glyphs are smaller on the screen and take the coarse LODs: 2.36 M arrows (192 × 64 × 192) draw 2.05 M a frame in 15.9 ms (7.8 ns each) after a 0.83 ms cull; 5.24 M draw 4.55 M in 31 ms after a 1.9 ms cull. The Hi-Z test costs nothing measurable. It pays where a mesh hides glyphs: with <samp>--wall</samp>, a wall in front of the box, it drops 7 % more of them (0.241 M drawn instead of 0.258 M) and the frame takes 6.10 ms instead of 6.26.</p>
+<p>The 8 B per view and frame slot are the cull's places and the list. More glyphs are smaller on the screen and take the coarse LODs: 2.36 M arrows (192 × 64 × 192) draw 2.05 M a frame in 15.9 ms (7.8 ns each) after a 0.83 ms cull; 5.24 M draw 4.55 M in 31 ms after a 1.9 ms cull. The Hi-Z test costs nothing measurable. It pays where a mesh hides glyphs: with <samp>--wall</samp>, a wall in front of the box and <code>occlusionMinDraws</code> at 0, it drops 7 % more of them (0.241 M drawn instead of 0.258 M) and the frame takes 6.10 ms instead of 6.26.</p>
 
 <h3>Where it lives in code</h3>
 

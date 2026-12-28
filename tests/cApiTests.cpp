@@ -81,6 +81,7 @@ TEST_CASE("the renderer config defaults are the C++ RendererConfig's")
     CHECK(config.max_instances == defaults.maxInstances);
     CHECK(config.max_morph_weights == defaults.maxMorphWeights);
     CHECK(config.occlusion_culling == RASM_TRUE);
+    CHECK(config.occlusion_min_draws == 1024);
     CHECK(config.mesh_lods == RASM_TRUE);
     CHECK(config.lod_error_pixels == defaults.lodErrorPixels);
     CHECK(config.forced_lod == defaults.forcedLod);
@@ -1410,6 +1411,19 @@ TEST_CASE("the UI calls give RASM's Dear ImGui, and the layout check names the f
     CHECK(rasm_get_ui_texture(nullptr, rasm_texture{0}) == 0);
 }
 #endif
+
+TEST_CASE("a program built with version 2.0 still gets a renderer config")
+{
+    // 2.1 added occlusion_min_draws after what a 2.0 program knows, and must not write there.
+    constexpr uint32_t oldSize = offsetof(rasm_renderer_config, occlusion_min_draws);
+    rasm_renderer_config config;
+    config.occlusion_min_draws = 7;
+    REQUIRE(rasm_renderer_config_init(&config, oldSize) == RASM_OK);
+    CHECK(config.size == oldSize);
+    CHECK(config.present_mode == RASM_PRESENT_MODE_FIFO);
+    CHECK(config.occlusion_min_draws == 7);
+    CHECK(rasm_renderer_config_init(&config, oldSize - 1) == RASM_ERROR_INVALID_ARGUMENT);
+}
 
 TEST_CASE("the shader_pack starts NULL")
 {

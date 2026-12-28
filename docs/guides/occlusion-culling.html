@@ -1710,8 +1710,8 @@
       <rect x="222" y="20" width="40" height="40" class="mem"/><rect x="268" y="28" width="24" height="24" class="mem"/><rect x="298" y="33" width="14" height="14" class="mem"/>
       <text x="266" y="78" class="mid small">its Hi-Z + flags</text>
     </svg>
-    <h4>Other views</h4>
-    <p>Each camera needs its own Hi-Z and its own history. A shadow map's light view sees different occluders than the main camera.</p>
+    <h4 id="other-views">Other views</h4>
+    <p>Each camera needs its own Hi-Z and its own history. A shadow map's light view could have them too, but it draws only depth, so a hidden object costs little there. In all nine scenes RASM was measured with, a Hi-Z per cascade cost more than it saved.</p>
   </div>
 </div>
 
@@ -1720,12 +1720,12 @@
   <div><dt>History is per object and per view</dt><dd>If the flags of two cameras get mixed, the result is still correct, only slower.</dd></div>
   <div><dt>Draw order can change</dt><dd>An object moves between the early and the late pass when its test flips. Two surfaces at exactly the same depth can then swap which one wins. Fix z-fighting in the content; do not rely on draw order.</dd></div>
   <div><dt>Viewport and depth range</dt><dd>The test maps clip space onto the Hi-Z. If the pass draws into part of the target, or with another depth range, that mapping must include it.</dd></div>
-  <div><dt>Build cost</dt><dd>The Hi-Z build is a fixed cost per view. In a scene with little occlusion, it can cost more than it saves. Measure it with a <a href="gpu-timing.html">GPU timer</a>.</dd></div>
+  <div><dt>Build cost</dt><dd>The Hi-Z build is a fixed cost per view. In a small scene, or one with little occlusion, it costs more than it saves: on an M4 Pro, about 0.2 ms at 1920 x 1080 for a hall of 103 objects. Measure it with a <a href="gpu-timing.html">GPU timer</a>.</dd></div>
 </dl>
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM uses the two-pass Hi-Z scheme from <a href="#two-pass">section 7</a>, in the scene passes of every scene view (a scene, a camera and a target). It is on by default; <code>EngineConfig::occlusionCulling</code> turns it off. Both culling passes run the same two compute dispatches, <code>countMain</code> and <code>writeMain</code> in <code>cull.slang</code> (see <a href="stream-compaction.html#in-rasm">stream compaction</a>), with a phase in the push constant: <code>CULL_EARLY</code> or <code>CULL_LATE</code>. The frustum test runs first in both (<a href="frustum-culling.html#in-rasm">frustum culling</a>).</p>
+<p>RASM uses the two-pass Hi-Z scheme from <a href="#two-pass">section 7</a>, in the scene passes of every shaded scene view (a scene, a camera and a target with color). Shadow maps are only frustum culled. It is on by default; <code>EngineConfig::occlusionCulling</code> turns it off, and a view skips it in a frame with fewer than <code>EngineConfig::occlusionMinDraws</code> draws (1024). Both culling passes run the same two compute dispatches, <code>countMain</code> and <code>writeMain</code> in <code>cull.slang</code> (see <a href="stream-compaction.html#in-rasm">stream compaction</a>), with a phase in the push constant: <code>CULL_EARLY</code> or <code>CULL_LATE</code>. The frustum test runs first in both (<a href="frustum-culling.html#in-rasm">frustum culling</a>).</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 270" role="img" aria-label="Five render graph passes in order: Cull 1, Scene 1, Hi-Z, Cull 2, Scene 2. Cull 1 reads the visibility buffer. Scene 1 writes the depth texture. Hi-Z reads the depth and writes the Hi-Z buffer. Cull 2 reads the Hi-Z buffer and writes the visibility buffer, which the next frame's Cull 1 reads.">
@@ -1968,7 +1968,7 @@
   <tr><td>Granularity</td><td>objects, clusters or triangles</td><td>Draws (one sub-mesh of one entity). No clusters.</td></tr>
   <tr><td>Seeing it</td><td>–</td><td>The culling debug view (<code>DebugView::CULLING</code>, <a href="debug-views.html#culling">Debug views</a>) colors each draw by its pass, green early and yellow late, and draws the culled ones as ghosts through the walls: red when occluded, blue outside the frustum. The RASM window's Buffers section shows each level of a view's Hi-Z as view depth (<code>InspectKind::HIZ</code>, <code>Renderer::setInspection</code>), copied by an inspect pass right after the Hi-Z build.</td></tr>
   <tr><td>Freezing it</td><td>–</td><td><code>Renderer::setCullingFrozen</code> keeps a shaded view's frustum, LOD camera and visibility of one frame. Only <code>Cull 1</code> and <code>Scene 1</code> run, with them; <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code> record nothing, so the visibility buffer stays as it was. The early pass then also keeps the blend run, unsorted. Fly out and look at what was kept.</td></tr>
-  <tr><td>When it is skipped</td><td>–</td><td>Without <code>EngineConfig::occlusionCulling</code> the view has only the passes <code>Cull</code> and <code>Scene</code>. With it, a frame is only frustum culled (<code>hizLevelCount</code> = 0) when <code>hiz.slang</code> fails to compile, when the depth texture has no bindless slot, or when the Hi-Z buffer cannot grow.</td></tr>
+  <tr><td>When it is skipped</td><td>–</td><td>Without <code>EngineConfig::occlusionCulling</code> the view has only the passes <code>Cull</code> and <code>Scene</code>. So does a depth-only view. With it, a frame is only frustum culled (<code>hizLevelCount</code> = 0) when the scene has fewer than <code>occlusionMinDraws</code> draws, a mesh counting one more per 64 meshlets; also when <code>hiz.slang</code> fails to compile, when the depth texture has no bindless slot, or when the Hi-Z buffer cannot grow.</td></tr>
 </table>
 </div>
 

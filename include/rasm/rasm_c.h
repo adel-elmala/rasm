@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    0
+#define RASM_C_API_VERSION_MINOR    1
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -341,6 +341,7 @@ typedef struct rasm_renderer_config
     const char*                     shader_record;                             /* a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record. NULL or "": none */
     uint32_t                        max_particles;                             /* the particle pool of every emitter, 32 B each, twice, made at the first emitter; 262144 by default */
     rasm_present_mode               present_mode;                              /* RASM_PRESENT_MODE_FIFO (vsync) by default; no effect headless */
+    uint32_t                        occlusion_min_draws;                       /* a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling; 1024 by default */
 } rasm_renderer_config;
 
 typedef struct rasm_asset_loader_config
