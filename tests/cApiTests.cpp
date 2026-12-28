@@ -382,6 +382,8 @@ TEST_CASE("the 1.1 structs start from the C++ defaults")
     rasm_camera_input input;
     REQUIRE(rasm_camera_input_init(&input, sizeof(input)) == RASM_OK);
     CHECK(input.forward == RASM_FALSE);
+    CHECK(input.zoom_at_point == RASM_FALSE);
+    CHECK(input.aspect == 0.0f);
 }
 
 TEST_CASE("the key constants are the C++ keys")
@@ -415,6 +417,7 @@ TEST_CASE("a free-fly rig moves forward while W is held")
     REQUIRE(rasm_camera_input_state_take(state, nullptr, 0.5f, &input) == RASM_OK);
     CHECK(input.forward == RASM_TRUE);
     CHECK(input.delta_time == 0.5f);
+    CHECK(input.aspect == doctest::Approx(640.0f / 480.0f));
 
     REQUIRE(rasm_camera_rig_update(rig, &input) == RASM_OK);
     rasm_transform transform;
@@ -1122,6 +1125,35 @@ TEST_CASE("the 1.36 scalars of a point: a chunk with three, and the material's c
     chunk.size = offsetof(rasm_point_cloud_chunk_desc, scalar_count);
     CHECK(rasm_build_point_cloud_chunk(&chunk, &build) == RASM_OK);
     rasm_mesh_build_destroy(build);
+}
+
+TEST_CASE("the 1.38 zoom at a point reaches a camera rig, and an input of 1.37 zooms at the center")
+{
+    rasm_camera_controller controller;
+    rasm_camera_controller_init(&controller, sizeof(controller));
+    controller.type = RASM_CAMERA_CONTROLLER_TYPE_TRACK_BALL;
+    controller.easing_speed = 0.0f;
+    controller.track_ball_radius = 10.0f;
+    rasm_camera_input input;
+    REQUIRE(rasm_camera_input_init(&input, sizeof(input)) == RASM_OK);
+    input.wheel_delta = 1.0f;
+    input.zoom_at_point = RASM_TRUE;
+    input.zoom_point = {4.0, 0.0, 0.0};
+    const uint32_t sizes[] = {static_cast<uint32_t>(sizeof(input)), static_cast<uint32_t>(offsetof(rasm_camera_input, aspect))};
+    const double x[] = {0.4, 0.0};
+    const rasm_transform pose = {{0.0f, 0.0f, 10.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}; // where the controller has the camera
+    for (int i = 0; i < 2; ++i)
+    {
+        rasm_camera_rig *rig = rasm_camera_rig_create(&controller, &pose);
+        REQUIRE(rig != nullptr);
+        input.size = sizes[i];
+        REQUIRE(rasm_camera_rig_update(rig, &input) == RASM_OK);
+        rasm_transform transform;
+        REQUIRE(rasm_camera_rig_get_transform(rig, &transform, nullptr) == RASM_OK);
+        CHECK(transform.position.x == doctest::Approx(x[i]));
+        CHECK(transform.position.z == doctest::Approx(9.0f));
+        rasm_camera_rig_destroy(rig);
+    }
 }
 
 TEST_CASE("the 1.37 clip planes: a box is six planes toward its inside, and the material field is at the end")

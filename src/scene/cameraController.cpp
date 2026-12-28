@@ -1,5 +1,6 @@
 #include "rasm/cameraController.h"
 #include "rasm/camera.h"
+#include "core/utils.h"
 
 #include "glm/gtc/constants.hpp"
 
@@ -134,18 +135,47 @@ namespace rasm
             box.top *= zoom;
         }
 
+        // Scales the camera's distance to a world point, along the line between them, so the point stays where it is in
+        // the picture, in every frame of the easing too: it starts from the pose that is rendered, not from the target,
+        // and centerLag shrinks at the radius' pace. The center moves to the point's depth first, which the picture does
+        // not show, so the next pan and orbit are those of the point's distance, and the zoom ends only at the point.
+        // centerBefore: the center that rig.transform still belongs to, which moves along.
+        void zoomAtPoint(CameraRig &rig, const glm::dvec3 &point, float zoom, glm::dvec3 &centerBefore)
+        {
+            auto &trackBall = rig.controller.trackBall;
+            const glm::dvec3 eye = rig.transform.position + (trackBall.center - centerBefore);
+            const glm::dvec3 forward(rig.transform.rotation * glm::vec3(0.0f, 0.0f, -1.0f));
+            const double shownRadius = glm::length(trackBall.center + rig.centerLag - eye);
+            const double depth = glm::dot(point - eye, forward);
+            // A point behind the camera has no depth: the distance stays.
+            const double from = std::max(depth > 0.0 ? depth : shownRadius, static_cast<double>(MIN_TRACK_BALL_RADIUS));
+            const glm::dvec3 shown = eye + from * forward;
+            // Steps that are not rendered yet go on, toward this point: the same part of the way, but never a longer way,
+            // or the rest of a zoom at a near thing would be a leap at a far one.
+            const double rest = static_cast<double>(trackBall.radius) - shownRadius;
+            const double left = shownRadius > 0.0 ? 1.0 + rest / std::max(from, shownRadius) : 1.0;
+            trackBall.radius = glm::clamp(static_cast<float>(from * left * static_cast<double>(zoom)), MIN_TRACK_BALL_RADIUS, MAX_ZOOM_SIZE);
+            const glm::dvec3 center = glm::mix(point, shown, static_cast<double>(trackBall.radius) / from);
+            rig.centerLag = shown - center;
+            centerBefore += center - trackBall.center;
+            trackBall.center = center;
+        }
+
         void updateTrackBall(CameraRig &rig, CameraProjection *projection, const CameraInput &input)
         {
             auto &trackBall = rig.controller.trackBall;
             auto &transform = rig.targetTransform;
 
-            const glm::dvec3 centerBefore = trackBall.center;
+            glm::dvec3 centerBefore = trackBall.center;
             const bool orbit = input.mouseStart != input.mouseEnd;
             const bool pan = input.panStart != input.panEnd;
             if (!orbit && !pan && input.wheelDelta == 0.0f)
             {
                 return;
             }
+
+            if (projection != nullptr && input.aspect > 0.0f && !std::isinf(input.aspect))
+                setProjectionAspect(*projection, input.aspect);
 
             if (orbit && trackBall.style == CameraController::OrbitStyle::ARCBALL)
             {
@@ -191,6 +221,8 @@ namespace rasm
                 const float zoom = std::pow(CAMERA_WHEEL_ZOOM, input.wheelDelta);
                 if (projection != nullptr && projection->type == CameraProjection::Type::ORTHOGRAPHIC)
                     zoomOrthographic(rig, projection->orthographic, input, zoom);
+                else if (input.zoomAtPoint)
+                    zoomAtPoint(rig, input.zoomPoint, zoom, centerBefore);
                 else
                     trackBall.radius = glm::clamp(trackBall.radius * zoom, MIN_TRACK_BALL_RADIUS, MAX_ZOOM_SIZE);
             }
@@ -220,6 +252,7 @@ namespace rasm
             if (easingSpeed <= 0.0f || deltaTime <= 0.0f || settled)
             {
                 current = target;
+                rig.centerLag = glm::dvec3(0.0);
                 return;
             }
 
@@ -234,9 +267,10 @@ namespace rasm
                 // Linearly interpolating the position would cut across the arc and
                 // make the camera drift closer to the orbit center.
                 const auto &trackBall = rig.controller.trackBall;
-                const auto currentRadius = static_cast<float>(glm::length(current.position - trackBall.center));
+                const auto currentRadius = static_cast<float>(glm::length(current.position - trackBall.center - rig.centerLag));
                 const float radius = glm::mix(currentRadius, trackBall.radius, t);
-                current.position = trackBall.center + glm::dvec3(radius * (current.rotation * glm::vec3(0.0f, 0.0f, 1.0f)));
+                rig.centerLag *= 1.0 - static_cast<double>(t);
+                current.position = trackBall.center + rig.centerLag + glm::dvec3(radius * (current.rotation * glm::vec3(0.0f, 0.0f, 1.0f)));
             }
             else
             {

@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer measures between points you click: distances, height differences and areas, from above and along the slope, in the file's units (`--measure`).
 - The viewer counts the points that the cut keeps, by class: every point of the file, not only the drawn ones (`--count`).
 - A guide on [measuring in a scan](docs/guides/measuring.html), with labs.
+- The viewer's wheel zooms at what is under the pointer: that place stays where it is in the picture.
+- `CameraInput::zoomAtPoint` and `zoomPoint`: a trackball's wheel zooms a perspective view at a point of the world, for example one from a pick. C API 1.38: `rasm_camera_input.zoom_at_point`, `zoom_point` and `aspect`.
 - Clip planes on a camera: `Renderer::setCameraClipPlanes` cuts its views and picks with up to 8 planes (`rasm/clipPlanes.h`), and `makeClipBox` makes a box's six. They cut meshes at the pixel and point clouds by the point, on every backend. `Material::clipped = false` keeps a material whole. In scene files too, and in C API 1.37: `rasm_set_camera_clip_planes`, `rasm_get_camera_clip_planes`, `rasm_make_clip_box`, `rasm_material_desc.clipped`.
 - A guide on [clipping planes](docs/guides/clipping-planes.html), with three labs.
 - Up to three scalars for each point of a chunk (`PointCloudChunkDesc::scalarCount`), and `PointMaterial::scalar` picks the one that colors them, so a switch from height to class changes only the material. `PointCloudLoadOptions::moreScalars` and a `CopcFile::readNode` with options read them from a file. C API 1.36: `scalar_count`, `point_scalar`.
@@ -59,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An orthographic zoom kept the point under the pointer only when the camera's box had the view's shape, and a pan moved at the wrong speed otherwise. `CameraInput::aspect`, which `takeCameraInput` fills in, tells the shape now (`D49`).
 - A damaged LAZ file of the point formats of LAS 1.4 could crash or hang `loadPointCloud`: LASzip trusted its sizes and its table of chunks. Each chunk is checked first now (`B61`).
 - A LAS file with a broken extended record could keep `loadPointCloud` reading for ever, and one whose LASzip record or scale is broken is refused with a reason.
 - `PointCloudData::coordinateSystem` was empty for LAS files that name their system with GeoTIFF keys, as most files before LAS 1.4 do. RASM makes the WKT from the keys now, and `writeCopcFile` writes it into the sorted file. So the viewer turns such an Earth-centered scan upright, and refuses such a file in degrees (`D94` lists what is not known yet).

@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    37
+#define RASM_C_API_VERSION_MINOR    38
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -849,6 +849,9 @@ typedef struct rasm_camera_input
     rasm_vec2                       pan_start;                                 /* 1.8: the pan drag, NDC */
     rasm_vec2                       pan_end;
     rasm_vec2                       pointer;                                   /* 1.8: NDC, where an orthographic view zooms */
+    float                           aspect;                                    /* 1.38: the view's width over its height; 0: as the projection has it */
+    rasm_bool                       zoom_at_point;                             /* 1.38: a perspective view's wheel zooms at zoom_point, not at the track ball's center */
+    rasm_dvec3                      zoom_point;                                /* 1.38: world space: stays where it is in the picture. A pick can tell it */
 } rasm_camera_input;
 
 typedef struct rasm_camera_controller

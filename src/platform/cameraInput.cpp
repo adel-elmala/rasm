@@ -46,6 +46,7 @@ namespace rasm
     // reach the camera, and a drag that started outside keeps going over one.
     void addCameraInputEvent(CameraInputState &state, const InputEvent &event, const InputArea &area, const UiInputCapture &capture)
     {
+        state.aspect = area.height > 0.0f ? area.width / area.height : 0.0f;
         switch (event.type)
         {
         case InputEventType::KEY:
@@ -125,7 +126,7 @@ namespace rasm
     {
         // A drag released since the last frame still gives its motion, so a press, a move and a release within one
         // frame (a slow frame, or a script) move the camera; then the drag is over.
-        CameraInput input = {.wheelDelta = state.wheel, .deltaTime = deltaTime, .pointer = state.pointerNdc};
+        CameraInput input = {.wheelDelta = state.wheel, .deltaTime = deltaTime, .pointer = state.pointerNdc, .aspect = state.aspect};
         if (state.drag == CameraDrag::ORBIT)
         {
             input.mouseStart = state.dragStart;

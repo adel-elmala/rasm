@@ -254,6 +254,105 @@ RasmLab.register("ortho-zoom", function (lab) {
     });
 });
 
+// The same zoom in a perspective view: the camera and its center come nearer to the point under the pointer by one part.
+// Left: the picture. Right: the scene from above, with the camera before (dashed) and after.
+RasmLab.register("point-zoom", function (lab) {
+    const svg = lab.svg(760, 320, "Left: what a perspective view shows, with the pointer. Right: the scene from above, with the camera before and after the zoom, its center, and the point that was under the pointer.");
+    const steps = lab.slider({ label: "Wheel steps (forward zooms in)", min: -6, max: 16, step: 1, value: 6, format: function (v) { return String(v); } });
+    const asks = lab.toggle({ label: "Ask what is under the pointer", value: true });
+    const depthOut = lab.readout("distance used for the point");
+    const leftOut = lab.readout("left to what is under the pointer");
+    const sizeOut = lab.readout("it looks larger, times");
+    const note = lab.note();
+
+    const SCREEN = { x: 20, y: 20, w: 440, h: 280 };
+    const MAP = { x: 490, y: 20, w: 250, h: 280 };
+    const RADIUS = 60;          // the camera's distance to its center, which is at 0, 0, 0
+    const LENS = 0.5;           // half the picture's width at a distance of 1
+    // x to the right, y up, z toward the camera, which starts at 0, 0, RADIUS and looks along -z.
+    const BALLS = [
+        { x: -9, y: -3, z: 30, r: 3.5 }, { x: 8, y: 2, z: 2, r: 5 }, { x: -22, y: 9, z: -40, r: 6 }, { x: 30, y: 14, z: -60, r: 6 },
+    ];
+
+    lab.el(svg, "rect", { x: SCREEN.x, y: SCREEN.y, width: SCREEN.w, height: SCREEN.h, rx: 4, class: "zone" });
+    lab.el(svg, "rect", { x: MAP.x, y: MAP.y, width: MAP.w, height: MAP.h, rx: 4, class: "paper" });
+    lab.el(svg, "text", { x: SCREEN.x + SCREEN.w / 2, y: 316, class: "mid small", text: "the view after the zoom" });
+    lab.el(svg, "text", { x: MAP.x + MAP.w / 2, y: 316, class: "mid small", text: "the scene from above" });
+    lab.el(lab.el(svg, "clipPath", { id: "point-zoom-screen" }), "rect", { x: SCREEN.x, y: SCREEN.y, width: SCREEN.w, height: SCREEN.h });
+    lab.el(lab.el(svg, "clipPath", { id: "point-zoom-map" }), "rect", { x: MAP.x, y: MAP.y, width: MAP.w, height: MAP.h });
+    const screenShapes = lab.el(svg, "g", { "clip-path": "url(#point-zoom-screen)" });
+    const mapGroup = lab.el(svg, "g", { "clip-path": "url(#point-zoom-map)" });
+    const pointer = lab.handle(svg, { x: 350, y: 108, label: "The pointer", minX: SCREEN.x + 8, maxX: SCREEN.x + SCREEN.w - 8, minY: SCREEN.y + 8, maxY: SCREEN.y + SCREEN.h - 8 });
+
+    const SCALE = SCREEN.w / 2 / LENS;
+    const MAP_SCALE = MAP.h / 190;
+    function mapX(x) { return MAP.x + MAP.w / 2 + x * MAP_SCALE; }
+    function mapY(z) { return MAP.y + 105 * MAP_SCALE + z * MAP_SCALE; }
+    // A world point in the picture of a camera at eye.
+    function project(p, eye) {
+        const depth = eye.z - p.z;
+        return { x: SCREEN.x + SCREEN.w / 2 + (p.x - eye.x) / depth * SCALE, y: SCREEN.y + SCREEN.h / 2 - (p.y - eye.y) / depth * SCALE, depth: depth };
+    }
+
+    lab.draw(function () {
+        const eye = { x: 0, y: 0, z: RADIUS };
+        const f = Math.pow(0.9, steps.value);
+        const px = (pointer.x - SCREEN.x - SCREEN.w / 2) / SCALE;
+        const py = -(pointer.y - SCREEN.y - SCREEN.h / 2) / SCALE;
+        // The pick: the nearest ball the pointer is on, before the zoom.
+        let hit = null;
+        BALLS.forEach(function (b) {
+            const p = project(b, eye);
+            if (Math.hypot(p.x - pointer.x, p.y - pointer.y) <= b.r / p.depth * SCALE && (hit === null || p.depth < hit)) hit = p.depth;
+        });
+        const truth = hit === null ? RADIUS : hit;
+        const used = asks.value ? truth : RADIUS;
+        const at = { x: px * used, y: py * used, z: eye.z - used };
+        const real = { x: px * truth, y: py * truth, z: eye.z - truth };
+        const after = { x: at.x + (eye.x - at.x) * f, y: at.y + (eye.y - at.y) * f, z: at.z + (eye.z - at.z) * f };
+        // The center is straight ahead, as far as the zoom took the point to be.
+        const center = { x: after.x, z: after.z - used * f };
+
+        lab.clear(screenShapes);
+        BALLS.slice().sort(function (a, b) { return a.z - b.z; }).forEach(function (b) {
+            const p = project(b, after);
+            if (p.depth < 1) return;
+            lab.el(screenShapes, "circle", { cx: p.x, cy: p.y, r: Math.min(b.r / p.depth * SCALE, 600), class: "cpu o-50" });
+        });
+        const shown = project(real, after);
+        const visible = shown.depth > 0;
+        if (visible) lab.el(screenShapes, "circle", { cx: shown.x, cy: shown.y, r: 5, class: "solid" });
+
+        lab.clear(mapGroup);
+        BALLS.forEach(function (b) { lab.el(mapGroup, "circle", { cx: mapX(b.x), cy: mapY(b.z), r: b.r * MAP_SCALE, class: "cpu o-50" }); });
+        function drawCamera(c, cls) {
+            const far = 34;
+            lab.el(mapGroup, "path", { d: `M${mapX(c.x - LENS * far)},${mapY(c.z - far)}L${mapX(c.x)},${mapY(c.z)}L${mapX(c.x + LENS * far)},${mapY(c.z - far)}`, class: cls });
+        }
+        drawCamera(eye, "ghost dashed");
+        drawCamera(after, "arrow");
+        lab.el(mapGroup, "line", { x1: mapX(eye.x), y1: mapY(eye.z), x2: mapX(at.x), y2: mapY(at.z), class: "arrow hot dashed" });
+        lab.el(mapGroup, "circle", { cx: mapX(center.x), cy: mapY(center.z), r: 3, class: "solid" });
+        lab.el(mapGroup, "circle", { cx: mapX(real.x), cy: mapY(real.z), r: 4, class: "hot" });
+
+        depthOut.set(`${used.toFixed(0)} m${asks.value && hit === null ? " (the center's)" : ""}`);
+        leftOut.set(visible ? `${shown.depth.toFixed(0)} of ${truth.toFixed(0)} m` : "none: flown through", visible ? undefined : "bad");
+        sizeOut.set(visible ? (truth / shown.depth).toFixed(2) : "-");
+        if (steps.value === 0)
+            note.set("No zoom yet. Turn the wheel with the slider.", "ok");
+        else if (!visible)
+            note.set(`The ball is ${truth.toFixed(0)} m away, but the steps were parts of ${used.toFixed(0)} m, the center's distance: the camera flew through it.`, "bad");
+        else if (Math.abs(used - truth) > 0.5 && truth > used)
+            note.set(`The ball is ${truth.toFixed(0)} m away, but the steps are parts of ${used.toFixed(0)} m, the center's distance: however long you zoom, ${(truth - used).toFixed(0)} m stay. It keeps its pixel, since the camera moves on the line to it.`, "bad");
+        else if (Math.abs(used - truth) > 0.5)
+            note.set(`The ball is ${truth.toFixed(0)} m away, but the steps are parts of ${used.toFixed(0)} m, the center's distance: each goes too far, and soon the camera flies through it.`, "bad");
+        else if (hit === null)
+            note.set("Nothing is under the pointer, so the zoom takes the center's distance. It goes toward the pointer all the same.", "ok");
+        else
+            note.set("Each step takes a tenth of the way that is left, so it feels the same for a near and a far thing, and never goes through it.", "ok");
+    });
+});
+
 // How far one small horizontal step of a drag turns the view, as the pointer moves from the view's centre past its
 // edge: Shoemake's sphere clamped to the rim, Holroyd's sphere and hyperbola, and a turntable that reads the motion only.
 RasmLab.register("orbit-edge", function (lab) {

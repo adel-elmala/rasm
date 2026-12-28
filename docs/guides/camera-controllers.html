@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Camera Controllers · RASM</title>
 <meta name="description" content="How mouse and keys become a camera pose: fly (FPS) cameras, orbit cameras (turntable and arcball), pitch clamping, frame-time scaling, and frame-rate independent exponential easing. Then how RASM does it.">
-<meta name="rasm-sources" content="include/rasm/camera.h include/rasm/cameraController.h include/rasm/cameraInput.h include/rasm/window.h include/rasm/input.h src/scene/camera.cpp src/scene/cameraController.cpp src/platform/cameraInput.cpp src/platform/input.h src/platform/input.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/renderer/renderer.cpp tests/cameraTests.cpp tests/inputTests.cpp examples/05_city/main.cpp examples/19_embedding/main.cpp examples/27_cad_views/main.cpp">
+<meta name="rasm-sources" content="include/rasm/camera.h include/rasm/cameraController.h include/rasm/cameraInput.h include/rasm/window.h include/rasm/input.h src/scene/camera.cpp src/scene/cameraController.cpp src/platform/cameraInput.cpp src/platform/input.h src/platform/input.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/renderer/renderer.cpp tests/cameraTests.cpp tests/inputTests.cpp examples/05_city/main.cpp examples/19_embedding/main.cpp examples/27_cad_views/main.cpp apps/viewer/cameraControls.h apps/viewer/cameraControls.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -621,6 +621,37 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
   <figcaption>Move the pointer onto a shape and zoom in: the shape under the pointer stays there. Turn off "at the pointer" to zoom at the centre: the shape slides away.</figcaption>
 </figure>
 
+<h3 id="zoom-at-point">A perspective zoom at the pointer</h3>
+
+<p>In a perspective view, move the camera on the straight line to the place under the pointer and do not turn it: the place stays in the same direction, so in the same pixel. That works for any distance. But how <b>far</b> should one step go? Each step should take the same part of the way, and the way depends on what is there: a roof at 30 m or a hill at 3 km, both under the same pixel. So first ask the picture: a <a href="picking.html">pick</a> gives the point <var>P</var> in the world. Then do two things:</p>
+
+<ol>
+  <li>Put the orbit's center at the depth of <var>P</var>, straight ahead of the camera. The camera does not move, so the picture does not change.</li>
+  <li>Bring the camera <b>and</b> the center nearer to <var>P</var> by the same part.</li>
+</ol>
+
+<div class="formula">
+  <p class="eq">r ← depth of P &nbsp;&nbsp; center ← camera + r · forward<br>center ← P + (center − P) · f &nbsp;&nbsp; r ← r · f &nbsp;&nbsp; so &nbsp;&nbsp; camera ← P + (camera − P) · f</p>
+  <dl>
+    <dt><var>P</var></dt><dd>the world point under the pointer, from a pick</dd>
+    <dt>depth</dt><dd>how far <var>P</var> is along the direction the camera looks in</dd>
+    <dt>f</dt><dd>0.9<sup>steps</sup>, as before. When <var>r</var> stops at its floor, use the part it really shrank by</dd>
+  </dl>
+</div>
+
+<p>The numbers: the center is 100 m away, and the roof under the pointer is 60 m away. Four steps give <var>f</var> = 0.9<sup>4</sup> = 0.656. The center comes to 60 m first, and then both are 60 · 0.656 = 39.4 m away: the roof looks 1 / 0.656 = 1.52 times as large. Without the first step the center would be at 65.6 m, beyond the roof, and each zoom at a near thing and then a far one would make the difference worse. A pan moves the picture by the center's distance, so it would no longer follow the pointer.</p>
+
+<figure class="lab" data-lab="point-zoom" data-title="Zoom at what is under the pointer">
+  <figcaption>The pointer is on a far ball. Zoom in 16 steps with the pick, then without it: without it the zoom takes the center's distance, slows down, and never reaches the ball. Now put the pointer on the ball that is lowest in the picture and try both again. What happens to the near ball without the pick?</figcaption>
+</figure>
+
+<p>Three things to get right:</p>
+<ul>
+  <li><b>Nothing under the pointer.</b> The sky has no distance. Take the center's distance: the zoom still goes toward the pointer.</li>
+  <li><b>The answer comes late.</b> A pick is read back a few frames after the click of the wheel. Let the steps wait for it, and do not stop the program. Ask in every frame in which the wheel turns, also while older answers are on their way: with one question at a time, a steady turn of the wheel would move the camera in jerks.</li>
+  <li><b>Easing.</b> The camera glides to its new place. The center must glide with it at the same pace, or <var>P</var> leaves the pointer on the way and comes back at the end. And when the pointer goes to another place before the camera has arrived, start from the camera that is <b>shown</b>, not from where it was going.</li>
+</ul>
+
 <p>Which button does what is a choice of the application. A common map: the left button orbits, the right or middle button pans, and Shift with the left button pans (a laptop has no middle button). CAD programs often pan with the left button in a flat view, where an orbit makes no sense.</p>
 
 <h2 id="easing"><span class="n">6</span>Smoothing: exponential easing</h2>
@@ -1046,7 +1077,8 @@ while (engine.running())
   <tr><td>Fly: mouse</td><td>drag or capture</td><td>Drag: the view turns while a mouse button that <code>CameraButtons</code> maps to <code>ORBIT</code> or <code>PAN</code> is held; both drags look.</td></tr>
   <tr><td>Orbit kind</td><td>turntable or arcball</td><td>Both: <code>TrackBall::style</code>. <code>OrbitStyle::TURNTABLE</code>, the default, turns by the drag's motion only: yaw <code class="lang-text">-dx * 90° * orbitSensitivity</code> around <code>TrackBall::up</code> (zero: +Y), pitch <code class="lang-text">dy * 90° * orbitSensitivity</code>, clamped to ±89°, rebuilt with <code class="lang-text">quatLookAt(forward, up)</code>, so it never rolls (the free-fly camera's <code>turnAroundUp</code>). <code>OrbitStyle::ARCBALL</code> lifts the drag's two points onto Holroyd's ball (<code>projectOnTrackBall</code>), so it can roll and never jumps at the rim; a step that starts more than one unit from the center moves back to start at that distance, so a grabbed drag far past the edge keeps turning as at the edge.</td></tr>
   <tr><td>Orbit angle</td><td>2 × or 1 × the angle between the points</td><td>The arcball: 1 × the angle, times <code>orbitSensitivity</code>, applied as <code class="lang-text">rotation * angleAxis(-angle, axis)</code>: in the camera's frame, grab style. A turntable step of no motion changes nothing, so a plan view (<code>orbitSensitivity</code> 0) keeps looking straight down.</td></tr>
-  <tr><td>Zoom</td><td>additive or multiplicative</td><td>Multiplicative: <code class="lang-text">radius *= CAMERA_WHEEL_ZOOM ^ wheelDelta</code> (0.9 a step), between <code>MIN_TRACK_BALL_RADIUS</code> and 10<sup>9</sup>. With an orthographic projection, the same factor scales the box at the pointer (<code>CameraInput::pointer</code>), and the radius stays.</td></tr>
+  <tr><td>Zoom</td><td>additive or multiplicative</td><td>Multiplicative: <code class="lang-text">radius *= CAMERA_WHEEL_ZOOM ^ wheelDelta</code> (0.9 a step), between <code>MIN_TRACK_BALL_RADIUS</code> and 10<sup>9</sup>. With an orthographic projection, the same factor scales the box at the pointer (<code>CameraInput::pointer</code>), and the radius stays. In a perspective view <code>CameraInput::zoomAtPoint</code> and <code>zoomPoint</code> turn on the <a href="#zoom-at-point">zoom at a point</a>: it starts from the rendered pose, takes the point's depth as the radius, and steps not yet rendered go on toward the new point, but never for a longer way. <code>CameraRig::centerLag</code> eases the center at the radius' pace. Without them the zoom goes toward the center. The engine's own input does not set them, since only the application knows what it wants to pick.</td></tr>
+  <tr><td>The view's shape</td><td>the picture and the pointer agree on it</td><td><code>takeCameraInput</code> gives the area's width over its height as <code>CameraInput::aspect</code>. Before a pan, an orbit or a zoom, <code>updateCameraRig</code> gives the projection this shape: a perspective's <code>aspect</code>, or an orthographic box's height, as the view draws them. So an orthographic zoom keeps the point in a view of any shape.</td></tr>
   <tr><td>Pan</td><td>a grab across the view</td><td>The trackball moves its <code>center</code> by the pan drag (<code>panStart</code> to <code>panEnd</code>), at once, with no easing, by the projection's units per pointer unit. <code>updateCameraRig(rig, projection, input)</code> reads the camera's projection and writes an orthographic zoom into it; <code>updateCameraRig(rig, input)</code> pans as a 45° perspective camera would, and zooms only the radius. <code>Renderer::updateCamera</code> and the engine's own path pass the camera's projection. The rendered pose moves with the center, so the easing does not pull the distance back. A plan view is a trackball with <code>orbitSensitivity</code> 0.</td></tr>
   <tr><td>Buttons</td><td>the application's choice</td><td><code>CameraInputState::buttons</code>, a <code>CameraButtons</code>: a <code>CameraDrag</code> (<code>NONE</code>, <code>ORBIT</code>, <code>PAN</code>) for the left, right, middle, back and forward buttons and Shift + left. Defaults: left orbits; right, middle and Shift + left pan; back and forward do nothing. One drag at a time; only its button's release ends it. <code>Renderer::setCameraButtons</code> sets the engine's own.</td></tr>
   <tr><td>Easing</td><td><var>t</var> = 1 − e<sup>−<var>k</var>·<var>dt</var></sup>, slerp, orbit on the sphere</td><td>All three, in <code>updateCameraRig</code>. <var>k</var> is <code>easingSpeed</code>: 12 by default, 6 in the examples, ≤ 0 turns easing off. A trackball eases its radius and keeps the camera on the sphere; free-fly mixes the position.</td></tr>
@@ -1070,8 +1102,8 @@ while (engine.running())
   <tr><td>Events to <code>CameraInput</code></td><td><code>addCameraInputEvent</code>, <code>takeCameraInput</code>, <code>toInputNdc</code> in <code>src/platform/cameraInput.cpp</code></td></tr>
   <tr><td>The engine's path</td><td><code>Renderer::pollEvents</code> and <code>Renderer::beginFrame</code> in <code>src/renderer/renderer.cpp</code>; <code>Renderer::updateCamera</code>, <code>Renderer::setCameraController</code> in <code>src/scene/camera.cpp</code></td></tr>
   <tr><td>Setup</td><td><code>Renderer::createCamera</code>, <code>Renderer::setCameraTransform</code> in <code>src/scene/camera.cpp</code></td></tr>
-  <tr><td>Examples</td><td><code>examples/05_city</code>: a free-fly rig on the engine's input, a tour the user takes over; <code>examples/19_embedding</code>: its own <code>CameraInputState</code>, F switches orbit and fly; <code>examples/27_cad_views</code>: four views, orthographic ones that pan with the left button and zoom at the pointer</td></tr>
-  <tr><td>Tests</td><td><code>tests/cameraTests.cpp</code>: frame-time movement, diagonal speed, the pitch clamp, orbit sphere, easing, rigs and <code>NONE</code>; <code>tests/inputTests.cpp</code>: areas, drags, the button map, the wheel, <code>pollEvents</code>; pans, the zoom at the pointer, the turntable at the centre and at the edge, its pole, the arcball past its rim in <code>tests/cameraTests.cpp</code>; a drag past the area's edge and during a grab in <code>tests/inputTests.cpp</code></td></tr>
+  <tr><td>Examples</td><td><code>examples/05_city</code>: a free-fly rig on the engine's input, a tour the user takes over; <code>examples/19_embedding</code>: its own <code>CameraInputState</code>, F switches orbit and fly; <code>examples/27_cad_views</code>: four views, orthographic ones that pan with the left button and zoom at the pointer; <code>apps/viewer/cameraControls.cpp</code>: a perspective zoom at what a pick finds under the pointer</td></tr>
+  <tr><td>Tests</td><td><code>tests/cameraTests.cpp</code>: frame-time movement, diagonal speed, the pitch clamp, orbit sphere, easing, rigs and <code>NONE</code>; <code>tests/inputTests.cpp</code>: areas, drags, the button map, the wheel, <code>pollEvents</code>; pans, the zoom at the pointer in a view of another shape, the perspective zoom at a point in every frame of its easing, at a second point before the first has eased, and at near and far things in turn, the turntable at the centre and at the edge, its pole, the arcball past its rim in <code>tests/cameraTests.cpp</code>; a drag past the area's edge and during a grab in <code>tests/inputTests.cpp</code></td></tr>
 </table>
 </div>
 
@@ -1089,7 +1121,7 @@ while (engine.running())
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>The engine's own input covers the whole main window; an application with several views (<code>Renderer::render</code> with a list of <code>View</code>s) keeps one <code>CameraInputState</code> per view. A view in another window (<code>ViewOutput::window</code>) reads that window's events: each <code>InputEvent</code> names its window. There is no walk mode, and a fly camera has no keys for up, down or a faster speed. A perspective zoom moves toward the center, not toward the point under the pointer: that needs the point's depth, which a pick (<a href="picking.html">Picking</a>) could give a frame later. An orthographic zoom reads the camera's stored box, so keep its aspect the view's: the engine fits the box's width to the view, not its height (<code>D49</code>).</p>
+  <p>The engine's own input covers the whole main window; an application with several views (<code>Renderer::render</code> with a list of <code>View</code>s) keeps one <code>CameraInputState</code> per view. A view in another window (<code>ViewOutput::window</code>) reads that window's events: each <code>InputEvent</code> names its window. There is no walk mode, and a fly camera has no keys for up, down or a faster speed. The engine's own input zooms a perspective view toward the center: a zoom at the pointer needs a pick, which the application makes, as the viewer does.</p>
 </div>
 
 <h3>Further reading</h3>
