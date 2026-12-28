@@ -107,7 +107,7 @@ Vulkan is the default backend. The others are build options, picked at run time 
 | Metal | `-DRASM_METAL=ON` | macOS 26 or newer on Apple silicon |
 | WebGPU | `-DRASM_WEBGPU=ON` | Windows or macOS, through [Dawn](https://dawn.googlesource.com/dawn). In a browser, it runs in Chrome and Safari (tried on a Mac): [a live map](https://adel-elmala.github.io/rasm/live/24_map_tiles.html) |
 
-On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal. RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
+On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal, which draws a frame two to five times as fast there (`P65`). RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
 
 RASM is developed on an NVIDIA GPU and on Apple silicon, and has not been tested on AMD or Intel GPUs.
 

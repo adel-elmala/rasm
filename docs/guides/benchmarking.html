@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmarking · RASM</title>
+<meta name="description" content="How to measure a renderer and how to compare two of them fairly: milliseconds instead of frames per second, CPU bound and GPU bound, vsync, wall time against GPU timers, heat and noise, runs in turns, equal work, and finding the cause by taking one thing away. Then how RASM does it.">
+<meta name="rasm-sources" content="tools/perf_compare.py examples/exampleArgs.h include/rasm/renderer.h src/renderer/frameStats.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/benchmarking.js"></script>
+</head>
+<body data-root="../" data-page="guides/benchmarking.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Culling and the frame</p>
+<h1>Benchmarking: comparing renderers fairly</h1>
+<p class="lead">"Renderer A is twice as fast as renderer B." To say that, you must measure the right time, many times, while both do the same work. Each of the three is easy to get wrong, and a wrong number looks just like a right one. This page shows how to measure a renderer, and how to compare two. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How long does a frame really take, and when may I say that one renderer is faster than another?</p>
+  <p><b>Read first</b> <a href="frames-in-flight.html">Frames in flight</a> (the CPU and the GPU work on different frames at once) and <a href="gpu-timing.html">GPU timing and frame statistics</a> (how a program reads the GPU's clock).</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>Compare <b>milliseconds per frame</b>, not frames per second. One millisecond is the same amount of work everywhere; 10 fps is not.</li>
+    <li>The CPU and the GPU work at the same time, so the <b>slower one</b> sets the frame's time. A display with vsync hides both.</li>
+    <li>Between two engines, compare the <b>wall time</b> of a long run divided by its frames, with no display. Their own GPU timers start and stop in different places.</li>
+    <li>Runs differ, because machines get hot and other programs run. Run the versions <b>in turns</b>, take the <b>median</b>, and claim only a difference larger than the spread of the runs.</li>
+    <li>Make the work equal, and then check it. <b>Equal pictures do not prove equal work.</b></li>
+    <li>To find a cause, <b>take one thing away</b> and measure again.</li>
+  </ul>
+</div>
+
+<h2 id="milliseconds"><span class="n">1</span>Milliseconds, not frames per second</h2>
+
+<p>Frames per second (<b>fps</b>) is one second divided by the frame's time. The picture shows that curve. The three orange steps save the same time, 1 ms.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 256" role="img" aria-label="A curve of frames per second against milliseconds per frame. It falls steeply from 1000 fps at 1 ms to 100 fps at 10 ms, and is nearly flat after that. Saving 1 ms at 2 ms per frame adds 500 fps. Saving 1 ms at 16.7 ms adds 4 fps. Saving 1 ms at 33.3 ms adds 1 fps.">
+    <path d="M80,120H730M80,30H730" class="grid"/>
+    <line x1="80" y1="210" x2="736" y2="210" class="arrow" marker-end="url(#ah)"/>
+    <line x1="80" y1="210" x2="80" y2="14" class="arrow" marker-end="url(#ah)"/>
+    <text x="72" y="34" class="end small">1000</text>
+    <text x="72" y="124" class="end small">500</text>
+    <text x="72" y="214" class="end small">0</text>
+    <text x="90" y="18" class="small">fps</text>
+    <path d="M96,30L99.2,60L104,90L112,120L120,138L128,150L144,165L160,174L176,180L208,187.5L240,192L304,197.1L347,199.2L400,201L500,203.1L613,204.6L720,205.5" class="arrow thick"/>
+    <path d="M112,120L104,90L99.2,60L96,30" class="arrow hot thick"/>
+    <path d="M347,199.2L331,198.5" class="arrow hot thick"/>
+    <path d="M613,204.6L597,204.4" class="arrow hot thick"/>
+    <text x="122" y="66" class="t-hot title">2.0 → 1.0 ms</text>
+    <text x="122" y="84" class="small">500 → 1000 fps: +500</text>
+    <text x="339" y="166" class="mid t-hot title">16.7 → 15.7 ms</text>
+    <text x="339" y="184" class="mid small">60 → 64 fps: +4</text>
+    <text x="605" y="172" class="mid t-hot title">33.3 → 32.3 ms</text>
+    <text x="605" y="190" class="mid small">30 → 31 fps: +1</text>
+    <text x="96"  y="230" class="mid small">1</text>
+    <text x="240" y="230" class="mid small">10</text>
+    <text x="400" y="230" class="mid small">20</text>
+    <text x="560" y="230" class="mid small">30</text>
+    <text x="720" y="230" class="mid small">40</text>
+    <text x="400" y="250" class="mid small">milliseconds per frame</text>
+  </svg>
+  <figcaption>The same saving is worth 500, 4 or 1 fps, by where you start. So "my change gives +10 fps" says nothing without the starting point.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">fps = 1000 / <var>t</var></p>
+  <dl>
+    <dt><var>t</var></dt><dd>the time of one frame, in milliseconds (ms)</dd>
+  </dl>
+</div>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 120" role="img" aria-label="Two frames, one of 10 ms and one of 30 ms. Their rates are 100 and 33 fps, and the mean of the rates is 67 fps.">
+      <rect x="20" y="24" width="70" height="30" rx="3" class="gpu"/><text x="55" y="44" class="mid small">10 ms</text>
+      <rect x="92" y="24" width="208" height="30" rx="3" class="gpu"/><text x="196" y="44" class="mid small">30 ms</text>
+      <text x="55" y="74" class="mid small">100 fps</text><text x="196" y="74" class="mid small">33 fps</text>
+      <text x="160" y="104" class="mid t-bad">(100 + 33) / 2 = 67 fps</text>
+    </svg>
+    <h4>The mean of the fps</h4>
+    <p>The short frame counts as much as the long one, so the result is too good.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 120" role="img" aria-label="The same two frames take 40 ms together, 20 ms each on average, which is 50 fps.">
+      <rect x="20" y="24" width="70" height="30" rx="3" class="gpu"/><text x="55" y="44" class="mid small">10 ms</text>
+      <rect x="92" y="24" width="208" height="30" rx="3" class="gpu"/><text x="196" y="44" class="mid small">30 ms</text>
+      <path d="M20,62V68H300V62" class="arrow"/>
+      <text x="160" y="104" class="mid t-ok">40 ms / 2 = 20 ms = 50 fps</text>
+    </svg>
+    <h4>The mean of the milliseconds</h4>
+    <p>Two frames in 40 ms are 50 frames in a second. Times can be added; rates cannot.</p>
+  </div>
+</div>
+
+<h2 id="bound"><span class="n">2</span>The slower side sets the frame's time</h2>
+
+<p>The CPU prepares a frame, and the GPU draws it. While the GPU draws frame 1, the CPU already prepares frame 2. So their times are not added. Look at who has gaps in the picture: that side waits for the other one.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the CPU prepares a frame</span>
+  <span><i class="gpu"></i>the GPU draws it</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="Two time lines. Left, GPU bound: the CPU needs 4 ms and the GPU 9 ms per frame; the GPU row is full, the CPU row has gaps, and a frame is done every 9 ms. Right, CPU bound: the CPU needs 9 ms and the GPU 4 ms; the CPU row is full, the GPU row has gaps, and a frame is done every 9 ms too.">
+    <text x="60" y="22" class="title">GPU bound</text>
+    <text x="16" y="62" class="small t-cpu">CPU</text><text x="16" y="110" class="small t-gpu">GPU</text>
+    <rect x="60"  y="42" width="27" height="32" rx="3" class="cpu"/><text x="73"  y="63" class="mid small">1</text>
+    <rect x="88"  y="42" width="27" height="32" rx="3" class="cpu"/><text x="101" y="63" class="mid small">2</text>
+    <rect x="151" y="42" width="27" height="32" rx="3" class="cpu"/><text x="164" y="63" class="mid small">3</text>
+    <rect x="214" y="42" width="27" height="32" rx="3" class="cpu"/><text x="227" y="63" class="mid small">4</text>
+    <rect x="277" y="42" width="27" height="32" rx="3" class="cpu"/><text x="290" y="63" class="mid small">5</text>
+    <rect x="88"  y="90" width="62" height="32" rx="3" class="gpu"/><text x="119" y="111" class="mid small">1</text>
+    <rect x="151" y="90" width="62" height="32" rx="3" class="gpu"/><text x="182" y="111" class="mid small">2</text>
+    <rect x="214" y="90" width="62" height="32" rx="3" class="gpu"/><text x="245" y="111" class="mid small">3</text>
+    <rect x="277" y="90" width="62" height="32" rx="3" class="gpu"/><text x="308" y="111" class="mid small">4</text>
+    <text x="196" y="63" class="mid small t-faint">wait</text>
+    <path d="M214,130V136H276V130" class="arrow hot"/>
+    <text x="245" y="152" class="mid small t-hot">9 ms</text>
+    <text x="60" y="178" class="small">CPU 4 ms, GPU 9 ms: a frame every 9 ms</text>
+
+    <line x1="380" y1="10" x2="380" y2="180" class="dashed"/>
+
+    <text x="446" y="22" class="title">CPU bound</text>
+    <text x="402" y="62" class="small t-cpu">CPU</text><text x="402" y="110" class="small t-gpu">GPU</text>
+    <rect x="446" y="42" width="62" height="32" rx="3" class="cpu"/><text x="477" y="63" class="mid small">1</text>
+    <rect x="509" y="42" width="62" height="32" rx="3" class="cpu"/><text x="540" y="63" class="mid small">2</text>
+    <rect x="572" y="42" width="62" height="32" rx="3" class="cpu"/><text x="603" y="63" class="mid small">3</text>
+    <rect x="635" y="42" width="62" height="32" rx="3" class="cpu"/><text x="666" y="63" class="mid small">4</text>
+    <rect x="509" y="90" width="27" height="32" rx="3" class="gpu"/><text x="522" y="111" class="mid small">1</text>
+    <rect x="572" y="90" width="27" height="32" rx="3" class="gpu"/><text x="585" y="111" class="mid small">2</text>
+    <rect x="635" y="90" width="27" height="32" rx="3" class="gpu"/><text x="648" y="111" class="mid small">3</text>
+    <rect x="698" y="90" width="27" height="32" rx="3" class="gpu"/><text x="711" y="111" class="mid small">4</text>
+    <text x="554" y="111" class="mid small t-faint">wait</text>
+    <path d="M572,130V136H634V130" class="arrow hot"/>
+    <text x="603" y="152" class="mid small t-hot">9 ms</text>
+    <text x="446" y="178" class="small">CPU 9 ms, GPU 4 ms: a frame every 9 ms</text>
+  </svg>
+  <figcaption><b>GPU bound</b>: the GPU is the slower side, and the CPU waits. <b>CPU bound</b>: the other way round. Both runs show 9 ms, but they need different repairs.</figcaption>
+</figure>
+
+<p>Now add a display. With <b>vsync</b>, a finished frame waits for the next refresh of the screen (<a href="swapchain.html#present-modes">present modes</a>). At 60 Hz there is a refresh every 16.7 ms, so three very different renderers look the same:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="Three renderers need 3, 9 and 15 ms per frame. With vsync at 60 Hz each waits for the refresh at 16.7 ms, so all three show 60 fps.">
+    <text x="16" y="44" class="small">renderer 1</text>
+    <rect x="110" y="24" width="90" height="30" rx="3" class="gpu"/><text x="155" y="44" class="mid small">3 ms</text>
+    <rect x="200" y="24" width="410" height="30" rx="3" class="ghost"/><text x="405" y="44" class="mid small t-faint">waits for the refresh</text>
+    <text x="16" y="86" class="small">renderer 2</text>
+    <rect x="110" y="66" width="270" height="30" rx="3" class="gpu"/><text x="245" y="86" class="mid small">9 ms</text>
+    <rect x="380" y="66" width="230" height="30" rx="3" class="ghost"/><text x="495" y="86" class="mid small t-faint">waits</text>
+    <text x="16" y="128" class="small">renderer 3</text>
+    <rect x="110" y="108" width="450" height="30" rx="3" class="gpu"/><text x="335" y="128" class="mid small">15 ms</text>
+    <rect x="560" y="108" width="50" height="30" rx="3" class="ghost"/>
+    <line x1="610" y1="12" x2="610" y2="146" class="arrow hot thick"/>
+    <text x="610" y="162" class="mid small t-hot">refresh, 16.7 ms</text>
+    <text x="630" y="44" class="t-bad">60 fps</text>
+    <text x="630" y="86" class="t-bad">60 fps</text>
+    <text x="630" y="128" class="t-bad">60 fps</text>
+  </svg>
+  <figcaption>A display hides everything below its refresh time. To measure, draw with vsync off, or with no window at all (<a href="headless-readback.html">headless</a>).</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">time per frame = the largest of ( CPU work, GPU work, refresh time )</p>
+  <dl>
+    <dt>refresh time</dt><dd>16.7 ms at 60 Hz with vsync; 0 with no display. The rule needs enough images in the swapchain: with only two, a frame that is a little late waits for one more whole refresh (<a href="swapchain.html#example">the example there</a>).</dd>
+  </dl>
+</div>
+
+<div class="legend">
+  <span><i class="cpu"></i>CPU</span>
+  <span><i class="gpu"></i>GPU</span>
+  <span><i class="hot"></i>a frame is done, or shown</span>
+</div>
+
+<figure class="lab" data-lab="frame-time" data-title="What sets the frame's time?">
+  <figcaption>The dashed lines are the display's refreshes. The start values, 4 ms and 9 ms at 60 Hz, are the ones of the <a href="#example">worked example</a>.</figcaption>
+</figure>
+
+<h2 id="wall-time"><span class="n">3</span>Which clock: the whole run, or the engine's own timers</h2>
+
+<p>An engine can time its own GPU work with <a href="gpu-timing.html#timestamps">timestamps</a>. Inside one engine that works well. But where does the timer start, and where does it stop? Each engine decides that for itself:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="One GPU frame with five parts: uploads, shadows, scene, post effects, and the last copy. The timer of engine X covers shadows, scene and post effects. The timer of engine Y covers only the scene and post effects. The wall time from one frame's end to the next covers everything.">
+    <text x="20" y="22" class="title t-gpu">One frame on the GPU</text>
+    <rect x="120" y="34" width="70"  height="36" rx="3" class="gpu"/><text x="155" y="56" class="mid small">uploads</text>
+    <rect x="192" y="34" width="138" height="36" rx="3" class="gpu"/><text x="261" y="56" class="mid small">shadows</text>
+    <rect x="332" y="34" width="218" height="36" rx="3" class="gpu"/><text x="441" y="56" class="mid small">scene</text>
+    <rect x="552" y="34" width="98"  height="36" rx="3" class="gpu"/><text x="601" y="56" class="mid small">post effects</text>
+    <rect x="652" y="34" width="68"  height="36" rx="3" class="gpu"/><text x="686" y="56" class="mid small">last copy</text>
+    <text x="20" y="100" class="small">engine X's timer</text>
+    <line x1="192" y1="96" x2="650" y2="96" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+    <text x="20" y="136" class="small">engine Y's timer</text>
+    <line x1="332" y1="132" x2="650" y2="132" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+    <text x="20" y="172" class="small">the wall time</text>
+    <line x1="120" y1="168" x2="720" y2="168" class="arrow ok thick" marker-start="url(#ah-ok)" marker-end="url(#ah-ok)"/>
+    <text x="420" y="200" class="mid small">Y's number is smaller for the same work, because its timer leaves the shadows out.</text>
+  </svg>
+  <figcaption>Use an engine's own timers to compare <b>two versions of that engine</b>, or to see which pass is slow. Never put the timers of two engines in one table.</figcaption>
+</figure>
+
+<p>What two engines do share is the clock on the wall. <b>Wall time</b> is the real time that passes, with everything in it. Time a long run from outside, and divide:</p>
+
+<ol class="flow">
+  <li><b>Warm up</b><span>draw some hundred frames, and do not count them</span></li>
+  <li><b>Start</b><span>wait until the GPU is done, then read the clock</span></li>
+  <li class="gpu"><b>Draw N frames</b><span>as fast as possible; the next one is always ready</span></li>
+  <li><b>Stop</b><span>wait until the GPU is done, then read the clock again</span></li>
+  <li><b>Divide</b><span>time / N</span></li>
+</ol>
+
+<div class="formula">
+  <p class="eq">time per frame = ( <var>stop</var> − <var>start</var> ) / <var>N</var></p>
+  <dl>
+    <dt><var>N</var></dt><dd>the frames counted. Example: 1,000 frames in 2.0 seconds are 2.0 ms per frame.</dd>
+  </dl>
+</div>
+
+<div class="callout warn">
+  <strong>Two conditions</strong>
+  <p>There is <b>no display</b> to wait for, and <b>the GPU is always busy</b>. If the GPU has gaps, you measured the CPU (section 2). That is a true number too, but say which side it is, and measure the CPU's own work next to it.</p>
+</div>
+
+<h2 id="noise"><span class="n">4</span>Noise: the same program, another number</h2>
+
+<p>Run the same program twice, and you get two numbers. The picture shows a long run of one program that does the same work in every frame. Four things move its time:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Frame time over a long run. At the start a few very slow frames, marked 1. Then a flat part. Then the line rises slowly, marked 2, because the machine gets hot. A short bump, marked 3, comes from another program. At the end the line jumps between two levels, marked 4, when the CPU part moves to slower cores.">
+    <line x1="50" y1="190" x2="740" y2="190" class="arrow" marker-end="url(#ah)"/>
+    <line x1="50" y1="190" x2="50" y2="16" class="arrow" marker-end="url(#ah)"/>
+    <text x="58" y="22" class="small">time of a frame</text>
+    <text x="736" y="210" class="end small">time of the run →</text>
+    <rect x="52" y="34" width="84" height="155" class="zone"/>
+    <path d="M56,60L62,44L68,120L74,70L80,136L90,128L100,142L120,140L160,142L200,139L240,141L280,138L320,132L360,126L400,121L440,118L460,117L464,72L484,70L488,116L540,115L580,115L584,86L650,84L654,115L720,114" class="arrow gpu thick"/>
+    <circle cx="94" cy="56" r="10" class="badge"/><text x="94" y="60" class="badge-n">1</text>
+    <circle cx="340" cy="104" r="10" class="badge"/><text x="340" y="108" class="badge-n">2</text>
+    <circle cx="474" cy="50" r="10" class="badge"/><text x="474" y="54" class="badge-n">3</text>
+    <circle cx="617" cy="62" r="10" class="badge"/><text x="617" y="66" class="badge-n">4</text>
+    <text x="94" y="208" class="mid small">warm-up</text>
+    <text x="340" y="160" class="mid small">heat</text>
+    <text x="474" y="160" class="mid small">another program</text>
+    <text x="617" y="160" class="mid small">slower CPU cores</text>
+  </svg>
+  <figcaption>The shape is typical; the heights are not to scale. In every part of this line the program does the same work.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>What happens</th><th>What to do</th></tr>
+  <tr><td>1</td><td><b>Warm-up.</b> The first frames load data and compile shaders. The very first start also fills the caches on the disk.</td><td>Leave the first frames out. Run once before you measure.</td></tr>
+  <tr><td>2</td><td><b>Heat.</b> A hot chip lowers its clock to cool down, so later runs are slower.</td><td>Run the versions in turns. Plug a laptop in.</td></tr>
+  <tr><td>3</td><td><b>Other programs</b> take CPU or GPU time.</td><td>Close them. Run one engine at a time. Take medians.</td></tr>
+  <tr><td>4</td><td><b>Fast and slow CPU cores.</b> Many chips have both, and the system may move a program between them.</td><td>Do not trust one CPU time. Count the program's instructions, if the system can.</td></tr>
+</table>
+</div>
+
+<p>You cannot remove all of it. So plan the runs in a way that spreads the noise over both versions. The picture shows why the order matters:</p>
+
+<div class="legend">
+  <span><i class="box"></i>a run of A</span>
+  <span><i class="hot"></i>a run of B</span>
+</div>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Three runs of A, then three runs of B. The machine gets hotter the whole time, so all runs of B are in the hot part.">
+      <path d="M16,124C80,70 180,46 304,38V124Z" class="light o-50"/>
+      <text x="20" y="30" class="small">heat</text>
+      <rect x="20"  y="86" width="40" height="28" rx="3" class="box"/><text x="40"  y="105" class="mid small">A</text>
+      <rect x="68"  y="86" width="40" height="28" rx="3" class="box"/><text x="88"  y="105" class="mid small">A</text>
+      <rect x="116" y="86" width="40" height="28" rx="3" class="box"/><text x="136" y="105" class="mid small">A</text>
+      <rect x="164" y="86" width="40" height="28" rx="3" class="accent"/><text x="184" y="105" class="mid small">B</text>
+      <rect x="212" y="86" width="40" height="28" rx="3" class="accent"/><text x="232" y="105" class="mid small">B</text>
+      <rect x="260" y="86" width="40" height="28" rx="3" class="accent"/><text x="280" y="105" class="mid small">B</text>
+    </svg>
+    <h4>All A, then all B</h4>
+    <p>B gets the hot machine. Its number is worse, although its code is not.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Three rounds: A B, then B A, then A B. Both versions have runs in the cool part and in the hot part.">
+      <path d="M16,124C80,70 180,46 304,38V124Z" class="light o-50"/>
+      <text x="20" y="30" class="small">heat</text>
+      <rect x="20"  y="86" width="40" height="28" rx="3" class="box"/><text x="40"  y="105" class="mid small">A</text>
+      <rect x="62"  y="86" width="40" height="28" rx="3" class="accent"/><text x="82"  y="105" class="mid small">B</text>
+      <rect x="118" y="86" width="40" height="28" rx="3" class="accent"/><text x="138" y="105" class="mid small">B</text>
+      <rect x="160" y="86" width="40" height="28" rx="3" class="box"/><text x="180" y="105" class="mid small">A</text>
+      <rect x="216" y="86" width="40" height="28" rx="3" class="box"/><text x="236" y="105" class="mid small">A</text>
+      <rect x="258" y="86" width="40" height="28" rx="3" class="accent"/><text x="278" y="105" class="mid small">B</text>
+      <text x="61" y="134" class="mid small">round 1</text><text x="159" y="134" class="mid small">round 2</text><text x="257" y="134" class="mid small">round 3</text>
+    </svg>
+    <h4>In turns, another one first each round</h4>
+    <p>Each round holds both versions, so the heat falls on both nearly alike.</p>
+  </div>
+</div>
+
+<p>Then take the <b>median</b> of each version: sort its runs and take the one in the middle. One very slow run moves a mean (the sum divided by the count), but not a median. <a href="gpu-timing.html#compare">Comparing two builds</a> goes through these rules one by one.</p>
+
+<p>How often would a careless plan name the wrong winner? The lab runs 400 benchmarks of two versions to find out. In all of them, B is really 2 % faster.</p>
+
+<figure class="lab" data-lab="who-wins" data-title="Who wins?">
+  <figcaption>A model of a machine: heat adds up to 10 % and levels off, each run has about 1 % of noise, and one run of ten is 25 % slower because of another program. Benchmark 1, with the start settings, is the one in the <a href="#example">worked example</a>.</figcaption>
+</figure>
+
+<p>Last, compare the difference with the <b>spread</b>: how far apart the runs of one version are.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 110" role="img" aria-label="The runs of A and of B are spread wide, and the two groups overlap. The gap between their medians is smaller than the spread.">
+      <text x="14" y="38" class="small">A</text><text x="14" y="74" class="small">B</text>
+      <line x1="34" y1="92" x2="306" y2="92" class="arrow" marker-end="url(#ah)"/><text x="306" y="106" class="end small">ms</text>
+      <circle cx="70" cy="34" r="6" class="box"/><circle cx="110" cy="34" r="6" class="box"/><circle cx="150" cy="34" r="6" class="box"/><circle cx="196" cy="34" r="6" class="box"/><circle cx="240" cy="34" r="6" class="box"/>
+      <circle cx="92" cy="70" r="6" class="accent"/><circle cx="130" cy="70" r="6" class="accent"/><circle cx="172" cy="70" r="6" class="accent"/><circle cx="214" cy="70" r="6" class="accent"/><circle cx="262" cy="70" r="6" class="accent"/>
+      <path d="M150,14V86M172,14V86" class="dashed"/>
+    </svg>
+    <h4>The gap is inside the spread</h4>
+    <p>You may not say who is faster. Run more rounds, or say "no difference found".</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 110" role="img" aria-label="The runs of A are close together, and so are the runs of B. The gap between the groups is much larger than either spread.">
+      <text x="14" y="38" class="small">A</text><text x="14" y="74" class="small">B</text>
+      <line x1="34" y1="92" x2="306" y2="92" class="arrow" marker-end="url(#ah)"/><text x="306" y="106" class="end small">ms</text>
+      <circle cx="76" cy="34" r="6" class="box"/><circle cx="84" cy="34" r="6" class="box"/><circle cx="92" cy="34" r="6" class="box"/><circle cx="99" cy="34" r="6" class="box"/><circle cx="108" cy="34" r="6" class="box"/>
+      <circle cx="226" cy="70" r="6" class="accent"/><circle cx="235" cy="70" r="6" class="accent"/><circle cx="242" cy="70" r="6" class="accent"/><circle cx="250" cy="70" r="6" class="accent"/><circle cx="259" cy="70" r="6" class="accent"/>
+      <path d="M92,14V86M242,14V86" class="dashed"/>
+    </svg>
+    <h4>The gap is much larger than the spread</h4>
+    <p>The order of the two is safe, on this machine and for this scene.</p>
+  </div>
+</div>
+
+<p>A good setup makes the spread small. In a real comparison of three engines, with the GPU always busy and five runs in turns, the runs of two engines agreed within 1.5 %, and those of the third within 3.4 %. Two of these engines took 1.07 and 1.15 ms. That is a gap of 7 %, so it is more than noise.</p>
+
+<h2 id="equal-work"><span class="n">5</span>Equal work, and how to check it</h2>
+
+<p>Good timing is only half of a comparison. The other half: both engines must do the <b>same work</b>. Here are two frames that give the same picture:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 178" role="img" aria-label="The GPU work of one frame in two engines. Engine A draws four shadow maps and then the scene with 8x texture filtering. Engine C reuses the shadow maps of an earlier frame and draws the scene with 1x filtering. Both give the same picture, but C's frame is much shorter.">
+    <text x="16" y="50" class="title">Engine A</text>
+    <rect x="110" y="28" width="50" height="34" rx="3" class="mem"/><text x="135" y="49" class="mid small">map 1</text>
+    <rect x="162" y="28" width="50" height="34" rx="3" class="mem"/><text x="187" y="49" class="mid small">map 2</text>
+    <rect x="214" y="28" width="50" height="34" rx="3" class="mem"/><text x="239" y="49" class="mid small">map 3</text>
+    <rect x="266" y="28" width="50" height="34" rx="3" class="mem"/><text x="291" y="49" class="mid small">map 4</text>
+    <rect x="318" y="28" width="210" height="34" rx="3" class="gpu"/><text x="423" y="49" class="mid small">scene, 8x texture filtering</text>
+    <text x="16" y="120" class="title">Engine C</text>
+    <rect x="110" y="98" width="206" height="34" rx="3" class="ghost"/><text x="213" y="119" class="mid small t-faint">the maps of an earlier frame</text>
+    <rect x="318" y="98" width="150" height="34" rx="3" class="gpu"/><text x="393" y="119" class="mid small">scene, 1x filtering</text>
+    <line x1="528" y1="45" x2="596" y2="72" class="arrow" marker-end="url(#ah)"/>
+    <line x1="468" y1="115" x2="596" y2="92" class="arrow" marker-end="url(#ah)"/>
+    <rect x="600" y="40" width="140" height="84" rx="4" class="paper"/>
+    <polygon points="606,118 734,118 712,88 628,88" class="lit"/>
+    <polygon points="668,112 704,112 694,96 664,96" class="shade"/>
+    <rect x="640" y="66" width="28" height="42" class="solid"/>
+    <text x="670" y="144" class="mid small">the same picture</text>
+    <text x="110" y="166" class="small">When the light and the objects stand still, an old shadow map is as good as a new one, and nobody sees it.</text>
+  </svg>
+  <figcaption>A <a href="shadow-mapping.html">shadow map</a> is the scene's depth drawn from the light. <b>Texture filtering</b> of 8x (anisotropic) reads up to eight places of a texture along a slanted surface, so floors stay sharp and cost more.</figcaption>
+</figure>
+
+<p>This is a real case: three engines, the same hall, 1920 × 1080. Engine C reused its shadow maps in most frames, and only engine A filtered its textures at 8x. The pictures looked alike, so nobody saw it. Then all three got the same settings:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 232" role="img" aria-label="Bars of the time per frame. First: A 2.66, B 0.93, C 0.70 ms. With equal work: A 2.66, B 1.07, C 1.15 ms. B and C change places.">
+    <text x="20" y="22" class="title t-bad">Before: not the same work</text>
+    <text x="20" y="52" class="small">A</text><rect x="40" y="36" width="266" height="24" class="box"/><text x="314" y="53" class="small">2.66 ms</text>
+    <text x="20" y="84" class="small">B</text><rect x="40" y="68" width="93" height="24" class="box"/><text x="141" y="85" class="small">0.93 ms</text>
+    <text x="20" y="116" class="small">C</text><rect x="40" y="100" width="70" height="24" class="accent"/><text x="118" y="117" class="small">0.70 ms</text>
+    <text x="20" y="152" class="small">C is first. A takes 3.8 times as long as C.</text>
+    <line x1="380" y1="10" x2="380" y2="164" class="dashed"/>
+    <text x="410" y="22" class="title t-ok">After: the same work</text>
+    <text x="410" y="52" class="small">A</text><rect x="430" y="36" width="266" height="24" class="box"/><text x="704" y="53" class="small">2.66 ms</text>
+    <text x="410" y="84" class="small">B</text><rect x="430" y="68" width="107" height="24" class="accent"/><text x="545" y="85" class="small">1.07 ms</text>
+    <text x="410" y="116" class="small">C</text><rect x="430" y="100" width="115" height="24" class="box"/><text x="553" y="117" class="small">1.15 ms</text>
+    <text x="410" y="152" class="small">B is first. A takes 2.5 times as long as B.</text>
+    <text x="380" y="190" class="mid small">Two settings changed the winner, and C's time by 64 %.</text>
+    <text x="380" y="210" class="mid small">No amount of careful timing would have found that.</text>
+  </svg>
+  <figcaption>The orange bar is the fastest. A is still the slowest, so now it is worth asking why (section 6).</figcaption>
+</figure>
+
+<h3>What must be the same</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>The same…</th><th>Because</th></tr>
+  <tr><td>model and textures</td><td>A converted file can lose objects, materials or texture sizes.</td></tr>
+  <tr><td>camera path and frame count</td><td>Each view has another cost. Move by the frame's number, not by the clock.</td></tr>
+  <tr><td>resolution</td><td>Pixels cost time. A window on a high-density screen can have four times the pixels you asked for.</td></tr>
+  <tr><td>texture filtering</td><td>Engines have different defaults.</td></tr>
+  <tr><td>shadow maps</td><td>How many, how large, and whether they are drawn in every frame.</td></tr>
+  <tr><td>lights, anti-aliasing and post effects</td><td>Turn off what one of the engines does not have.</td></tr>
+  <tr><td>kind of build</td><td>Release builds, with no validation or debug checks.</td></tr>
+</table>
+</div>
+
+<h3>Compare the pictures, then count the work</h3>
+
+<p>Save the same frame from each engine, and compare the pictures. This finds mistakes that no time shows. In one benchmark, an engine's sky light was multiplied twice, by a setting in the test program. Its picture was too dark, but its time changed by less than 1 % when that was repaired.</p>
+
+<p>The check works in one direction only:</p>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 130" role="img" aria-label="Two pictures that differ, one bright and one dark. An arrow leads to: something is not equal.">
+      <rect x="14" y="20" width="76" height="60" class="lit"/><rect x="42" y="40" width="20" height="30" class="solid"/>
+      <text x="107" y="56" class="mid title">≠</text>
+      <rect x="124" y="20" width="76" height="60" class="shade"/><rect x="152" y="40" width="20" height="30" class="solid"/>
+      <line x1="206" y1="50" x2="232" y2="50" class="arrow" marker-end="url(#ah)"/>
+      <text x="238" y="46" class="small t-ok">something</text><text x="238" y="62" class="small t-ok">is not equal</text>
+      <text x="160" y="112" class="mid small">look for the setting, and repair it</text>
+    </svg>
+    <h4>The pictures differ</h4>
+    <p>A sure sign that the settings differ, or that one engine has a mistake.</p>
+  </div>
+  <div class="bad">
+    <svg viewBox="0 0 320 130" role="img" aria-label="Two pictures that are the same. An arrow leads to a question mark: the work may still differ.">
+      <rect x="14" y="20" width="76" height="60" class="lit"/><rect x="42" y="40" width="20" height="30" class="solid"/>
+      <text x="107" y="56" class="mid title">=</text>
+      <rect x="124" y="20" width="76" height="60" class="lit"/><rect x="152" y="40" width="20" height="30" class="solid"/>
+      <line x1="206" y1="50" x2="232" y2="50" class="arrow" marker-end="url(#ah)"/>
+      <text x="238" y="46" class="small t-bad">equal work?</text><text x="238" y="62" class="small t-bad">not proven</text>
+      <text x="160" y="112" class="mid small">count passes, draws and triangles too</text>
+    </svg>
+    <h4>The pictures are equal</h4>
+    <p>The work can still differ. Count each engine's passes, draws and triangles per frame, for example in a GPU capture tool.</p>
+  </div>
+</div>
+
+<h2 id="cause"><span class="n">6</span>Find the cause: take one thing away</h2>
+
+<p>A total time says <i>that</i> an engine is slow, not <i>why</i>. To find out, take <b>one</b> thing away, in every engine, and measure again. Here the three engines draw the hall with shadows and without. Engine A has its occlusion culling off (the test that skips hidden objects), so that this cost is not in the picture:</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>without shadows</span>
+  <span><i class="mem"></i>what the shadows add</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 166" role="img" aria-label="Stacked bars. Engine A: 0.84 ms without shadows, plus 0.89 for the shadows, 1.73 in all. Engine B: 0.68 plus 0.39, 1.07. Engine C: 0.69 plus 0.46, 1.15.">
+    <text x="20" y="42" class="small">A</text>
+    <rect x="44" y="22" width="252" height="30" class="gpu"/><text x="170" y="42" class="mid small">0.84</text>
+    <rect x="296" y="22" width="267" height="30" class="mem"/><text x="429" y="42" class="mid small">+ 0.89</text>
+    <text x="573" y="42">1.73 ms</text>
+    <text x="20" y="86" class="small">B</text>
+    <rect x="44" y="66" width="204" height="30" class="gpu"/><text x="146" y="86" class="mid small">0.68</text>
+    <rect x="248" y="66" width="117" height="30" class="mem"/><text x="306" y="86" class="mid small">+ 0.39</text>
+    <text x="375" y="86">1.07 ms</text>
+    <text x="20" y="130" class="small">C</text>
+    <rect x="44" y="110" width="207" height="30" class="gpu"/><text x="147" y="130" class="mid small">0.69</text>
+    <rect x="251" y="110" width="138" height="30" class="mem"/><text x="320" y="130" class="mid small">+ 0.46</text>
+    <text x="399" y="130">1.15 ms</text>
+    <text x="480" y="106" class="small">A's shadows cost about twice as much</text>
+    <text x="480" y="122" class="small">as the others'. Look there first.</text>
+  </svg>
+  <figcaption>The difference between two runs is the cost of the part you took away. It is not exact: a GPU can overlap two parts, so their costs do not always add up to the total.</figcaption>
+</figure>
+
+<p>Repeat it inside the slow engine. Each step takes one more thing away from engine A's frame:</p>
+
+<div class="stats">
+  <div><b>2.66 ms</b><span>engine A, everything on</span></div>
+  <div><b>1.73 ms</b><span>no occlusion culling: in a scene with few objects it costs more than it saves</span><small>−0.93</small></div>
+  <div><b>0.84 ms</b><span>no shadows</span><small>−0.89</small></div>
+  <div><b>0.71 ms</b><span>a shader without the features this scene does not use</span><small>−0.13</small></div>
+</div>
+
+<div class="callout">
+  <strong>Take it really away</strong>
+  <p>In the last step, the same shader features were also switched off with a flag, while the shader runs. That gave only about a fifth of the gain. The unused code was still in the shader, and it still cost time. So remove the code for the test; do not only skip it.</p>
+</div>
+
+<h3>What the number does not tell</h3>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="One machine is measured; three others have question marks.">
+      <rect x="20" y="30" width="44" height="36" rx="4" class="ok"/><text x="42" y="53" class="mid small">M</text>
+      <rect x="76" y="30" width="44" height="36" rx="4" class="ghost"/><text x="98" y="53" class="mid">?</text>
+      <rect x="132" y="30" width="44" height="36" rx="4" class="ghost"/><text x="154" y="53" class="mid">?</text>
+      <rect x="188" y="30" width="44" height="36" rx="4" class="ghost"/><text x="210" y="53" class="mid">?</text>
+      <text x="42" y="88" class="mid small">measured</text><text x="154" y="88" class="mid small">not measured</text>
+    </svg>
+    <h4>Another machine</h4>
+    <p>Another GPU, or a new driver, can change the order.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="Two lines of time against scene size cross each other: one engine is faster in small scenes, the other in large ones.">
+      <line x1="24" y1="92" x2="226" y2="92" class="arrow" marker-end="url(#ah)"/>
+      <line x1="24" y1="92" x2="24" y2="12" class="arrow" marker-end="url(#ah)"/>
+      <path d="M28,60L216,44" class="arrow cpu thick"/>
+      <path d="M28,80L216,20" class="arrow hot thick"/>
+      <text x="226" y="108" class="end small">more objects</text>
+      <text x="32" y="20" class="small">ms</text>
+    </svg>
+    <h4>Another scene</h4>
+    <p>Lines can cross: one engine wins with few objects, the other with many. Measure several sizes.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="A line of equal frames with one frame that is much taller.">
+      <line x1="16" y1="92" x2="226" y2="92" class="arrow"/>
+      <path d="M24,92V70M40,92V71M56,92V70M72,92V69M88,92V70M104,92V71M136,92V70M152,92V69M168,92V70M184,92V71M200,92V70M216,92V70" class="arrow gpu thick"/>
+      <path d="M120,92V18" class="arrow bad thick"/>
+      <text x="130" y="28" class="small t-bad">a stutter</text>
+    </svg>
+    <h4>A single slow frame</h4>
+    <p>A mean or a median hides it, but a player sees it. Report the slowest frames too.</p>
+  </div>
+</div>
+
+<div class="callout rule">
+  <strong>Write this next to every number</strong>
+  <p>The machine and its GPU, the system and driver, each engine's version and backend, the scene, the resolution, the settings, the number of rounds and their spread, and the date.</p>
+</div>
+
+<h2 id="example"><span class="n">7</span>Worked example: two measurements by hand</h2>
+
+<h3>One frame</h3>
+
+<p>These are the start values of <a href="#bound">the first lab</a>: the CPU needs 4 ms, the GPU 9 ms, and the display runs at 60 Hz. You make the GPU work twice as fast, and then faster still.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>CPU</th><th>GPU</th><th>With vsync, 60 Hz</th><th>No display</th><th>What sets it (no display)</th></tr>
+  <tr><td>4 ms</td><td>9 ms</td><td>16.7 ms, 60 fps</td><td><b>9.0 ms</b>, 111 fps</td><td>the GPU</td></tr>
+  <tr><td>4 ms</td><td>4.5 ms</td><td>16.7 ms, 60 fps</td><td><b>4.5 ms</b>, 222 fps</td><td>the GPU</td></tr>
+  <tr><td>4 ms</td><td>3 ms</td><td>16.7 ms, 60 fps</td><td><b>4.0 ms</b>, 250 fps</td><td>the CPU</td></tr>
+</table>
+</div>
+
+<p>With vsync, nothing happens at all. Without it, the first step saves 4.5 ms, just what the GPU saved. The second step saves 1.5 ms of GPU work, but only 0.5 ms of the frame: from there on, the CPU is the slower side.</p>
+
+<h3>Six runs</h3>
+
+<p>This is benchmark 1 of <a href="#noise">the second lab</a>. A really takes 2.00 ms, and B 1.96 ms, so B is 2 % faster. The machine gets hotter with each run. The six runs, in the order they ran:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 160" role="img" aria-label="Six runs in time order: A 2.006, A 2.017, A 2.036, B 2.012, B 2.017, B 2.071 ms.">
+      <path d="M44,104H310M44,64H310M44,24H310" class="grid"/>
+      <text x="38" y="108" class="end small">2.00</text><text x="38" y="68" class="end small">2.04</text><text x="38" y="28" class="end small">2.08</text>
+      <circle cx="66"  cy="98" r="6" class="box"/><circle cx="112" cy="87" r="6" class="box"/><circle cx="158" cy="68" r="6" class="box"/>
+      <circle cx="204" cy="92" r="6" class="accent"/><circle cx="250" cy="87" r="6" class="accent"/><circle cx="296" cy="33" r="6" class="accent"/>
+      <text x="66" y="150" class="mid small">A</text><text x="112" y="150" class="mid small">A</text><text x="158" y="150" class="mid small">A</text><text x="204" y="150" class="mid small">B</text><text x="250" y="150" class="mid small">B</text><text x="296" y="150" class="mid small">B</text>
+    </svg>
+    <h4>All A, then all B</h4>
+    <p>A: 2.006, 2.017, 2.036. Mean 2.020.<br>B: 2.012, 2.017, 2.071. Mean 2.033.</p>
+    <p><b>"B is 0.7 % slower."</b> Wrong.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 160" role="img" aria-label="Six runs in time order: A 2.006, B 1.974, B 1.983, A 2.056, A 2.071, B 2.071 ms.">
+      <path d="M44,104H310M44,64H310M44,24H310" class="grid"/>
+      <text x="38" y="108" class="end small">2.00</text><text x="38" y="68" class="end small">2.04</text><text x="38" y="28" class="end small">2.08</text>
+      <circle cx="66"  cy="98" r="6" class="box"/><circle cx="112" cy="130" r="6" class="accent"/><circle cx="158" cy="121" r="6" class="accent"/>
+      <circle cx="204" cy="48" r="6" class="box"/><circle cx="250" cy="33" r="6" class="box"/><circle cx="296" cy="33" r="6" class="accent"/>
+      <text x="66" y="150" class="mid small">A</text><text x="112" y="150" class="mid small">B</text><text x="158" y="150" class="mid small">B</text><text x="204" y="150" class="mid small">A</text><text x="250" y="150" class="mid small">A</text><text x="296" y="150" class="mid small">B</text>
+    </svg>
+    <h4>In turns</h4>
+    <p>A: 2.006, 2.056, 2.071. Mean 2.044.<br>B: 1.974, 1.983, 2.071. Mean 2.009.</p>
+    <p><b>"B is 1.7 % faster."</b> Close to the truth.</p>
+  </div>
+</div>
+
+<p>Where does the mistake come from? In the first plan, the heat adds 0, 1.2 and 2.2 % to A's runs, but 3.1, 3.9 and 4.6 % to B's. On average B carries 2.8 % more heat than A, and that is more than the 2 % it wins. In the second plan, A's runs carry 0, 3.1 and 3.9 %, and B's 1.2, 2.2 and 4.6 %: nearly the same.</p>
+
+<p>But is "1.7 % faster" safe now? No. A's three runs lie 3.2 % apart, and that is more than the gap. Three rounds are too few here. In the lab, nine rounds in turns with the median name the wrong winner in 3.5 % of the benchmarks.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<p>Most of these are real cases. In each, the program still prints a number that looks like a result.</p>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An empty picture next to a very short bar.">
+      <rect x="16" y="16" width="110" height="74" class="paper"/>
+      <text x="71" y="58" class="mid small t-faint">nothing here</text>
+      <rect x="146" y="30" width="80" height="16" class="box"/><text x="146" y="62" class="small">others</text>
+      <rect x="146" y="72" width="6" height="16" class="bad"/><text x="146" y="104" class="small t-bad">"so fast!"</text>
+    </svg>
+    <h4>Much too fast</h4>
+    <p>The engine draws nothing. In one run with 64 copies of a hall, an engine looked extremely fast; an error was in its log.</p>
+    <p class="cost"><b>Fix:</b> save a picture of every run, and stop when the log has an error.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three bars of the same length, all ending at the 16.7 ms line.">
+      <rect x="20" y="22" width="160" height="18" class="gpu"/><rect x="20" y="50" width="160" height="18" class="gpu"/><rect x="20" y="78" width="160" height="18" class="gpu"/>
+      <line x1="181" y1="12" x2="181" y2="104" class="arrow hot thick"/>
+      <text x="181" y="122" class="mid small t-hot">16.7 ms</text>
+    </svg>
+    <h4>All engines are equal</h4>
+    <p>Every one takes 16.7 ms, or 8.3 on a 120 Hz screen. You measured the display.</p>
+    <p class="cost"><b>Fix:</b> vsync off, or no window (section 2).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three programs share one GPU. A frame takes 82 ms in place of 30.">
+      <rect x="16" y="22" width="76" height="22" class="ok"/><text x="100" y="38" class="small">30 ms, alone</text>
+      <rect x="16" y="60" width="208" height="22" class="bad"/><text x="120" y="76" class="mid small">82 ms</text>
+      <text x="16" y="104" class="small">three heavy pages open at once</text>
+    </svg>
+    <h4>Two tests at the same time</h4>
+    <p>They share the GPU. Three heavy pages open in one browser made a frame take 82 ms in place of 30.</p>
+    <p class="cost"><b>Fix:</b> one engine at a time, and nothing else open.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same block of instructions takes 0.30 ms on a fast core and 1.5 ms on a slow core.">
+      <text x="16" y="24" class="small">fast core</text>
+      <rect x="16" y="30" width="40" height="20" class="cpu"/><text x="64" y="45" class="small">0.30 ms</text>
+      <text x="16" y="76" class="small">slow core, the same instructions</text>
+      <rect x="16" y="82" width="200" height="20" class="cpu"/><text x="116" y="97" class="mid small">1.5 ms</text>
+    </svg>
+    <h4>CPU work is five times larger</h4>
+    <p>The system moved the program to the slow cores. The code did not change.</p>
+    <p class="cost"><b>Fix:</b> compare the number of instructions, not the CPU time.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Runs in time order. The line of times rises, so the second version, measured later, has the higher values.">
+      <line x1="20" y1="110" x2="226" y2="110" class="arrow" marker-end="url(#ah)"/>
+      <circle cx="40" cy="90" r="6" class="box"/><circle cx="70" cy="74" r="6" class="box"/><circle cx="100" cy="62" r="6" class="box"/>
+      <circle cx="136" cy="54" r="6" class="accent"/><circle cx="166" cy="46" r="6" class="accent"/><circle cx="196" cy="42" r="6" class="accent"/>
+      <text x="70" y="28" class="mid small">A first</text><text x="166" y="28" class="mid small t-hot">then B</text>
+    </svg>
+    <h4>The second one always loses</h4>
+    <p>Swap the order, and the other one loses. The machine gets hotter while you measure.</p>
+    <p class="cost"><b>Fix:</b> run in turns (section 4).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A stopwatch is itself part of the frame: a bar with the work, and a second part that is the measuring.">
+      <text x="16" y="30" class="small">without timers</text>
+      <rect x="16" y="36" width="40" height="20" class="cpu"/>
+      <text x="16" y="80" class="small">with timers</text>
+      <rect x="16" y="86" width="40" height="20" class="cpu"/><rect x="56" y="86" width="150" height="20" class="bad"/><text x="131" y="101" class="mid small">the measuring</text>
+    </svg>
+    <h4>The measuring takes the time</h4>
+    <p>Timers, debug checks and screen captures cost time too, and not the same in each engine.</p>
+    <p class="cost"><b>Fix:</b> measure once with them and once without. Compare engines without.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>One change takes engine X from 1000 to 1100 fps. Another takes engine Y from 60 to 66 fps. Which change saved more time per frame?</summary>
+  <p>Y's. X goes from 1.00 to 0.91 ms and saves 0.09 ms. Y goes from 16.7 to 15.2 ms and saves 1.5 ms, about 17 times as much. Both are 10 % faster, so percent hides it too: always give the milliseconds.</p>
+</details>
+
+<details class="quiz">
+  <summary>You make the CPU code twice as fast. The wall time of a run, with no display, does not change. Was the work for nothing?</summary>
+  <p>No. The run is GPU bound: the CPU only waits longer now. The wall time cannot show the change, so measure the CPU's own work. The free CPU time is there for the game's logic, and it saves power. On a machine with a faster GPU, or in a scene with more objects, the CPU may be the slower side, and then the frame gets faster too.</p>
+</details>
+
+<details class="quiz">
+  <summary>Engine X takes 2.00 ms and engine Y 2.06. The pictures are equal. The runs of each engine lie 4 % apart. A friend writes "X is 3 % faster". Name two things to do before that.</summary>
+  <p>First, the gap (3 %) is smaller than the spread (4 %), so it can be noise. Run more rounds, in turns, on a quiet machine. Second, equal pictures do not prove equal work. Count the passes, draws and triangles of both, and compare the settings. One reused shadow map can be worth much more than 3 %.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>RASM asks two questions, with two tools. "Is this change slower than <samp>main</samp>?" is the job of <code>tools/perf_compare.py</code>, which every change to the renderer runs. "Is RASM slower than another engine?" is the job of a benchmark of its own, outside this repository, with wall times and one small program per engine.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>revisions and builds</span>
+  <span><i class="hot"></i>head, the change</span>
+  <span><i class="gpu"></i>runs</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="perf_compare.py takes three revisions: base, head and a fixed reference. Each is checked out and built in Release. Twelve rounds run each example on each build, and each round starts with another build. A run's value is the median of its frames 200 to 1000, a build's value the median of its runs with their middle half. Head is flagged as a regression when it is slower than base by more than the larger of 1 percent and base's middle half, and as drift by the same rule against the reference.">
+    <text x="20" y="20" class="title">1. Three revisions, built in Release</text>
+    <rect x="20" y="30" width="150" height="44" rx="6" class="cpu"/><text x="95" y="49" class="mid title">base</text><text x="95" y="66" class="mid small">main</text>
+    <rect x="20" y="84" width="150" height="44" rx="6" class="accent"/><text x="95" y="103" class="mid title">head</text><text x="95" y="120" class="mid small">the change</text>
+    <rect x="20" y="138" width="150" height="44" rx="6" class="ghost"/><text x="95" y="157" class="mid title">reference</text><text x="95" y="174" class="mid small">never changes</text>
+    <line x1="170" y1="106" x2="288" y2="106" class="arrow" marker-end="url(#ah)"/>
+
+    <text x="290" y="20" class="title">2. 12 rounds, in turns</text>
+    <text x="290" y="56" class="small">round 1</text>
+    <rect x="344" y="38" width="56" height="28" rx="3" class="cpu"/><text x="372" y="57" class="mid small">base</text>
+    <rect x="404" y="38" width="56" height="28" rx="3" class="accent"/><text x="432" y="57" class="mid small">head</text>
+    <rect x="464" y="38" width="56" height="28" rx="3" class="ghost"/><text x="492" y="57" class="mid small">ref</text>
+    <text x="290" y="96" class="small">round 2</text>
+    <rect x="344" y="78" width="56" height="28" rx="3" class="accent"/><text x="372" y="97" class="mid small">head</text>
+    <rect x="404" y="78" width="56" height="28" rx="3" class="ghost"/><text x="432" y="97" class="mid small">ref</text>
+    <rect x="464" y="78" width="56" height="28" rx="3" class="cpu"/><text x="492" y="97" class="mid small">base</text>
+    <text x="290" y="136" class="small">round 3</text>
+    <rect x="344" y="118" width="56" height="28" rx="3" class="ghost"/><text x="372" y="137" class="mid small">ref</text>
+    <rect x="404" y="118" width="56" height="28" rx="3" class="cpu"/><text x="432" y="137" class="mid small">base</text>
+    <rect x="464" y="118" width="56" height="28" rx="3" class="accent"/><text x="492" y="137" class="mid small">head</text>
+    <text x="290" y="174" class="small">… each box: one headless run per example</text>
+    <line x1="526" y1="92" x2="568" y2="92" class="arrow" marker-end="url(#ah)"/>
+
+    <text x="570" y="20" class="title">3. One run</text>
+    <rect x="570" y="38" width="170" height="108" rx="6" class="gpu"/>
+    <text x="655" y="60" class="mid small">1920 × 1080, no window</text>
+    <text x="655" y="80" class="mid small">1,000 frames</text>
+    <text x="655" y="100" class="mid small">the first 200 left out</text>
+    <text x="655" y="126" class="mid title">median of the frames</text>
+    <line x1="655" y1="146" x2="655" y2="212" class="arrow" marker-end="url(#ah)"/>
+
+    <text x="20" y="212" class="title">4. Median of the runs, and a verdict</text>
+    <rect x="400" y="214" width="340" height="50" rx="6" class="box"/>
+    <text x="570" y="235" class="mid small">per build: the median of its 12 runs,</text>
+    <text x="570" y="253" class="mid small">and their middle half (IQR)</text>
+    <line x1="400" y1="239" x2="352" y2="239" class="arrow" marker-end="url(#ah)"/>
+    <rect x="20" y="222" width="330" height="42" rx="6" class="bad"/>
+    <text x="185" y="240" class="mid small">REGRESSION: head − base &gt; max(1 %, base's IQR)</text>
+    <text x="185" y="256" class="mid small">DRIFT: the same rule against the reference</text>
+    <text x="20" y="294" class="small">The reference catches small losses that add up: ten changes of 0.5 % each pass one by one.</text>
+    <text x="20" y="314" class="small">Anything flagged makes the script end with exit code 1, and the table goes into the pull request.</text>
+  </svg>
+  <figcaption>These are the defaults: 12 rounds, 1,000 frames, 200 of them warm-up, 8 of the examples. The steps and flags are in the build guide, <a href="../build_guide.md#measuring-frame-times">Measuring frame times</a>.</figcaption>
+</figure>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>The clock</td><td><code>perf_compare.py</code> compares RASM with RASM, so it may use RASM's own GPU timer, <code>gpuFrameMs</code>: it starts and stops in the same place in both builds. Next to it stands <code>cpuWorkMs</code>, the frame's time less the CPU's waits.</td></tr>
+  <tr><td>No display</td><td>The examples run with <code>--headless</code>, so there is no window and no vsync. In a window, <code>EngineConfig::presentMode</code> turns vsync off (<a href="swapchain.html#in-rasm">the swapchain in RASM</a>).</td></tr>
+  <tr><td>The same work</td><td><code>--fixed-step</code> moves the scene by 1/60 s per frame, and <code>--wait-for-loads</code> starts when everything is loaded, so frame N is the same in every run. Only committed code is measured.</td></tr>
+  <tr><td>CPU times on a Mac</td><td>macOS can move the program to the slow cores: 1.5 ms of CPU work in place of 0.30 for the same instructions (<code>P52</code>). So there the script judges the <b>instructions per frame</b>, and never flags a CPU time.</td></tr>
+  <tr><td>The cost of measuring</td><td>On Metal, reading the GPU timers takes about 1 ms of CPU time per frame (<code>P61</code>). So never compare CPU work measured with timers on against an engine that has none.</td></tr>
+  <tr><td>Other engines</td><td>Wall time per frame, the GPU always busy, runs in turns, and the pictures compared.</td></tr>
+</table>
+</div>
+
+<p>To look at one frame yourself, press <kbd>F1</kbd>: it shows the frame's times, GPU timers and draw counts, in the RASM window or the stats overlay. <code>Renderer::getFrameStats</code> gives your program the same numbers. <a href="gpu-timing.html#in-rasm">GPU timing in RASM</a> explains each one.</p>
+
+<div class="callout">
+  <strong>Who are engines A, B and C?</strong>
+  <p>In sections 5 and 6, A is RASM, B is Filament (Metal) and C is three.js (WebGPU, in Chrome). They draw Sponza, a hall with 103 sub-meshes, on an Apple M4 Pro. The numbers show the method. They are not RASM's speed today: what they led to is in <code>P59</code> and <code>P60</code> of <a href="../code_review.md">code_review.md</a>.</p>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The comparison of builds</td><td><code>tools/perf_compare.py</code>: <samp>build</samp>, <samp>run</samp>, <samp>summary</samp> (median and IQR), <samp>instructions_per_frame</samp></td></tr>
+  <tr><td>The flags of a measured run</td><td><code>examples/exampleArgs.h</code>: <code>--stats</code>, <code>--stats-warmup</code>, <code>--headless</code>, <code>--fixed-step</code>, <code>--wait-for-loads</code></td></tr>
+  <tr><td>The numbers of a frame</td><td><code>FrameStats</code> in <code>include/rasm/renderer.h</code>, filled by <code>Renderer::updateFrameStats</code> in <code>src/renderer/frameStats.cpp</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>A change to the renderer, the RHI or the shaders has the table of <code>perf_compare.py</code> in its pull request. On a Mac, use <code>--on metal</code>.</li>
+    <li>Run it on an idle machine that is plugged in. To see the noise of your machine, compare a build with itself: <code>--base HEAD --head HEAD</code>.</li>
+    <li>Never compare RASM's <code>gpuFrameMs</code> with another engine's GPU timer.</li>
+    <li>When you compare engines, set the texture filtering, the shadow maps and the resolution yourself. Do not trust defaults.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Todd Mytkowicz and others, <a href="https://doi.org/10.1145/1508244.1508275">Producing wrong data without doing anything obviously wrong!</a>, ASPLOS 2009: how the size of an unused environment variable changes a program's speed.</li>
+  <li>Andy Georges, Dries Buytaert, Lieven Eeckhout, <a href="https://doi.org/10.1145/1297027.1297033">Statistically rigorous Java performance evaluation</a>, OOPSLA 2007: how many runs, and when a difference is real. It is not only about Java.</li>
+  <li>Eric Haines, <a href="https://www.realtimerendering.com/blog/dont-be-mean/">Don't be mean</a>, the Real-Time Rendering blog: which value of many frame times to report.</li>
+  <li>Louis Bavoil, NVIDIA, <a href="https://developer.nvidia.com/blog/the-peak-performance-analysis-method-for-optimizing-any-gpu-workload/">The Peak-Performance-Percentage analysis method</a>: from "this pass is slow" to the part of the GPU that limits it.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/apple-silicon/tuning-your-code-s-performance-for-apple-silicon">Tuning your code's performance for Apple silicon</a>: performance and efficiency cores.</li>
+  <li>The three.js documentation: <a href="https://threejs.org/docs/pages/Texture.html">Texture</a> (its filtering is 1x by default) and <a href="https://threejs.org/docs/pages/LightShadow.html">LightShadow</a> (how a shadow map is kept between frames).</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>
