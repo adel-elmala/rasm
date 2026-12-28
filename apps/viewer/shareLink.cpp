@@ -15,8 +15,12 @@ namespace viewer
     {
         // By ColorMode.
         constexpr const char *COLOR_NAMES[] = {"own", "height", "intensity", "class"};
-        // Of a scan's radius: a view farther from its middle shows nothing of it.
-        constexpr double FARTHEST_CENTER = 5.0;
+        // Of a scan's radius: as far as its map goes around it.
+        constexpr double FARTHEST_CENTER = 20.0;
+        // The same, for any place in a link: a camera farther away has no numbers to draw with.
+        constexpr double FARTHEST = 1e6;
+        // Of a file's name, in bytes: it is shown to the reader.
+        constexpr size_t LONGEST_NAME = 200;
     }
 
     namespace
@@ -78,13 +82,17 @@ namespace viewer
             for (size_t i = 0; i < text.size(); ++i)
             {
                 const std::string digits = text[i] == '%' ? text.substr(i + 1, 2) : "";
-                if (digits.size() == 2 && digits.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos && digits != "00")
+                if (digits.size() == 2 && digits.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos)
                 {
                     decoded += static_cast<char>(std::strtol(digits.c_str(), nullptr, 16));
                     i += 2;
                 }
                 else
                     decoded += text[i];
+                // No line ends or terminal commands in what the reader sees.
+                const auto byte = static_cast<unsigned char>(decoded.back());
+                if (byte < 32 || byte == 127)
+                    decoded.back() = '_';
             }
             return decoded;
         }
@@ -94,7 +102,7 @@ namespace viewer
             if (name == "scan" && isWebAddress(value)) // never a file of the reader's computer
                 view.scan = value;
             else if (name == "file")
-                view.file = value;
+                view.file = value.substr(0, LONGEST_NAME);
             else if (name == "view")
             {
                 const std::vector<double> n = readNumbers(value, 6);
@@ -190,6 +198,8 @@ namespace viewer
     SharedView readLink(const std::string &link)
     {
         SharedView view;
+        if (link.size() > MAX_LINK_LENGTH)
+            return view;
         for (size_t at = link.find_first_of("?#"); at != std::string::npos;)
         {
             const size_t next = link.find_first_of("&#", at + 1);
@@ -233,8 +243,9 @@ namespace viewer
         return cut;
     }
 
-    bool isViewOf(const SharedView &view, const ScanFacts &scan)
+    bool isViewOf(const SharedView &view, const ScanFacts &scan, bool sameAddress)
     {
-        return !view.hasCamera || glm::length(view.center - scan.viewCenter) <= FARTHEST_CENTER * scan.viewRadius;
+        return !view.hasCamera || (glm::length(view.eye - scan.viewCenter) <= FARTHEST * scan.viewRadius &&
+                                   glm::length(view.center - scan.viewCenter) <= (sameAddress ? FARTHEST : FARTHEST_CENTER) * scan.viewRadius);
     }
 }

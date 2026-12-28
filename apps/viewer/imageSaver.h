@@ -19,8 +19,9 @@ namespace viewer
         // Once a frame, around Engine::render.
         void                                beginFrame(rasm::Engine& engine);
         void                                endFrame(rasm::Engine& engine);
-        // This frame is the image: draw only what belongs in it.
-        bool                                isDrawing() const { return drawing; }
+        // This frame can be the image: draw only what belongs in it. It is a later one than asked when a window has no
+        // image (minimized).
+        bool                                isDrawing() const { return readback.isValid(); }
         bool                                isBusy() const { return asked || readback.isValid(); }
         bool                                hasFailed() const { return failed; }
         // Inside the engine's UI callback: how the last one went, for a panel.
@@ -28,7 +29,6 @@ namespace viewer
 
     private:
         bool                                asked           = false;
-        bool                                drawing         = false;
         bool                                failed          = false;
         std::string                         path;                           // empty: a free name for the scan's, once the image is there
         std::string                         name;

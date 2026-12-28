@@ -43,14 +43,16 @@ namespace viewer
     std::string                             writeLink(const std::string& page, const SharedView& view);
     // Whether a text is the address of a viewer's page, and not of a scan.
     bool                                    isViewerLink(const std::string& text);
-    // What it says, after its ? (?scan=<address>) and its #. A part that makes no sense is left out.
+    // What it says, after its ? (?scan=<address>) and its #. A part that makes no sense is left out, and all of a link
+    // longer than MAX_LINK_LENGTH: anyone can have written it.
     SharedView                              readLink(const std::string& link);
 
     // The cut's places in the file's coordinates, and back.
     void                                    shareCut(const Cut& cut, const ScanFacts& scan, SharedView& view);
     Cut                                     getSharedCut(const SharedView& view, const ScanFacts& scan);
-    // False for a view that looks at a place far from the scan: it is of another one.
-    bool                                    isViewOf(const SharedView& view, const ScanFacts& scan);
+    // False for a view that looks at a place far from the scan: it is of another one. sameAddress: the link names this
+    // scan, whose view can be of the map far around it.
+    bool                                    isViewOf(const SharedView& view, const ScanFacts& scan, bool sameAddress);
 
 }
 // clang-format on

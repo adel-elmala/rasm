@@ -202,7 +202,7 @@ namespace
     bool applyView(Viewer &viewer, const viewer::SharedView &view)
     {
         const viewer::Scan &scan = viewer.view->getScan();
-        if (!viewer::isViewOf(view, scan))
+        if (!viewer::isViewOf(view, scan, !view.scan.empty() && view.scan == viewer.source))
             return false;
         if (view.color != viewer::ColorMode::COUNT && viewer::hasColorMode(scan, view.color))
         {
@@ -211,6 +211,9 @@ namespace
         }
         if (view.utmZone > 0 && !viewer::isConverted(scan.system))
         {
+            // The sender's zone puts the reader's own file on Earth, and the map would tell its server where: only the
+            // reader turns it on then.
+            viewer.mapService.shown = viewer.mapService.shown && (!view.scan.empty() || isPlaced(viewer));
             viewer.utmZone = view.utmZone;
             viewer.utmSouth = view.utmSouth;
             viewer.system = viewer::makeUtmSystem(static_cast<uint32_t>(view.utmZone), view.utmSouth);
@@ -251,7 +254,8 @@ namespace
         if (view.scan.empty() && view.file.empty())
             return; // the page's own address, with no view in it
         viewer.shared = view;
-        if (viewer.view && (view.scan.empty() || view.scan == viewer.source))
+        // While another scan is read, the view is for that one.
+        if (viewer.view && reader.getPath().empty() && (view.scan.empty() || view.scan == viewer.source))
         {
             applyShared(viewer);
             return;
@@ -268,7 +272,10 @@ namespace
         viewer.error.clear();
         if (viewer::isViewerLink(source))
         {
-            openShared(viewer, reader, viewer::readLink(source));
+            const viewer::SharedView view = viewer::readLink(source);
+            if (view.scan.empty() && view.file.empty())
+                viewer.error = "This link names no scan.";
+            openShared(viewer, reader, view);
             return;
         }
         // A link to a file waits for it. One with a scan of its own was for that scan.
@@ -338,7 +345,11 @@ namespace
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::Begin("##start", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
         if (viewer.shared && viewer.shared->scan.empty())
-            ImGui::Text("This link shows a part of %s.\nOpen your own copy of that file to see it.", viewer.shared->file.c_str());
+        {
+            ImGui::PushTextWrapPos(420.0f * ImGui::GetStyle().FontScaleDpi);
+            ImGui::Text("This link shows a part of %s. Open your own copy of that file to see it.", viewer.shared->file.c_str());
+            ImGui::PopTextWrapPos();
+        }
         ImGui::TextUnformatted("Drop a LAS or LAZ file here, or open a COPC file from the web:");
         drawAddress(viewer, reader);
         if (viewer::IN_PAGE && ImGui::Button("Choose a file..."))
@@ -808,11 +819,11 @@ int main(int argc, char **argv)
     bool failed = false;
     {
         viewer::ScanReader reader(engine);
-        if (!file.empty())
-            openSource(viewer, reader, file);
+        if (!file.empty() || !link.empty())
+            openSource(viewer, reader, file.empty() ? link : file);
         else
             openShared(viewer, reader, viewer::readLink(address)); // the page's
-        if (!link.empty())
+        if (!file.empty() && !link.empty())
         {
             viewer.shared = viewer::readLink(link);
             viewer.shared->scan.clear(); // on this file, wherever the link's is
@@ -820,6 +831,11 @@ int main(int argc, char **argv)
         engine.setUiCallback([&viewer, &reader]()
                              { drawUi(viewer, reader); });
         bool waiting = (args.waitForLoads || count || printLink || !image.empty()) && !reader.getPath().empty();
+        if (args.headless && !waiting && (count || printLink || !image.empty()))
+        {
+            failed = true;
+            std::fprintf(stderr, "error: --count, --print-link and --image need a scan\n");
+        }
         bool printCount = false;
         double awaySeconds = 0.0;
         while (waiting || viewer.image.isBusy() ? engine.running() : exampleRunning(engine, args))
@@ -896,7 +912,13 @@ int main(int argc, char **argv)
                 std::fprintf(stderr, "error: the map is not whole: %s%s\n", viewer.map->getProblem().c_str(), viewer.map->getGroundProblem().c_str());
             }
             if (wasWaiting && !waiting && !failed && std::exchange(printLink, false))
-                std::printf("%s\n", viewer::writeLink(viewer::VIEWER_PAGE, getSharedView(viewer)).c_str());
+            {
+                viewer::SharedView shown = getSharedView(viewer);
+                // A headless run has no map unless it is given one: that is not for the link's readers.
+                shown.map = shown.map || map.empty();
+                shown.terrain = shown.terrain || terrain.empty();
+                std::printf("%s\n", viewer::writeLink(viewer::VIEWER_PAGE, shown).c_str());
+            }
             if (wasWaiting && !waiting && !failed && !image.empty())
                 viewer.image.saveTo(image);
             viewer.image.beginFrame(engine);

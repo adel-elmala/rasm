@@ -33,7 +33,8 @@ The panel colors the scan by its own colors, by height, by intensity (how much o
 *Copy a link* makes a link that opens the same view: the camera, the coloring, the cut, the measurements, and whether the map is on. A scan from a web address opens with it. A file on your computer does not travel with the link: whoever opens the link is asked for their own copy of the file, by its name. Paste a link into *Open from the web*, or give it to the desktop app instead of a file, and it opens there too.
 
 - Everything a link says is behind its `#`, which a browser does not send to the page's server. Anyone who has the link can read it: the scan's address as you gave it (with the key of a signed address), or the file's name.
-- A link can turn the map off for the other person, never on. The address of your own map service is not in it.
+- A link can turn the map off for the other person, never on. When it brings the UTM zone for a file of their own that names no coordinate system, the map stays off until they turn it on, because its server would learn where their file is. The address of your own map service is not in it.
+- A link longer than 8000 characters is not read, and *Copy a link* makes none: that is about 100 measurements.
 - `--link <link>` shows a link's view on the file given before it, and `--print-link` prints a link to the first view.
 
 *Save an image* saves the picture as a PNG with its legend, its measurements and the map's credit, without the panel and the cut's handles. It goes into your Pictures folder, or into the browser's downloads. `--image <file.png>` does it for the first view.

@@ -199,7 +199,7 @@ Module.viewer = (() => {
     };
     // A browser may refuse the clipboard: then the text is there to copy by hand.
     viewer.copy = (text) => {
-        const show = () => window.prompt("Copy this link:", text);
+        const show = () => window.prompt("The browser did not copy the link. Copy it from here:", text);
         if (navigator.clipboard) navigator.clipboard.writeText(text).catch(show);
         else show();
     };

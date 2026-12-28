@@ -5,6 +5,7 @@
 #if !defined(__EMSCRIPTEN__)
 #include "cacheFolder.h"
 
+#include <exception>
 #include <filesystem>
 #include <system_error>
 #endif
@@ -19,7 +20,8 @@ namespace viewer
         std::string getImageName(const std::string &scan)
         {
             std::string name = scan.substr(0, scan.rfind('.'));
-            name = name.substr(0, name.rfind(".copc"));
+            if (name.size() > 5 && name.compare(name.size() - 5, 5, ".copc") == 0)
+                name.resize(name.size() - 5);
             for (char &c : name)
                 c = static_cast<unsigned char>(c) < 32 || std::string("<>:\"/\\|?*").find(c) != std::string::npos ? '_' : c;
             return name.empty() ? "scan" : name;
@@ -32,11 +34,18 @@ namespace viewer
             const std::filesystem::path folder = getPicturesFolder();
             if (folder.empty())
                 return {};
-            std::error_code error;
-            std::filesystem::path path = folder / fromUtf8(name + ".png");
-            for (int i = 2; std::filesystem::exists(path, error); ++i)
-                path = folder / fromUtf8(name + " " + std::to_string(i) + ".png");
-            return toUtf8(path);
+            try
+            {
+                std::error_code error;
+                std::filesystem::path path = folder / fromUtf8(name + ".png");
+                for (int i = 2; std::filesystem::exists(path, error); ++i)
+                    path = folder / fromUtf8(name + " " + std::to_string(i) + ".png");
+                return toUtf8(path);
+            }
+            catch (const std::exception &) // on Windows, for a name that is not UTF-8
+            {
+                return name == "scan" ? "" : findFreePath("scan");
+            }
         }
 #endif
     }
@@ -61,13 +70,11 @@ namespace viewer
         asked = false;
         saved.clear();
         readback = engine.readFrame();
-        drawing = readback.isValid();
-        failed = !drawing;
+        failed = !readback.isValid();
     }
 
     void ImageSaver::endFrame(rasm::Engine &engine)
     {
-        drawing = false;
         if (!readback.isValid() || !engine.isReadbackReady(readback))
             return;
         rasm::ReadbackImage image;

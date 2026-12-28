@@ -146,9 +146,20 @@ TEST_CASE("A view far from the scan is of another one")
 {
     const viewer::ScanFacts scan = makeScan(false);
     viewer::SharedView view = makeView(scan);
-    CHECK(viewer::isViewOf(view, scan));
-    view.center.x += 20000.0;
-    CHECK_FALSE(viewer::isViewOf(view, scan));
+    CHECK(viewer::isViewOf(view, scan, false));
+    view.center.x += 50000.0;
+    CHECK_FALSE(viewer::isViewOf(view, scan, false));
+    CHECK(viewer::isViewOf(view, scan, true)); // the map around a scan that the link names
+    view.eye.x = 1e300;
+    CHECK_FALSE(viewer::isViewOf(view, scan, true));
     view.hasCamera = false;
-    CHECK(viewer::isViewOf(view, scan));
+    CHECK(viewer::isViewOf(view, scan, false));
+}
+
+TEST_CASE("A link that someone wrote to do harm says little")
+{
+    const std::string page = "https://a.b/rasm_viewer.html#file=";
+    CHECK(viewer::readLink(page + "a%0Ab%1B[31m%7Fc%00d").file == "a_b_[31m_c_d");
+    CHECK(viewer::readLink(page + std::string(5000, 'x')).file.size() == 200);
+    CHECK(viewer::readLink(page + std::string(viewer::MAX_LINK_LENGTH, 'x')).file.empty());
 }
