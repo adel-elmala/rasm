@@ -36,7 +36,7 @@ int main(void)
     rasm_dvec3 origin = {4197000.25, 168000.5, 4786000.75};
     rasm_vec3 offset = {2.5f, 0.0f, 0.0f};
     rasm_dvec3 world;
-    rasm_transform_d pose;
+    rasm_transform pose;
     rasm_entity entity = {0};
     rasm_tile_desc tileDesc;
     rasm_tile_streamer_config streamerConfig;
@@ -109,7 +109,7 @@ int main(void)
     world = rasm_to_world_position(offset, origin);
     if (world.x != origin.x + 2.5 || rasm_to_render_position(world, origin).x != 2.5f)
         return 9;
-    if (rasm_get_transform_d(NULL, entity, &pose) != RASM_ERROR_INVALID_ARGUMENT)
+    if (rasm_get_transform(NULL, entity, &pose) != RASM_ERROR_INVALID_ARGUMENT)
         return 10;
     if (rasm_tile_desc_init(&tileDesc, sizeof(tileDesc)) != RASM_OK || tileDesc.refine != RASM_TILE_REFINE_REPLACE ||
         rasm_tile_streamer_config_init(&streamerConfig, sizeof(streamerConfig)) != RASM_OK || streamerConfig.max_loads_per_frame == 0)

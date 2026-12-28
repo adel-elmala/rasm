@@ -1,26 +1,26 @@
 """Drive the RASM C API from Python with ctypes, as a language binding does: no C compiler, only the shared library.
 
 It makes a headless renderer, a red quad in front of a camera and a sun, and renders a few frames: one view with
-rasm_render, then the last frame two views with rasm_render_views (each with the sun's shadow, 1.18), the whole image and a small one in the top-right
-corner. The quad and the cameras stand 6370 km from the origin, in Earth-centred coordinates, placed with the 1.2 calls
-in doubles, which give the positions back bit for bit. It copies the last two frames back and checks their pixels: red
-in the middle of every view, the background at the top-left corner. Then it builds a frame of its own with the render graph (1.17): the scene passes and the tone map into a
+rasm_render, then the last frame two views with rasm_render_views (each with the sun's shadow), the whole image and a small one in the top-right
+corner. The quad and the cameras stand 6370 km from the origin, in Earth-centred coordinates, placed in
+doubles, which give the positions back bit for bit. It copies the last two frames back and checks their pixels: red
+in the middle of every view, the background at the top-left corner. Then it builds a frame of its own with the render graph: the scene passes and the tone map into a
 target, and a pass whose callback is a Python function (ctypes CFUNCTYPE) that draws the target into the window with red
 and blue swapped, so the quad comes out blue. The callback reads the target's texture and its bindless slot in the
 callback, checks that a history target's copies swap each frame, and that a call that would start a frame is refused
 while the graph records; a rasm_commands kept past its callback is refused too, and a graph whose renderer was
 destroyed fails cleanly. With --slangc, the pass's pipeline is made from SPIR-V that slangc compiles from the same
-source, which checks the SPIR-V path of rasm_create_pipeline. The 1.18 debug calls (the debug view, frozen culling,
+source, which checks the SPIR-V path of rasm_create_pipeline. The debug calls (the debug view, frozen culling,
 the meshlet path, the inspection) are set and read back. The structs below mirror include/rasm/rasm_c.h field by field.
 
-The UI (1.19): the renderer runs with the UI on and a UI callback that is a Python function. It checks Dear ImGui's
+The UI: the renderer runs with the UI on and a UI callback that is a Python function. It checks Dear ImGui's
 version and the layout check (the sizes a binding mirrors, then a wrong version and a wrong index size, which fail with
 the reason), that a call that would start a frame or change the callback is refused inside it, and that it runs every
 frame. With --cimgui, a cimgui shared library (built with RASM_C_IMGUI_EXAMPLE) is a second copy of Dear ImGui: Python
 gives it RASM's allocator and context, draws a window with it from the callback, and the window's title bar is checked
 in the last frame.
 
-Scene files (1.22): with an AssetLoader on a temporary asset root, a save of the scene fails while its quad, made in
+Scene files: with an AssetLoader on a temporary asset root, a save of the scene fails while its quad, made in
 code, has no file; rasm_save_mesh_file writes it as a .rmesh, the save names it, rasm_scene_load makes the scene again
 (the quad's position is the saved double, bit for bit, and it draws red), and a second save gives the same bytes. A
 file whose path leaves the asset root is refused.
@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 39
+API_VERSION = 2 << 16
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -92,10 +92,6 @@ class Vec4(Structure):
     _fields_ = [("x", c_float), ("y", c_float), ("z", c_float), ("w", c_float)]
 
 
-class Transform(Structure):
-    _fields_ = [("position", Vec3), ("rotation", Vec4), ("scale", Vec3)]
-
-
 class DMat4(Structure):
     _fields_ = [("m", c_double * 16)]
 
@@ -122,7 +118,7 @@ class TileCut(Structure):
     _fields_ = [("scene", Handle), ("tiles", POINTER(Handle)), ("tile_count", c_uint32)]
 
 
-class TransformD(Structure):
+class Transform(Structure):
     _fields_ = [("position", DVec3), ("rotation", Vec4), ("scale", Vec3)]
 
 
@@ -159,16 +155,42 @@ class TextureTransform(Structure):
     _fields_ = [("offset", Vec2), ("rotation", c_float), ("scale", Vec2)]
 
 
+class TerrainMaterial(Structure):
+    _fields_ = [("heights", Handle), ("height_scale", c_float), ("height_offset", c_float), ("min_height", c_float),
+                ("max_height", c_float), ("skirt", c_float), ("sphere_radius", c_double)]
+
+
+class VectorMaterial(Structure):
+    _fields_ = [("color", Vec4), ("width", c_float), ("width_unit", c_uint32), ("facing", c_uint32), ("dash_length", c_float),
+                ("gap_length", c_float), ("outline_color", Vec4), ("outline_width", c_float), ("draw_order", c_int32),
+                ("depth", c_uint32)]
+
+
+class ScalarRange(Structure):
+    _fields_ = [("min", c_float), ("max", c_float), ("log", c_uint32), ("clamp", c_uint32)]
+
+
+class PointMaterial(Structure):
+    _fields_ = [("color", Vec4), ("size", c_float), ("size_unit", c_uint32), ("shape", c_uint32), ("color_mode", c_uint32),
+                ("colormap", Handle), ("range", ScalarRange), ("density", c_float), ("size_mode", c_uint32), ("max_size", c_float)]
+
+
+class ScalarColors(Structure):
+    _fields_ = [("color_mode", c_uint32), ("colormap", Handle), ("range", ScalarRange)]
+
+
 class MaterialDesc(Structure):
     _fields_ = [("size", c_uint32), ("type", c_uint32), ("textures", Handle * 6), ("tex_coords", c_uint32 * 6),
                 ("texture_transforms", TextureTransform * 6), ("params", c_float * 12), ("double_sided", c_uint32),
-                ("alpha_mode", c_uint32), ("alpha_cutoff", c_float)]
+                ("alpha_mode", c_uint32), ("alpha_cutoff", c_float), ("terrain", TerrainMaterial), ("vector", VectorMaterial),
+                ("font", Handle), ("points", PointMaterial), ("glyphs", ScalarColors), ("vector_colors", ScalarColors),
+                ("blend_method", c_uint32), ("point_scalar", c_uint32), ("clipped", c_uint32)]
 
 
 class LightDesc(Structure):
     _fields_ = [("size", c_uint32), ("type", c_uint32), ("intensity", c_float), ("range", c_float), ("color", Vec3),
-                ("position", Vec3), ("direction", Vec3), ("inner_cone_angle", c_float),
-                ("outer_cone_angle", c_float), ("position_d", DVec3)]
+                ("position", DVec3), ("direction", Vec3), ("inner_cone_angle", c_float),
+                ("outer_cone_angle", c_float)]
 
 
 class CameraProjection(Structure):
@@ -198,9 +220,9 @@ class Inspection(Structure):
 
 
 class RenderTargetDesc(Structure):
-    _fields_ = [("size", c_uint32), ("name", c_char_p), ("width", c_uint32), ("height", c_uint32), ("format", c_uint32),
+    _fields_ = [("size", c_uint32), ("name", c_char_p), ("width", c_uint32), ("height", c_uint32), ("color_formats", c_uint32 * 4),
                 ("clear_color", Vec4), ("readable", c_uint32), ("swapchain_scale", c_float), ("depth_format", c_uint32),
-                ("more_color_formats", c_uint32 * 3), ("samples", c_uint32), ("history", c_uint32), ("storage", c_uint32),
+                ("samples", c_uint32), ("history", c_uint32), ("storage", c_uint32),
                 ("cube", c_uint32)]
 
 
@@ -273,7 +295,7 @@ class SceneSaveOptions(Structure):
 
 class AnimationPlay(Structure):
     _fields_ = [("size", c_uint32), ("clip", c_uint32), ("start_time", c_double), ("clip_time", c_float), ("speed", c_float), ("loop", c_uint32),
-                ("loop_mode", c_uint32), ("layer", c_uint32), ("fade_time", c_float), ("weight", c_float), ("cross_fade", c_uint32)]
+                ("layer", c_uint32), ("fade_time", c_float), ("weight", c_float), ("cross_fade", c_uint32)]
 
 
 class AnimationLayer(Structure):
@@ -282,7 +304,7 @@ class AnimationLayer(Structure):
 
 class AnimationState(Structure):
     _fields_ = [("size", c_uint32), ("playing", c_uint32), ("clip", c_uint32), ("clip_time", c_float), ("speed", c_float), ("weight", c_float),
-                ("loop_mode", c_uint32), ("track_count", c_uint32)]
+                ("loop", c_uint32), ("track_count", c_uint32)]
 
 
 class AnimationEvent(Structure):
@@ -308,7 +330,7 @@ class DecalDesc(Structure):
 
 
 class ParticleEmitterDesc(Structure):
-    _fields_ = [("size", c_uint32), ("transform", TransformD), ("parent", Handle), ("node", c_int32), ("capacity", c_uint32), ("seed", c_uint32),
+    _fields_ = [("size", c_uint32), ("transform", Transform), ("parent", Handle), ("node", c_int32), ("capacity", c_uint32), ("seed", c_uint32),
                 ("rate", c_float), ("bursts", ParticleBurst * 8), ("burst_count", c_uint32), ("shape", c_uint32), ("shape_size", Vec3),
                 ("cone_angle", c_float), ("mesh_positions", POINTER(Vec3)), ("mesh_vertex_count", c_uint32), ("mesh_indices", POINTER(c_uint32)),
                 ("mesh_index_count", c_uint32), ("speed", Vec2), ("lifetime", Vec2), ("particle_size", Vec2), ("spin", Vec2),
@@ -392,12 +414,6 @@ def declare(lib):
         "rasm_image_get": (ImageData, [c_void_p]),
         "rasm_image_write_png": (c_int32, [c_void_p, c_char_p]),
         "rasm_get_light": (c_int32, [c_void_p, Handle, POINTER(LightDesc)]),
-        "rasm_get_transform_d": (c_int32, [c_void_p, Handle, POINTER(TransformD)]),
-        "rasm_update_transform_d": (c_int32, [c_void_p, Handle, POINTER(TransformD)]),
-        "rasm_get_camera_transform_d": (c_int32, [c_void_p, Handle, POINTER(TransformD)]),
-        "rasm_set_camera_transform_d": (c_int32, [c_void_p, Handle, POINTER(TransformD)]),
-        "rasm_get_light_position_d": (c_int32, [c_void_p, Handle, POINTER(DVec3)]),
-        "rasm_set_light_position_d": (c_int32, [c_void_p, Handle, POINTER(DVec3)]),
         "rasm_to_render_position": (Vec3, [DVec3, DVec3]),
         "rasm_get_glyph_orientation": (Vec4, [Vec3]),
         "rasm_render_target_desc_init": (c_int32, [POINTER(RenderTargetDesc), c_uint32]),
@@ -460,7 +476,7 @@ def declare(lib):
         "rasm_particle_emitter_desc_init": (c_int32, [POINTER(ParticleEmitterDesc), c_uint32]),
         "rasm_create_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc), POINTER(Handle)]),
         "rasm_update_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc)]),
-        "rasm_set_particle_emitter_transform": (c_int32, [c_void_p, Handle, POINTER(TransformD)]),
+        "rasm_set_particle_emitter_transform": (c_int32, [c_void_p, Handle, POINTER(Transform)]),
         "rasm_get_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc)]),
         "rasm_destroy_particle_emitter": (c_int32, [c_void_p, Handle]),
         "rasm_loaded_scene_get_emitters": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
@@ -504,7 +520,7 @@ def draw_graph(lib, renderer, scene, camera, frames, errors, slangc):
         desc = RenderTargetDesc()
         lib.rasm_render_target_desc_init(byref(desc), ctypes.sizeof(desc))
         desc.name = name
-        desc.format = color
+        desc.color_formats[0] = color
         desc.depth_format = depth
         desc.clear_color = Vec4(0.0, 0.0, 0.0, 1.0)
         if history:
@@ -521,7 +537,7 @@ def draw_graph(lib, renderer, scene, camera, frames, errors, slangc):
     # A block-compressed format cannot be drawn into: refused before it reaches the device.
     bad = RenderTargetDesc()
     lib.rasm_render_target_desc_init(byref(bad), ctypes.sizeof(bad))
-    bad.format = FORMAT_BC7_UNORM
+    bad.color_formats[0] = FORMAT_BC7_UNORM
     before = len(errors)
     check(lib.rasm_render_graph_create_render_target(graph, byref(bad)).id == 0, "a target of a format it cannot draw into is refused", lib)
     del errors[before:]
@@ -661,7 +677,7 @@ def load_cimgui(path):
 
 
 def start_ui(lib, renderer, scene, camera, errors, imgui, window):
-    """Checks the 1.19 calls and sets a Python UI callback; with cimgui, the callback draws a window at window (x, y, w, h)."""
+    """Checks the UI calls and sets a Python UI callback; with cimgui, the callback draws a window at window (x, y, w, h)."""
     number = c_uint32()
     version = lib.rasm_get_imgui_version(byref(number))
     if version is None:
@@ -722,7 +738,7 @@ def check(condition, what, lib):
 
 
 def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
-    """1.22: saves the scene (its quad made in code goes to a .rmesh), loads it into a new scene, draws a frame of it and
+    """Saves the scene (its quad made in code goes to a .rmesh), loads it into a new scene, draws a frame of it and
     saves it again; a hostile file is refused. Returns the loaded frame's middle pixel."""
     root = tempfile.mkdtemp(prefix="rasm_scene_")
     config = AssetLoaderConfig()
@@ -747,14 +763,14 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         check(lib.rasm_scene_save_options_init(byref(options), ctypes.sizeof(options)) == OK, "rasm_scene_save_options_init", lib)
         options.mesh_files = files
         options.mesh_file_count = 1
-        # An emitter that spawns nothing (1.26) goes into the file by its desc and comes back.
+        # An emitter that spawns nothing goes into the file by its desc and comes back.
         emitter_desc = ParticleEmitterDesc()
         check(lib.rasm_particle_emitter_desc_init(byref(emitter_desc), ctypes.sizeof(emitter_desc)) == OK, "rasm_particle_emitter_desc_init", lib)
         emitter_desc.rate = 0.0
         emitter_desc.capacity = 300
         saved_emitter = Handle()
         check(lib.rasm_create_particle_emitter(renderer, scene, byref(emitter_desc), byref(saved_emitter)) == OK, "rasm_create_particle_emitter", lib)
-        # A decal (1.27) with no texture goes into the file by its desc and comes back.
+        # A decal with no texture goes into the file by its desc and comes back.
         decal_desc = DecalDesc()
         check(lib.rasm_decal_desc_init(byref(decal_desc), ctypes.sizeof(decal_desc)) == OK, "rasm_decal_desc_init", lib)
         decal_desc.priority = -3
@@ -785,9 +801,9 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         found = lib.rasm_loaded_scene_find_entity(loaded, b"quad")
         check(found.id == entities[0].id, "rasm_loaded_scene_find_entity", lib)
         check(lib.rasm_loaded_scene_find_entity(loaded, b"nothing").id == 0, "a name the scene lacks finds nothing", lib)
-        original = TransformD()
-        back = TransformD()
-        check(lib.rasm_get_transform_d(renderer, found, byref(back)) == OK and lib.rasm_get_transform_d(renderer, entity, byref(original)) == OK, "rasm_get_transform_d", lib)
+        original = Transform()
+        back = Transform()
+        check(lib.rasm_get_transform(renderer, found, byref(back)) == OK and lib.rasm_get_transform(renderer, entity, byref(original)) == OK, "rasm_get_transform", lib)
         check((back.position.x, back.position.y, back.position.z) == (original.position.x, original.position.y, original.position.z),
               "the loaded quad's position is the saved double, bit for bit", lib)
         lib.rasm_asset_loader_wait_for_loads(loader)
@@ -810,7 +826,7 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         with open(os.path.join(root, "level.rscene"), "rb") as first, open(os.path.join(root, "again.rscene"), "rb") as second:
             check(first.read() == second.read(), "save, load and save again give the same bytes", lib)
 
-        # 1.37: a camera's clip planes, through the camera and through a scene file.
+        # A camera's clip planes, through the camera and through a scene file.
         box = (ClipPlane * 9)()
         check(lib.rasm_make_clip_box(original.position, DVec3(1.0, 2.0, 3.0), Vec4(0.0, 0.0, 0.0, 1.0), box) == OK, "rasm_make_clip_box", lib)
         check(lib.rasm_set_camera_clip_planes(renderer, cameras[0], box, 6) == OK, "rasm_set_camera_clip_planes", lib)
@@ -857,7 +873,7 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
 
 
 def tile_scenes(lib, renderer, scene, projection, eye, errors):
-    """1.39: one streamer, two scenes with a cut each: a parent in one and its child in the other."""
+    """One streamer, two scenes with a cut each: a parent in one and its child in the other."""
     coarse = lib.rasm_create_scene(renderer)
     streamer = c_void_p()
     check(lib.rasm_tile_streamer_create(renderer, scene, None, byref(streamer)) == OK, "rasm_tile_streamer_create", lib)
@@ -941,8 +957,8 @@ def main():
     config.window_width = width
     config.window_height = height
     config.enable_validation = TRUE if args.validation else 0
-    check(config.shader_pack is None, "rasm_renderer_config_init's shader_pack (1.21) is NULL", lib)
-    check(config.shader_pack_only == 0 and config.shader_record is None, "rasm_renderer_config_init's shader_pack_only and shader_record (1.23) are off", lib)
+    check(config.shader_pack is None, "rasm_renderer_config_init's shader_pack is NULL", lib)
+    check(config.shader_pack_only == 0 and config.shader_record is None, "rasm_renderer_config_init's shader_pack_only and shader_record are off", lib)
     config.cache_dir = None
     config.ui = TRUE
     if args.shader_dir:
@@ -953,7 +969,7 @@ def main():
     check(lib.rasm_renderer_create(API_VERSION, byref(config), byref(renderer)) == OK, "rasm_renderer_create", lib)
 
     try:
-        # 1.35: a dropped file's path goes in and comes back; another event's is NULL.
+        # A dropped file's path goes in and comes back; another event's is NULL.
         dropped = InputEvent()
         check(lib.rasm_input_event_init(byref(dropped), ctypes.sizeof(dropped)) == OK and dropped.path is None, "rasm_input_event_init's path is NULL", lib)
         dropped.type = 9  # RASM_INPUT_EVENT_TYPE_FILE_DROP
@@ -986,20 +1002,17 @@ def main():
         desc.params[4], desc.params[5] = 0.0, 0.6
         check(lib.rasm_update_material(renderer, material, byref(desc)) == OK, "rasm_update_material", lib)
 
-        # 1.30: a buffer the GPU's atomics write (gpu_atomics), off by default; a 1.29 desc, which ends before it, still works.
+        # A buffer the GPU's atomics write (gpu_atomics), off by default.
         buffer_desc = BufferDesc()
         check(lib.rasm_buffer_desc_init(byref(buffer_desc), ctypes.sizeof(buffer_desc)) == OK and buffer_desc.gpu_atomics == 0,
-              "rasm_buffer_desc_init's gpu_atomics (1.30) is off", lib)
+              "rasm_buffer_desc_init's gpu_atomics is off", lib)
         buffer_desc.byte_size = 256
         buffer_desc.gpu_atomics = TRUE
         counters = lib.rasm_create_buffer(renderer, byref(buffer_desc))
         check(counters.id != 0, "rasm_create_buffer with gpu_atomics", lib)
         check(lib.rasm_destroy_buffer(renderer, counters) == OK, "rasm_destroy_buffer", lib)
-        buffer_desc.size = BufferDesc.gpu_atomics.offset
-        older = lib.rasm_create_buffer(renderer, byref(buffer_desc))
-        check(older.id != 0 and lib.rasm_destroy_buffer(renderer, older) == OK, "rasm_create_buffer with a 1.29 desc", lib)
 
-        at = Transform(Vec3(0.0, 0.0, 0.0), Vec4(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0))
+        at = Transform(DVec3(0.0, 0.0, 0.0), Vec4(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0))
         entity = lib.rasm_create_entity(renderer, b"quad", mesh, material, byref(at))
         check(lib.rasm_add_entity_to_scene(renderer, scene, entity) == OK, "rasm_add_entity_to_scene", lib)
 
@@ -1015,7 +1028,7 @@ def main():
         lib.rasm_camera_projection_init(byref(projection), ctypes.sizeof(projection))
         projection.fov_y = 45.0
         projection.aspect = width / height
-        eye = Transform(Vec3(0.0, 0.0, 3.0), Vec4(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0))
+        eye = Transform(DVec3(0.0, 0.0, 3.0), Vec4(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0))
         camera = lib.rasm_create_camera(renderer, byref(projection), byref(eye))
         check(camera.id != 0, "rasm_create_camera", lib)
         lib.rasm_add_camera_to_scene(renderer, scene, camera)
@@ -1025,18 +1038,18 @@ def main():
         paris = (4197000.123456789, 168000.987654321, 4786000.000001)
 
         def far(x, y, z, rotation=Vec4(0.0, 0.0, 0.0, 1.0)):
-            return TransformD(DVec3(paris[0] + x, paris[1] + y, paris[2] + z), rotation, Vec3(1.0, 1.0, 1.0))
+            return Transform(DVec3(paris[0] + x, paris[1] + y, paris[2] + z), rotation, Vec3(1.0, 1.0, 1.0))
 
         def same(a, b):
             return (a.x, a.y, a.z) == (b.x, b.y, b.z)
 
         placed = far(0.0, 0.0, 0.0)
-        check(lib.rasm_update_transform_d(renderer, entity, byref(placed)) == OK, "rasm_update_transform_d", lib)
+        check(lib.rasm_update_transform(renderer, entity, byref(placed)) == OK, "rasm_update_transform", lib)
 
-        # Animation playback (1.24) on a mesh without clips: the structs' defaults, and calls that find nothing.
+        # Animation playback on a mesh without clips: the structs' defaults, and calls that find nothing.
         play = AnimationPlay()
-        check(lib.rasm_animation_play_init(byref(play), ctypes.sizeof(play)) == OK and play.loop == TRUE and play.loop_mode == 0 and
-              play.layer == 0 and play.weight == 1.0 and play.cross_fade == TRUE, "rasm_animation_play_init's 1.24 defaults", lib)
+        check(lib.rasm_animation_play_init(byref(play), ctypes.sizeof(play)) == OK and play.loop == 0 and
+              play.layer == 0 and play.weight == 1.0 and play.cross_fade == TRUE, "rasm_animation_play_init's defaults", lib)
         layer = AnimationLayer()
         check(lib.rasm_animation_layer_init(byref(layer), ctypes.sizeof(layer)) == OK and layer.weight == 1.0 and layer.blend == 0 and layer.mask_node == -1,
               "rasm_animation_layer_init", lib)
@@ -1045,7 +1058,7 @@ def main():
         check(lib.rasm_get_animation_state(renderer, entity, 0, byref(state)) == ERROR_FAILED and state.track_count == 0, "a quad plays no track", lib)
         check(lib.rasm_get_animation_node_count(renderer, mesh) == 0 and lib.rasm_find_animation_node(renderer, mesh, b"hand") == -1, "a quad has no nodes", lib)
         check(lib.rasm_get_animation_event_count(renderer) == 0, "no event before the clock moves", lib)
-        # Attachments, node transforms and root motion (1.25) on a quad: it has no node to attach to or to ask about.
+        # Attachments, node transforms and root motion on a quad: it has no node to attach to or to ask about.
         parent = Handle(5)
         node = c_int32(4)
         check(lib.rasm_get_attachment(renderer, entity, byref(parent), byref(node)) == ERROR_FAILED and parent.id == 0 and node.value == -1, "a quad is attached to nothing", lib)
@@ -1062,10 +1075,10 @@ def main():
         check(lib.rasm_get_animation_node_transform(renderer, entity, 0, byref(world)) == ERROR_FAILED, "a quad has no node 0", lib)
         check(lib.rasm_attach_entity(renderer, entity, entity, 0) == ERROR_FAILED, "an entity is not its own parent", lib)
         del errors[expected:]
-        back = TransformD()
-        check(lib.rasm_get_transform_d(renderer, entity, byref(back)) == OK and same(back.position, placed.position),
+        back = Transform()
+        check(lib.rasm_get_transform(renderer, entity, byref(back)) == OK and same(back.position, placed.position),
               "the entity's position comes back bit for bit", lib)
-        # Particles (1.26): an emitter far from the origin, by its desc, read back bit for bit, moved, and gone.
+        # Particles: an emitter far from the origin, by its desc, read back bit for bit, moved, and gone.
         emitter_desc = ParticleEmitterDesc()
         check(lib.rasm_particle_emitter_desc_init(byref(emitter_desc), ctypes.sizeof(emitter_desc)) == OK and emitter_desc.capacity == 1024 and
               emitter_desc.node == -1 and emitter_desc.random_rotation == TRUE and emitter_desc.flipbook_columns == 1, "rasm_particle_emitter_desc_init", lib)
@@ -1087,7 +1100,7 @@ def main():
         del errors[expected_errors:]
         check(lib.rasm_destroy_particle_emitter(renderer, emitter) == OK, "rasm_destroy_particle_emitter", lib)
         check(lib.rasm_get_particle_emitter(renderer, emitter, byref(emitter_back)) == ERROR_FAILED, "a destroyed emitter has no desc", lib)
-        # Decals (1.27): one far from the origin, read back bit for bit, changed, and gone; the quad's setting.
+        # Decals: one far from the origin, read back bit for bit, changed, and gone; the quad's setting.
         decal_desc = DecalDesc()
         check(lib.rasm_decal_desc_init(byref(decal_desc), ctypes.sizeof(decal_desc)) == OK and decal_desc.opacity == 1.0 and decal_desc.fade_end == 0.0 and
               decal_desc.rotation.w == 1.0 and decal_desc.tint.w == 1.0, "rasm_decal_desc_init", lib)
@@ -1113,21 +1126,20 @@ def main():
         check(lib.rasm_destroy_decal(renderer, decal) == OK, "rasm_destroy_decal", lib)
         check(lib.rasm_get_decal(renderer, decal, byref(decal_back)) == ERROR_FAILED, "a destroyed decal has no desc", lib)
         eye_far = far(0.0, 0.0, 3.0)
-        check(lib.rasm_set_camera_transform_d(renderer, camera, byref(eye_far)) == OK, "rasm_set_camera_transform_d", lib)
-        check(lib.rasm_get_camera_transform_d(renderer, camera, byref(back)) == OK and same(back.position, eye_far.position),
+        check(lib.rasm_set_camera_transform(renderer, camera, byref(eye_far)) == OK, "rasm_set_camera_transform", lib)
+        check(lib.rasm_get_camera_transform(renderer, camera, byref(back)) == OK and same(back.position, eye_far.position),
               "the camera's position comes back bit for bit", lib)
         lamp_desc = LightDesc()
         lib.rasm_light_desc_init(byref(lamp_desc), ctypes.sizeof(lamp_desc))
         lamp_desc.type = 1
         lamp = lib.rasm_create_light(renderer, byref(lamp_desc))
         lamp_at = DVec3(paris[0] + 1.0, paris[1], paris[2] + 2.0)
-        check(lib.rasm_set_light_position_d(renderer, lamp, byref(lamp_at)) == OK, "rasm_set_light_position_d", lib)
-        lamp_back = DVec3()
-        check(lib.rasm_get_light_position_d(renderer, lamp, byref(lamp_back)) == OK and same(lamp_back, lamp_at),
+        lamp_desc.position = lamp_at
+        check(lib.rasm_update_light(renderer, lamp, byref(lamp_desc)) == OK, "rasm_update_light", lib)
+        lamp_back = LightDesc()
+        lamp_back.size = ctypes.sizeof(lamp_back)
+        check(lib.rasm_get_light(renderer, lamp, byref(lamp_back)) == OK and same(lamp_back.position, lamp_at),
               "the light's position comes back bit for bit", lib)
-        check(lib.rasm_get_light(renderer, lamp, byref(lamp_desc)) == OK and
-              (lamp_desc.position.x + lamp_desc.position_d.x, lamp_desc.position.z + lamp_desc.position_d.z) == (lamp_at.x, lamp_at.z),
-              "rasm_get_light's position + position_d is the double", lib)
         render = lib.rasm_to_render_position(lamp_at, eye_far.position)
         check((render.x, render.y, render.z) == (1.0, 0.0, -1.0), f"rasm_to_render_position, got {render.x} {render.y} {render.z}", lib)
         # A struct passed and returned by value: +Y turned to +X is a quarter turn about -Z.
@@ -1143,9 +1155,9 @@ def main():
         # A view is a camera and an output: the small one needs a camera of its own.
         views[1].camera = lib.rasm_create_camera(renderer, byref(projection), byref(eye))
         check(views[1].camera.id != 0, "the second camera", lib)
-        check(lib.rasm_set_camera_transform_d(renderer, views[1].camera, byref(eye_far)) == OK, "the second camera, far", lib)
+        check(lib.rasm_set_camera_transform(renderer, views[1].camera, byref(eye_far)) == OK, "the second camera, far", lib)
         views[1].rect = ViewRect(0.75, 0.0, 0.25, 0.25)
-        # 1.18: both views draw the sun's shadow, each fitted to its own camera, into one set of maps in turn.
+        # Both views draw the sun's shadow, each fitted to its own camera, into one set of maps in turn.
         shadows = (ShadowDesc * 5)()
         for shadow in shadows:
             check(lib.rasm_shadow_desc_init(byref(shadow), ctypes.sizeof(shadow)) == OK, "rasm_shadow_desc_init", lib)
@@ -1163,7 +1175,7 @@ def main():
         del errors[expected:]
         views[0].shadow_count = 1
 
-        # 1.18: the debug toggles go and come back, and the inspection keeps its own copy of the target's name.
+        # The debug toggles go and come back, and the inspection keeps its own copy of the target's name.
         check(lib.rasm_set_debug_view(renderer, 1) == OK and lib.rasm_get_debug_view(renderer) == 1, "rasm_set_debug_view NORMALS", lib)
         check(lib.rasm_set_debug_view(renderer, 0) == OK and lib.rasm_get_debug_view(renderer) == 0, "rasm_set_debug_view NONE", lib)
         check(lib.rasm_set_culling_frozen(renderer, TRUE) == OK and lib.rasm_set_culling_frozen(renderer, 0) == OK, "rasm_set_culling_frozen", lib)
@@ -1184,7 +1196,7 @@ def main():
         inspection.target = None
         check(lib.rasm_set_inspection(renderer, byref(inspection)) == OK, "rasm_set_inspection of nothing", lib)
 
-        # 1.19: a Python UI callback, drawing with cimgui when given one, in the bottom-left corner.
+        # A Python UI callback, drawing with cimgui when given one, in the bottom-left corner.
         imgui = load_cimgui(args.cimgui) if args.cimgui else None
         ui_window = (8.0, height - 72.0, 150.0, 60.0)
         ui_checks = start_ui(lib, renderer, scene, camera, errors, imgui, ui_window)

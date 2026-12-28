@@ -118,7 +118,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 **Goal:** a real application. Open a LiDAR scan, see it on a map, measure it, and share the view. It lives in `apps/viewer` and uses only the public API, so every place where the API is not enough becomes a review entry.
 
 - [x] A one-page description first: who it is for, the one job it does, and what it leaves out. It is [apps/viewer/README.md](../apps/viewer/README.md), approved by the owner on 2026-12-26.
-- [ ] Opening a scan:
+- [x] Opening a scan:
   - [x] Drop a LAS or LAZ file on the desktop app's window.
   - [x] The viewer as a web page: open a file from the page, and publish it with the live pages. Browser workers read and unpack the points, so the picture stays smooth.
   - [x] Clouds larger than RAM, from an octree on disk that streams:
@@ -139,10 +139,10 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 - [x] A set of drawn tiles per view, for a map and a detail view side by side (`D43`, done 2026-12-28): a scene for each view, and one streamer for both.
 - [x] A smooth start: measure a cloud's first frames on the Mac (done 2026-12-28: `P35`; the viewer's first start on Metal froze for 4 s in Apple's shader compiler, now 1.5 to 2 s, `P58`). The long frame of `P35` on Windows stays open **[hardware]**.
 - [x] The same frame in every run of `29_point_streaming` (`C19`, seen on Windows and on the Mac; done 2026-12-28).
-- [ ] The API the viewer showed to be wrong. These break names, so they go into one release, 0.3. The C API may only grow within a major version: either it keeps the old names beside the new ones, or it goes to version 2. The owner decides before the first of these.
+- [ ] The API the viewer showed to be wrong. These break names, so they go into one release, 0.3. The old names go away, in C too: RASM has no users yet, so the C API is version 2 and carries nothing of version 1 (decided by the owner, 2026-12-28).
   - [ ] A smaller public surface for `Engine` and `Renderer` (`D87`).
   - [ ] Backend-neutral names in the low-level API, and in the C API (`D69`, `C3`).
-  - [ ] `cpuFrameMs` (`C14`).
+  - [x] `cpuFrameMs` is `frameMs` (`C14`), and the C API without its second names and its rules for 1.x callers (done 2026-12-28).
 
 **Done when:** the viewer is public, it opens a cloud larger than the Mac's memory, and five people from outside the project have opened a file of their own and said what was missing.
 

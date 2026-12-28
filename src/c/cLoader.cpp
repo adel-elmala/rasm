@@ -95,7 +95,7 @@ namespace
     bool readFontOptions(const rasm_font_load_options *options, FontLoadOptions &result, const char *function)
     {
         rasm_font_load_options values = toC(FontLoadOptions{});
-        if (options != nullptr && !c::readSized(options, c::FONT_LOAD_OPTIONS_SIZE_1_6, &values, sizeof(values), function, "options"))
+        if (options != nullptr && !c::readSized(options, sizeof(rasm_font_load_options), &values, sizeof(values), function, "options"))
             return false;
         if (values.codepoint_count > 0 && !c::checkPointer(values.codepoints, function, "options->codepoints"))
             return false;
@@ -172,7 +172,7 @@ rasm_result RASM_CALL rasm_asset_loader_config_init(rasm_asset_loader_config *co
 try
 {
     const rasm_asset_loader_config defaults = getLoaderDefaults();
-    return c::initSized(config, size, c::ASSET_LOADER_CONFIG_SIZE_1_0, &defaults, sizeof(defaults), __func__, "config");
+    return c::initSized(config, size, sizeof(rasm_asset_loader_config), &defaults, sizeof(defaults), __func__, "config");
 }
 RASM_C_CATCH_RESULT
 
@@ -180,7 +180,7 @@ rasm_result RASM_CALL rasm_engine_config_init(rasm_engine_config *config, uint32
 try
 {
     const rasm_engine_config defaults = {.size = sizeof(rasm_engine_config), .platform = RASM_PLATFORM_TYPE_SDL};
-    return c::initSized(config, size, c::ENGINE_CONFIG_SIZE_1_0, &defaults, sizeof(defaults), __func__, "config");
+    return c::initSized(config, size, sizeof(rasm_engine_config), &defaults, sizeof(defaults), __func__, "config");
 }
 RASM_C_CATCH_RESULT
 
@@ -198,7 +198,7 @@ try
     if (version != RASM_OK)
         return version;
     rasm_engine_config values = {.platform = RASM_PLATFORM_TYPE_SDL};
-    if (!c::readSized(config, c::ENGINE_CONFIG_SIZE_1_0, &values, sizeof(values), __func__, "config") || !c::checkEnum(values.platform, RASM_PLATFORM_TYPE_NATIVE + 1, __func__, "config->platform"))
+    if (!c::readSized(config, sizeof(rasm_engine_config), &values, sizeof(values), __func__, "config") || !c::checkEnum(values.platform, RASM_PLATFORM_TYPE_NATIVE + 1, __func__, "config->platform"))
         return RASM_ERROR_INVALID_ARGUMENT;
     if (values.renderer == nullptr)
     {
@@ -207,8 +207,8 @@ try
     }
     rasm_renderer_config rendererValues;
     rasm_asset_loader_config loaderValues = getLoaderDefaults();
-    if (!c::readRendererConfig(values.renderer, api_version, rendererValues, __func__, "config->renderer") ||
-        (values.loader != nullptr && !c::readSized(values.loader, c::ASSET_LOADER_CONFIG_SIZE_1_0, &loaderValues, sizeof(loaderValues), __func__, "config->loader")))
+    if (!c::readRendererConfig(values.renderer, rendererValues, __func__, "config->renderer") ||
+        (values.loader != nullptr && !c::readSized(values.loader, sizeof(rasm_asset_loader_config), &loaderValues, sizeof(loaderValues), __func__, "config->loader")))
         return RASM_ERROR_INVALID_ARGUMENT;
 
     auto created = std::make_unique<rasm_engine>(toEngineConfig(c::toCpp(rendererValues), static_cast<PlatformType>(values.platform), toCpp(loaderValues)));
@@ -254,7 +254,7 @@ try
     }
     *loader = nullptr;
     rasm_asset_loader_config values = getLoaderDefaults();
-    if (config != nullptr && !c::readSized(config, c::ASSET_LOADER_CONFIG_SIZE_1_0, &values, sizeof(values), __func__, "config"))
+    if (config != nullptr && !c::readSized(config, sizeof(rasm_asset_loader_config), &values, sizeof(values), __func__, "config"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     auto created = std::make_unique<rasm_asset_loader>();
@@ -341,7 +341,7 @@ try
     if (l == nullptr)
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_load_stats values = c::toC(l->getLoadStats());
-    return c::writeSized(stats, c::LOAD_STATS_SIZE_1_1, &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(stats, sizeof(rasm_load_stats), &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -349,7 +349,7 @@ rasm_result RASM_CALL rasm_font_load_options_init(rasm_font_load_options *option
 try
 {
     const rasm_font_load_options defaults = toC(FontLoadOptions{});
-    return c::initSized(options, size, c::FONT_LOAD_OPTIONS_SIZE_1_6, &defaults, sizeof(defaults), __func__, "options");
+    return c::initSized(options, size, sizeof(rasm_font_load_options), &defaults, sizeof(defaults), __func__, "options");
 }
 RASM_C_CATCH_RESULT
 
@@ -393,7 +393,7 @@ try
 {
     const PointCloudLoadOptions cpp;
     const rasm_point_cloud_load_options defaults = {.size = sizeof(rasm_point_cloud_load_options), .scalar = static_cast<uint32_t>(cpp.scalar), .z_up_to_y_up = cpp.zUpToYUp ? RASM_TRUE : RASM_FALSE};
-    return c::initSized(options, size, c::POINT_CLOUD_LOAD_OPTIONS_SIZE_1_12, &defaults, sizeof(defaults), __func__, "options");
+    return c::initSized(options, size, sizeof(rasm_point_cloud_load_options), &defaults, sizeof(defaults), __func__, "options");
 }
 RASM_C_CATCH_RESULT
 
@@ -407,7 +407,7 @@ try
     const PointCloudLoadOptions cpp;
     rasm_point_cloud_load_options values = {.size = sizeof(rasm_point_cloud_load_options), .scalar = static_cast<uint32_t>(cpp.scalar), .z_up_to_y_up = cpp.zUpToYUp ? RASM_TRUE : RASM_FALSE};
     AssetLoader *l = getLoader(loader, __func__);
-    if (l == nullptr || !checkPath(path, __func__) || (options != nullptr && !c::readSized(options, c::POINT_CLOUD_LOAD_OPTIONS_SIZE_1_12, &values, sizeof(values), __func__, "options")) ||
+    if (l == nullptr || !checkPath(path, __func__) || (options != nullptr && !c::readSized(options, sizeof(rasm_point_cloud_load_options), &values, sizeof(values), __func__, "options")) ||
         !c::checkEnum(values.scalar, RASM_POINT_CLOUD_SCALAR_RETURN_NUMBER + 1, __func__, "options->scalar"))
         return RASM_ERROR_INVALID_ARGUMENT;
     auto made = std::make_unique<rasm_point_cloud>();
@@ -435,7 +435,7 @@ try
                                           .point_format = data.pointFormat,
                                           .version_minor = data.versionMinor,
                                           .compressed = data.compressed ? RASM_TRUE : RASM_FALSE};
-    return c::writeSized(info, c::POINT_CLOUD_INFO_SIZE_1_12, &values, sizeof(values), __func__, "info") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(info, sizeof(rasm_point_cloud_info), &values, sizeof(values), __func__, "info") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -449,7 +449,7 @@ rasm_result RASM_CALL rasm_scene_save_options_init(rasm_scene_save_options *opti
 try
 {
     const rasm_scene_save_options defaults = {.size = sizeof(rasm_scene_save_options), .mesh_files = nullptr, .mesh_file_count = 0, .skip_unsaved = RASM_FALSE};
-    return c::initSized(options, size, c::SCENE_SAVE_OPTIONS_SIZE_1_22, &defaults, sizeof(defaults), __func__, "options");
+    return c::initSized(options, size, sizeof(rasm_scene_save_options), &defaults, sizeof(defaults), __func__, "options");
 }
 RASM_C_CATCH_RESULT
 
@@ -471,7 +471,7 @@ try
     if (r == nullptr || l == nullptr || !checkPath(path, __func__))
         return RASM_ERROR_INVALID_ARGUMENT;
     rasm_scene_save_options values = {.size = sizeof(rasm_scene_save_options), .mesh_files = nullptr, .mesh_file_count = 0, .skip_unsaved = RASM_FALSE};
-    if (options != nullptr && !c::readSized(options, c::SCENE_SAVE_OPTIONS_SIZE_1_22, &values, sizeof(values), __func__, "options"))
+    if (options != nullptr && !c::readSized(options, sizeof(rasm_scene_save_options), &values, sizeof(values), __func__, "options"))
         return RASM_ERROR_INVALID_ARGUMENT;
     if (values.mesh_file_count > 0 && !c::checkPointer(values.mesh_files, __func__, "options->mesh_files"))
         return RASM_ERROR_INVALID_ARGUMENT;

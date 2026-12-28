@@ -13,16 +13,16 @@
  * asset loader, and a ground square with a checker texture, both made here in memory. A sun and a warm point light
  * light it.
  *
- * The ground is streamed (1.3): a tile streamer holds it as a root tile and its four quarters, and each frame the
+ * The ground is streamed: a tile streamer holds it as a root tile and its four quarters, and each frame the
  * program passes the quarters as the tiles to draw while the root's error on screen is large, the root otherwise. The
  * streamer hands out each tile once, and the program gives it its mesh and entity then; the quarters draw the same
  * square as the root, so the picture does not change, only who draws it.
  *
- * Three views draw each frame: a top-down map with a reference grid (1.8) into a view texture (a render target), which
+ * Three views draw each frame: a top-down map with a reference grid into a view texture (a render target), which
  * a board in the scene shows; the main camera into the window; and the map again into a corner of the window. Each
- * view draws the shadows of its list (1.18). The main camera has a trackball
+ * view draws the shadows of its list. The main camera has a trackball
  * controller, which a script drives with synthetic mouse events (rasm_add_input_event), the way an application with its
- * own event loop feeds RASM; with --fixed-step, which fixes the easing's time step, frame N is the same on every run. At frame 20 it picks the main view's centre (1.7) and prints what is there, a
+ * own event loop feeds RASM; with --fixed-step, which fixes the easing's time step, frame N is the same on every run. At frame 20 it picks the main view's centre and prints what is there, a
  * couple of frames later; a headless run whose pick hit nothing exits with 1. At the end it prints the frame and pool stats.
  *
  * Flags, as the C++ examples take them: --headless, --frames N (60), --out <file.png> (frame.png), --fixed-step,
@@ -126,6 +126,16 @@ static rasm_vec3 cross(rasm_vec3 a, rasm_vec3 b)
     return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 }
 
+/* A world position: the engine keeps them in doubles. */
+static rasm_dvec3 dvec3(double x, double y, double z)
+{
+    rasm_dvec3 v;
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    return v;
+}
+
 /* The rotation that turns the camera's -Z toward target, with +Y up: the rows of its matrix as a quaternion. */
 static rasm_transform lookAt(rasm_vec3 eye, rasm_vec3 target)
 {
@@ -170,7 +180,7 @@ static rasm_transform lookAt(rasm_vec3 eye, rasm_vec3 target)
         transform.rotation.y = (m12 + m21) / s;
         transform.rotation.z = 0.25f * s;
     }
-    transform.position = eye;
+    transform.position = dvec3(eye.x, eye.y, eye.z);
     transform.scale = vec3(1.0f, 1.0f, 1.0f);
     return transform;
 }
@@ -178,7 +188,7 @@ static rasm_transform lookAt(rasm_vec3 eye, rasm_vec3 target)
 static rasm_transform placed(rasm_vec3 position, float yaw)
 {
     rasm_transform transform;
-    transform.position = position;
+    transform.position = dvec3(position.x, position.y, position.z);
     transform.rotation.x = 0.0f;
     transform.rotation.y = sinf(0.5f * yaw);
     transform.rotation.z = 0.0f;
@@ -476,7 +486,7 @@ int main(int argc, char **argv)
     rasm_add_light_to_scene(renderer, scene, mainShadows[0].light);
     light.type = RASM_LIGHT_TYPE_POINT;
     light.color = vec3(1.0f, 0.6f, 0.3f);
-    light.position = vec3(0.8f, -0.4f, 1.4f);
+    light.position = dvec3(0.8, -0.4, 1.4);
     light.intensity = 6.0f;
     light.range = 6.0f;
     rasm_shadow_desc_init(&mainShadows[1], sizeof(mainShadows[1]));
@@ -502,7 +512,7 @@ int main(int argc, char **argv)
     rasm_camera_controller_init(&controller, sizeof(controller));
     controller.type = RASM_CAMERA_CONTROLLER_TYPE_TRACK_BALL;
     controller.track_ball_radius = sqrtf(1.8f * 1.8f + 0.4f * 0.4f + 3.1f * 3.1f);
-    controller.track_ball_center = vec3(0.0f, 0.0f, 0.0f);
+    controller.track_ball_center = dvec3(0.0, 0.0, 0.0);
     rasm_set_camera_controller(renderer, camera, &controller);
     rasm_add_camera_to_scene(renderer, scene, camera);
 
@@ -524,7 +534,7 @@ int main(int argc, char **argv)
     }
     rasm_add_camera_to_scene(renderer, scene, map);
     {
-        /* The map's reference grid (1.8), just over the ground: orange half-metre cells, every second line major. */
+        /* The map's reference grid, just over the ground: orange half-metre cells, every second line major. */
         rasm_grid grid;
         rasm_grid_init(&grid, sizeof(grid));
         grid.enabled = RASM_TRUE;
@@ -548,7 +558,7 @@ int main(int argc, char **argv)
         return 1;
     }
     {
-        const rasm_texture mapTexture = rasm_get_render_target_texture(renderer, mapTarget);
+        const rasm_texture mapTexture = rasm_get_render_target_color(renderer, mapTarget, 0);
         const rasm_material board = rasm_create_material(renderer, RASM_MATERIAL_TYPE_UNLIT, &mapTexture, 1, RASM_FALSE);
         rasm_transform at = placed(vec3(0.0f, 0.4f, -2.4f), 0.0f);
         at.scale = vec3(1.6f, 1.6f, 1.0f);
@@ -556,7 +566,7 @@ int main(int argc, char **argv)
     }
 
     /* The views, in drawing order: the map texture first, so the board shows this frame's map, then the window's. Each
-     * draws its shadows fitted to its own camera (1.18): the main view the sun's in four cascades and the point light's
+     * draws its shadows fitted to its own camera: the main view the sun's in four cascades and the point light's
      * cube, the maps the sun's in one cascade (they share a camera, so each has its own maps). --no-shadows: none. */
     rasm_view_init(&views[0], sizeof(views[0]));
     views[0].scene = scene;
@@ -586,7 +596,7 @@ int main(int argc, char **argv)
     rasm_get_frame_stats(renderer, &frameStats);
 
     /* 6. The frame loop. Headless, frame N's copy is asked for before it starts and taken once it is drawn. At frame 20
-     * it picks a 5 x 5 rect at the main view's centre (1.7), and prints what it hit a couple of frames later. */
+     * it picks a 5 x 5 rect at the main view's centre, and prints what it hit a couple of frames later. */
     image = rasm_image_create();
     for (frame = 1; rasm_running(renderer); ++frame)
     {
@@ -629,7 +639,7 @@ int main(int argc, char **argv)
         /* --bench averages the frame times after BENCH_WARMUP frames. */
         if (args.bench && frame > BENCH_WARMUP && rasm_get_frame_stats(renderer, &frameStats) == RASM_OK)
         {
-            benchCpuMs += frameStats.cpu_frame_ms;
+            benchCpuMs += frameStats.frame_ms;
             benchGpuMs += frameStats.gpu_frame_ms;
             ++benchFrames;
         }

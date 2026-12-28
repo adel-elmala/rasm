@@ -343,7 +343,7 @@ TEST_CASE("the base path is absolute")
     CHECK(std::filesystem::path(reinterpret_cast<const char8_t *>(path.data())).is_absolute());
 }
 
-TEST_CASE("the 1.1 structs start from the C++ defaults")
+TEST_CASE("the window, input, view and animation structs start from the C++ defaults")
 {
     rasm_view view;
     REQUIRE(rasm_view_init(&view, sizeof(view)) == RASM_OK);
@@ -366,13 +366,14 @@ TEST_CASE("the 1.1 structs start from the C++ defaults")
 
     rasm_render_target_desc target;
     REQUIRE(rasm_render_target_desc_init(&target, sizeof(target)) == RASM_OK);
-    CHECK(target.format == RASM_FORMAT_R8G8B8A8_SRGB);
+    CHECK(target.color_formats[0] == RASM_FORMAT_R8G8B8A8_SRGB);
+    CHECK(target.color_formats[1] == RASM_FORMAT_UNKNOWN);
     CHECK(target.clear_color.w == 1.0f);
 
     rasm_animation_play play;
     REQUIRE(rasm_animation_play_init(&play, sizeof(play)) == RASM_OK);
     CHECK(play.speed == 1.0f);
-    CHECK(play.loop == RASM_TRUE);
+    CHECK(play.loop == RASM_ANIMATION_LOOP_REPEAT);
 
     rasm_window_desc window;
     REQUIRE(rasm_window_desc_init(&window, sizeof(window)) == RASM_OK);
@@ -448,35 +449,12 @@ TEST_CASE("view rects and input areas map as in C++")
     CHECK(rasm_render_views(nullptr, nullptr, 0) == RASM_ERROR_INVALID_ARGUMENT);
 }
 
-TEST_CASE("a 1.1 program is still accepted")
-{
-    // The version check passes and the call goes on to check the config, which a bad enum fails.
-    rasm_renderer_config config;
-    rasm_renderer_config_init(&config, sizeof(config));
-    config.anti_aliasing = 9;
-    rasm_renderer *renderer = nullptr;
-    CHECK(rasm_renderer_create((1u << 16) | 1u, &config, &renderer) == RASM_ERROR_INVALID_ARGUMENT);
-    CHECK(contains(rasm_get_last_error(), "config->anti_aliasing"));
-
-    // A 1.1 caller's controller ends at free_fly_look_sensitivity: the 1.2 fields keep their defaults.
-    rasm_camera_controller controller;
-    std::memset(&controller, 0xAB, sizeof(controller));
-    const uint32_t size11 = static_cast<uint32_t>(offsetof(rasm_camera_controller, free_fly_look_sensitivity) + sizeof(float));
-    REQUIRE(rasm_camera_controller_init(&controller, size11) == RASM_OK);
-    CHECK(controller.free_fly_look_sensitivity == 1.0f);
-    CHECK(reinterpret_cast<const uint8_t *>(&controller.free_fly_up)[0] == 0xAB);
-    controller.type = RASM_CAMERA_CONTROLLER_TYPE_FREE_FLY;
-    rasm_camera_rig *rig = rasm_camera_rig_create(&controller, nullptr);
-    REQUIRE(rig != nullptr);
-    rasm_camera_rig_destroy(rig);
-}
-
-TEST_CASE("the 1.2 fields start from the C++ defaults")
+TEST_CASE("the up axis, the sky and the light start from the C++ defaults")
 {
     rasm_camera_controller controller;
     REQUIRE(rasm_camera_controller_init(&controller, sizeof(controller)) == RASM_OK);
     CHECK(controller.free_fly_up.y == 1.0f);
-    CHECK(controller.track_ball_center_d.x == 0.0);
+    CHECK(controller.track_ball_center.x == 0.0);
 
     rasm_scene_environment environment;
     REQUIRE(rasm_scene_environment_init(&environment, sizeof(environment)) == RASM_OK);
@@ -486,7 +464,6 @@ TEST_CASE("the 1.2 fields start from the C++ defaults")
     rasm_light_desc light;
     REQUIRE(rasm_light_desc_init(&light, sizeof(light)) == RASM_OK);
     CHECK(light.position.x == 1.0f);
-    CHECK(light.position_d.x == 0.0);
 }
 
 // Earth-centred coordinates of Paris, with centimetres and less that a float cannot hold.
@@ -495,21 +472,18 @@ TEST_CASE("a position in doubles goes in and comes out bit for bit")
     const rasm_dvec3 paris = {4197000.123456789, 168000.987654321, 4786000.000001};
     rasm_camera_controller controller;
     rasm_camera_controller_init(&controller, sizeof(controller));
-    rasm_transform_d pose = {paris, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
-    rasm_camera_rig *rig = rasm_camera_rig_create_d(&controller, &pose);
+    rasm_transform pose = {paris, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
+    rasm_camera_rig *rig = rasm_camera_rig_create(&controller, &pose);
     REQUIRE(rig != nullptr);
     rasm_camera_input input;
     rasm_camera_input_init(&input, sizeof(input));
     input.delta_time = 1.0f / 60.0f;
     REQUIRE(rasm_camera_rig_update(rig, &input) == RASM_OK);
-    rasm_transform_d transform;
-    rasm_transform_d target;
-    REQUIRE(rasm_camera_rig_get_transform_d(rig, &transform, &target) == RASM_OK);
+    rasm_transform transform;
+    rasm_transform target;
+    REQUIRE(rasm_camera_rig_get_transform(rig, &transform, &target) == RASM_OK);
     CHECK((transform.position.x == paris.x && transform.position.y == paris.y && transform.position.z == paris.z));
     CHECK((target.position.x == paris.x && target.position.y == paris.y && target.position.z == paris.z));
-    rasm_transform rounded;
-    REQUIRE(rasm_camera_rig_get_transform(rig, &rounded, nullptr) == RASM_OK);
-    CHECK(rounded.position.x == static_cast<float>(paris.x));
     rasm_camera_rig_destroy(rig);
 
     // Render space: a point 2.5 m east of the camera is 2.5 m east of the origin there, and back to the same double.
@@ -532,8 +506,8 @@ TEST_CASE("a free-fly rig turns around its up axis")
     controller.easing_speed = 0.0f;
     controller.free_fly_up = {0.0f, 0.0f, 1.0f};
     // Level with the +Z horizon: the turn of 120 degrees around (1, 1, 1) takes the camera's +Y to +Z and its -Z to -X.
-    const rasm_transform_d pose = {{0.0, 0.0, 6356752.0}, {0.5f, 0.5f, 0.5f, 0.5f}, {1.0f, 1.0f, 1.0f}};
-    rasm_camera_rig *rig = rasm_camera_rig_create_d(&controller, &pose);
+    const rasm_transform pose = {{0.0, 0.0, 6356752.0}, {0.5f, 0.5f, 0.5f, 0.5f}, {1.0f, 1.0f, 1.0f}};
+    rasm_camera_rig *rig = rasm_camera_rig_create(&controller, &pose);
     REQUIRE(rig != nullptr);
     rasm_camera_input input;
     rasm_camera_input_init(&input, sizeof(input));
@@ -541,8 +515,8 @@ TEST_CASE("a free-fly rig turns around its up axis")
     input.mouse_end = {0.6f, 0.0f};
     input.delta_time = 1.0f / 60.0f;
     REQUIRE(rasm_camera_rig_update(rig, &input) == RASM_OK);
-    rasm_transform_d transform;
-    REQUIRE(rasm_camera_rig_get_transform_d(rig, &transform, nullptr) == RASM_OK);
+    rasm_transform transform;
+    REQUIRE(rasm_camera_rig_get_transform(rig, &transform, nullptr) == RASM_OK);
     const glm::quat rotation(transform.rotation.w, transform.rotation.x, transform.rotation.y, transform.rotation.z);
     const glm::vec3 up = rotation * glm::vec3(0.0f, 1.0f, 0.0f);
     const glm::vec3 forward = rotation * glm::vec3(0.0f, 0.0f, -1.0f);
@@ -556,7 +530,7 @@ TEST_CASE("a free-fly rig turns around its up axis")
     rasm_camera_rig_destroy(rig);
 }
 
-TEST_CASE("the 1.3 structs start from the C++ defaults")
+TEST_CASE("the tile streamer structs start from the C++ defaults")
 {
     rasm_renderer_config config;
     REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
@@ -589,7 +563,7 @@ TEST_CASE("the 1.3 structs start from the C++ defaults")
     CHECK(content.texture_count == 0);
 }
 
-TEST_CASE("the 1.4 terrain structs start from the C++ defaults, and the helpers follow the C++ ones")
+TEST_CASE("the terrain structs start from the C++ defaults, and the helpers follow the C++ ones")
 {
     const rasm::TerrainTileDesc defaults;
     rasm_terrain_tile_desc desc;
@@ -626,7 +600,7 @@ TEST_CASE("the 1.4 terrain structs start from the C++ defaults, and the helpers 
     CHECK(position.x == doctest::Approx(10.0 - 20.0));
     CHECK(position.y == doctest::Approx(20.0 + 10.0 - (20.0 * 20.0 + 30.0 * 30.0) / (2.0 * radius)).epsilon(1e-12));
     CHECK(position.z == doctest::Approx(30.0 - 30.0));
-    rasm_transform_d transform;
+    rasm_transform transform;
     REQUIRE(rasm_get_terrain_transform(&desc, &transform) == RASM_OK);
     const double floor = 5.0 - 2.0 * 50.0 * 50.0 / (2.0 * radius);
     CHECK(transform.position.y == doctest::Approx(20.0 + floor).epsilon(1e-12));
@@ -646,7 +620,7 @@ TEST_CASE("the 1.4 terrain structs start from the C++ defaults, and the helpers 
     CHECK(rasm_get_terrain_mesh(nullptr, 32).id == 0);
 }
 
-TEST_CASE("the 1.5 structs start from the C++ defaults")
+TEST_CASE("the mesh build and vector structs start from the C++ defaults")
 {
     rasm_mesh_build_options options;
     REQUIRE(rasm_mesh_build_options_init(&options, sizeof(options)) == RASM_OK);
@@ -731,7 +705,7 @@ TEST_CASE("meshes and vector features build on any thread, with no renderer")
     rasm_vector_geometry_destroy(other);
 }
 
-TEST_CASE("the 1.6 structs start from the C++ defaults")
+TEST_CASE("the font and label structs start from the C++ defaults")
 {
     const rasm::FontLoadOptions fontDefaults;
     rasm_font_load_options options;
@@ -746,11 +720,10 @@ TEST_CASE("the 1.6 structs start from the C++ defaults")
     CHECK(label.anchor == RASM_LABEL_ANCHOR_CENTER);
     CHECK(label.priority == labelDefaults.priority);
     CHECK(label.text == nullptr);
-    CHECK(offsetof(rasm_material_desc, font) > offsetof(rasm_material_desc, vector));
     CHECK(RASM_MAX_LABEL_REACH == rasm::MAX_LABEL_REACH);
 }
 
-TEST_CASE("the 1.7 structs start from the C++ defaults, and a pick call with a bad argument gives a last error")
+TEST_CASE("the pick structs start from the C++ defaults, and a pick call with a bad argument gives a last error")
 {
     const rasm::PickDesc defaults;
     rasm_pick_desc desc;
@@ -782,7 +755,7 @@ TEST_CASE("the 1.7 structs start from the C++ defaults, and a pick call with a b
     CHECK(rasm_get_view_pixel(nullptr, rasm_window{}, nullptr, 1.0f, 1.0f, &x, &y) == RASM_FALSE);
 }
 
-TEST_CASE("the 1.8 structs start from the C++ defaults, and a grid call with a bad argument gives a last error")
+TEST_CASE("the camera button and grid structs start from the C++ defaults, and a grid call with a bad argument gives a last error")
 {
     const rasm::Grid defaults;
     rasm_grid grid;
@@ -828,7 +801,7 @@ TEST_CASE("the 1.8 structs start from the C++ defaults, and a grid call with a b
     CHECK(rasm_camera_input_state_set_buttons(nullptr, &buttons) == RASM_ERROR_INVALID_ARGUMENT);
 }
 
-TEST_CASE("the 1.10 structs start from the C++ defaults, and a point cloud chunk builds on any thread")
+TEST_CASE("the point cloud chunk structs start from the C++ defaults, and a point cloud chunk builds on any thread")
 {
     const rasm::PointMaterial defaults;
     rasm_material_desc desc = {};
@@ -870,7 +843,7 @@ TEST_CASE("the 1.10 structs start from the C++ defaults, and a point cloud chunk
     CHECK(rasm_create_colormap_preset(nullptr, RASM_COLORMAP_TURBO).id == 0);
 }
 
-TEST_CASE("the 1.11 config field starts from the C++ default, and the compute points calls check their renderer")
+TEST_CASE("the compute points config starts from the C++ default, and the compute points calls check their renderer")
 {
     rasm_renderer_config config;
     REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
@@ -1025,7 +998,7 @@ TEST_CASE("a tile streamer call with a bad argument gives a code and a last erro
     rasm_tile_streamer_destroy(nullptr);
 }
 
-TEST_CASE("the 1.12 structs start from the C++ defaults, an octree builds on any thread, and its nodes are its chunks")
+TEST_CASE("the point cloud octree structs start from the C++ defaults, an octree builds on any thread, and its nodes are its chunks")
 {
     const rasm::PointMaterial defaults;
     rasm_material_desc desc = {};
@@ -1098,20 +1071,15 @@ TEST_CASE("the 1.12 structs start from the C++ defaults, an octree builds on any
     CHECK(rasm_update_material(nullptr, rasm_material{1}, &desc) == RASM_ERROR_INVALID_ARGUMENT);
 }
 
-TEST_CASE("the 1.15 material blend method is the C++ one, at the end of the material desc")
+TEST_CASE("the material blend method is the C++ one")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 15);
     CHECK(RASM_BLEND_METHOD_SORTED == static_cast<uint32_t>(rasm::BlendMethod::SORTED));
     CHECK(RASM_BLEND_METHOD_WEIGHTED == static_cast<uint32_t>(rasm::BlendMethod::WEIGHTED));
     CHECK(RASM_BLEND_METHOD_ADDITIVE == static_cast<uint32_t>(rasm::BlendMethod::ADDITIVE));
-    CHECK(offsetof(rasm_material_desc, blend_method) == offsetof(rasm_material_desc, vector_colors) + sizeof(rasm_scalar_colors));
 }
 
-TEST_CASE("the 1.36 scalars of a point: a chunk with three, and the material's choice past an older caller's struct")
+TEST_CASE("the scalars of a point: a chunk with three")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 36);
-    // An older caller's rasm_material_desc ended in padding, which it does not set.
-    CHECK(offsetof(rasm_material_desc, point_scalar) == offsetof(rasm_material_desc, blend_method) + 2 * sizeof(uint32_t));
     rasm_point_cloud_chunk_desc chunk;
     REQUIRE(rasm_point_cloud_chunk_desc_init(&chunk, sizeof(chunk)) == RASM_OK);
     CHECK(chunk.scalar_count == 1);
@@ -1126,13 +1094,9 @@ TEST_CASE("the 1.36 scalars of a point: a chunk with three, and the material's c
     rasm_mesh_build_destroy(build);
     chunk.scalar_count = 4;
     CHECK(rasm_build_point_cloud_chunk(&chunk, &build) == RASM_ERROR_INVALID_ARGUMENT);
-    // From before 1.36: one scalar, whatever lies behind the struct.
-    chunk.size = offsetof(rasm_point_cloud_chunk_desc, scalar_count);
-    CHECK(rasm_build_point_cloud_chunk(&chunk, &build) == RASM_OK);
-    rasm_mesh_build_destroy(build);
 }
 
-TEST_CASE("the 1.38 point reaches a camera rig, and an input of 1.37 zooms at the center")
+TEST_CASE("the point reaches a camera rig, and an input without one zooms at the center")
 {
     rasm_camera_controller controller;
     rasm_camera_controller_init(&controller, sizeof(controller));
@@ -1142,16 +1106,15 @@ TEST_CASE("the 1.38 point reaches a camera rig, and an input of 1.37 zooms at th
     rasm_camera_input input;
     REQUIRE(rasm_camera_input_init(&input, sizeof(input)) == RASM_OK);
     input.wheel_delta = 1.0f;
-    input.has_point = RASM_TRUE;
     input.point = {4.0, 0.0, 0.0};
-    const uint32_t sizes[] = {static_cast<uint32_t>(sizeof(input)), static_cast<uint32_t>(offsetof(rasm_camera_input, aspect))};
+    const rasm_bool hasPoint[] = {RASM_TRUE, RASM_FALSE};
     const double x[] = {0.4, 0.0};
     const rasm_transform pose = {{0.0f, 0.0f, 10.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}; // where the controller has the camera
     for (int i = 0; i < 2; ++i)
     {
         rasm_camera_rig *rig = rasm_camera_rig_create(&controller, &pose);
         REQUIRE(rig != nullptr);
-        input.size = sizes[i];
+        input.has_point = hasPoint[i];
         REQUIRE(rasm_camera_rig_update(rig, &input) == RASM_OK);
         rasm_transform transform;
         REQUIRE(rasm_camera_rig_get_transform(rig, &transform, nullptr) == RASM_OK);
@@ -1161,12 +1124,8 @@ TEST_CASE("the 1.38 point reaches a camera rig, and an input of 1.37 zooms at th
     }
 }
 
-TEST_CASE("the 1.37 clip planes: a box is six planes toward its inside, and the material field is at the end")
+TEST_CASE("the clip planes: a box is six planes toward its inside")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 37);
-    // Past what a 1.36 caller's size covers, padding included.
-    CHECK(offsetof(rasm_material_desc, clipped) == offsetof(rasm_material_desc, point_scalar) + 2 * sizeof(uint32_t));
-    CHECK(offsetof(rasm_material_desc, clipped) % alignof(rasm_material_desc) == 0);
     rasm_clip_plane planes[6];
     REQUIRE(rasm_make_clip_box({1.0, 2.0, 3.0}, {0.5, 1.0, 2.0}, {0.0f, 0.0f, 0.0f, 1.0f}, planes) == RASM_OK);
     // The +X side, kept toward -X, then the -X side.
@@ -1181,9 +1140,8 @@ TEST_CASE("the 1.37 clip planes: a box is six planes toward its inside, and the 
     CHECK(rasm_get_camera_clip_planes(nullptr, rasm_camera{1}, planes, 6) == 0);
 }
 
-TEST_CASE("the 1.16 export structs start from the C++ defaults, and an export call with a bad argument gives a last error")
+TEST_CASE("the export structs start from the C++ defaults, and an export call with a bad argument gives a last error")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 16);
     const rasm::ExportDesc defaults;
     rasm_export_desc desc;
     REQUIRE(rasm_export_desc_init(&desc, sizeof(desc)) == RASM_OK);
@@ -1216,13 +1174,12 @@ TEST_CASE("the 1.16 export structs start from the C++ defaults, and an export ca
     CHECK(rasm_export_desc_init(&desc, 8) == RASM_ERROR_INVALID_ARGUMENT);
 }
 
-TEST_CASE("the 1.14 structs start from the C++ defaults, a glyph chunk builds on any thread, and data lines take values")
+TEST_CASE("the glyph structs start from the C++ defaults, a glyph chunk builds on any thread, and data lines take values")
 {
     CHECK(RASM_MAX_GLYPH_CHUNK_GLYPHS == rasm::MAX_GLYPH_CHUNK_GLYPHS);
     CHECK(RASM_PICK_HIT_GLYPH == rasm::PICK_HIT_GLYPH);
     CHECK(RASM_PICK_SKIP_GLYPHS == rasm::PICK_SKIP_GLYPHS);
     CHECK((RASM_PICK_SKIP_ALL & RASM_PICK_SKIP_GLYPHS) != 0);
-    CHECK(RASM_C_API_VERSION_MINOR >= 14);
     rasm_glyph_chunk_desc chunk;
     REQUIRE(rasm_glyph_chunk_desc_init(&chunk, sizeof(chunk)) == RASM_OK);
     CHECK(chunk.size == sizeof(chunk));
@@ -1275,32 +1232,23 @@ TEST_CASE("the 1.14 structs start from the C++ defaults, a glyph chunk builds on
     CHECK(vertexCount == 4);
     rasm_vector_geometry_destroy(geometry);
 
-    // The new fields come after the 1.10 ones, so a caller of an older version passes a smaller desc.
-    CHECK(offsetof(rasm_material_desc, glyphs) > offsetof(rasm_material_desc, points));
-    CHECK(offsetof(rasm_material_desc, vector_colors) == offsetof(rasm_material_desc, glyphs) + sizeof(rasm_scalar_colors));
-    CHECK(offsetof(rasm_frame_stats, glyphs) > offsetof(rasm_frame_stats, lights_dropped));
-    CHECK(offsetof(rasm_frame_stats, glyphs_visible) == offsetof(rasm_frame_stats, glyphs) + sizeof(uint32_t));
     rasm_frame_stats stats = {.size = sizeof(rasm_frame_stats)};
     CHECK(rasm_get_frame_stats(nullptr, &stats) == RASM_ERROR_INVALID_ARGUMENT);
 }
 
-TEST_CASE("the 1.17 graph structs start from the C++ defaults, and graph, command and resource calls check their arguments")
+TEST_CASE("the graph structs start from the C++ defaults, and graph, command and resource calls check their arguments")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 17);
     CHECK(RASM_PUSH_CONSTANTS_SIZE == rasm::PUSH_CONSTANTS_SIZE);
     CHECK(RASM_MAX_COLOR_ATTACHMENTS == rasm::MAX_COLOR_ATTACHMENTS);
     CHECK(RASM_SCENE_COLOR_FORMAT == static_cast<uint32_t>(rasm::SCENE_COLOR_FORMAT));
     CHECK(RASM_MOTION_FORMAT == static_cast<uint32_t>(rasm::MOTION_FORMAT));
     CHECK(sizeof(rasm_pass_resource) == 16);
 
-    // The 1.1 fields keep their offsets; the 1.17 ones follow.
-    CHECK(offsetof(rasm_render_target_desc, swapchain_scale) > offsetof(rasm_render_target_desc, readable));
     rasm_render_target_desc target;
     REQUIRE(rasm_render_target_desc_init(&target, sizeof(target)) == RASM_OK);
     const rasm::RenderTargetDesc targetDefaults;
     CHECK(target.swapchain_scale == targetDefaults.swapchainScale);
     CHECK(target.depth_format == RASM_FORMAT_UNKNOWN);
-    CHECK(target.more_color_formats[0] == RASM_FORMAT_UNKNOWN);
     CHECK(target.samples == targetDefaults.samples);
     CHECK(target.history == RASM_FALSE);
     CHECK(target.storage == RASM_FALSE);
@@ -1387,15 +1335,12 @@ TEST_CASE("the 1.17 graph structs start from the C++ defaults, and graph, comman
     CHECK(rasm_get_gpu_timer_ms(nullptr, 0) == 0.0f);
 }
 
-TEST_CASE("the 1.18 view shadows and inspection start from the C++ defaults, and the debug calls check their renderer")
+TEST_CASE("the view shadows and inspection start from the C++ defaults, and the debug calls check their renderer")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 18);
     CHECK(RASM_MAX_VIEW_SHADOWS == rasm::MAX_VIEW_SHADOWS);
     CHECK(RASM_INSPECT_ALL_SAMPLES == rasm::INSPECT_ALL_SAMPLES);
     CHECK(RASM_INSPECT_TILES == rasm::INSPECT_TILES);
 
-    // The 1.1 fields keep their offsets; the shadows follow, none by default.
-    CHECK(offsetof(rasm_view, shadow_count) > offsetof(rasm_view, anti_aliasing));
     rasm_view view;
     REQUIRE(rasm_view_init(&view, sizeof(view)) == RASM_OK);
     CHECK(view.shadow_count == 0);
@@ -1427,9 +1372,8 @@ TEST_CASE("the 1.18 view shadows and inspection start from the C++ defaults, and
 
 #if defined(RASM_IMGUI)
 // The test has Dear ImGui's headers, so its sizes are a binding's built with RASM's imconfig.h.
-TEST_CASE("the 1.19 UI calls give RASM's Dear ImGui, and the layout check names the first difference")
+TEST_CASE("the UI calls give RASM's Dear ImGui, and the layout check names the first difference")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 19);
     uint32_t versionNum = 0;
     const char *version = rasm_get_imgui_version(&versionNum);
     REQUIRE(version != nullptr);
@@ -1467,35 +1411,23 @@ TEST_CASE("the 1.19 UI calls give RASM's Dear ImGui, and the layout check names 
 }
 #endif
 
-TEST_CASE("the 1.21 shader_pack starts NULL, after every field a 1.20 caller sets")
+TEST_CASE("the shader_pack starts NULL")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 21);
     rasm_renderer_config config;
     REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
     CHECK(config.shader_pack == nullptr);
-    CHECK(offsetof(rasm_renderer_config, shader_pack) >= offsetof(rasm_renderer_config, shader_threads) + sizeof(uint32_t));
-    CHECK(offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *) <= sizeof(rasm_renderer_config));
 }
 
-TEST_CASE("the 1.23 shader_pack_only and shader_record start off, after every field a 1.22 caller sets")
+TEST_CASE("the shader_pack_only and shader_record start off")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 23);
     rasm_renderer_config config;
     REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
     CHECK(config.shader_pack_only == RASM_FALSE);
     CHECK(config.shader_record == nullptr);
-    CHECK(offsetof(rasm_renderer_config, shader_pack_only) >= offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *));
-    CHECK(offsetof(rasm_renderer_config, shader_record) > offsetof(rasm_renderer_config, shader_pack_only));
-    CHECK(offsetof(rasm_renderer_config, shader_record) + sizeof(const char *) <= offsetof(rasm_renderer_config, max_particles));
-
-    rasm_renderer_config older;
-    REQUIRE(rasm_renderer_config_init(&older, offsetof(rasm_renderer_config, shader_pack_only)) == RASM_OK);
-    CHECK(older.shader_pack == nullptr);
 }
 
-TEST_CASE("the 1.22 scene file calls check their arguments, and a mesh build is written as a .rmesh")
+TEST_CASE("the scene file calls check their arguments, and a mesh build is written as a .rmesh")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 22);
     rasm_scene_save_options options;
     REQUIRE(rasm_scene_save_options_init(&options, sizeof(options)) == RASM_OK);
     CHECK(options.size == sizeof(options));
@@ -1535,9 +1467,8 @@ TEST_CASE("the 1.22 scene file calls check their arguments, and a mesh build is 
     rasm_mesh_build_destroy(build);
 }
 
-TEST_CASE("the 1.25 attachment, node transform and root motion calls check their arguments")
+TEST_CASE("the attachment, node transform and root motion calls check their arguments")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 25);
     const rasm_entity none = {0};
     CHECK(rasm_attach_entity(nullptr, none, none, 0) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(contains(rasm_get_last_error(), "renderer is NULL"));
@@ -1553,9 +1484,8 @@ TEST_CASE("the 1.25 attachment, node transform and root motion calls check their
     CHECK(sizeof(rasm_dmat4) == 16 * sizeof(double));
 }
 
-TEST_CASE("the 1.26 particle emitter desc starts from the C++ defaults, max_particles is last, and the calls check their arguments")
+TEST_CASE("the particle emitter desc starts from the C++ defaults, max_particles too, and the calls check their arguments")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 26);
     const rasm::ParticleEmitterDesc defaults;
     rasm_particle_emitter_desc desc;
     REQUIRE(rasm_particle_emitter_desc_init(&desc, sizeof(desc)) == RASM_OK);
@@ -1583,7 +1513,6 @@ TEST_CASE("the 1.26 particle emitter desc starts from the C++ defaults, max_part
     rasm_renderer_config config;
     REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
     CHECK(config.max_particles == rasm::RendererConfig{}.maxParticles);
-    CHECK(offsetof(rasm_renderer_config, max_particles) + sizeof(uint32_t) <= sizeof(rasm_renderer_config));
 
     const rasm_particle_emitter none = {0};
     const rasm_scene scene = {0};
@@ -1591,7 +1520,7 @@ TEST_CASE("the 1.26 particle emitter desc starts from the C++ defaults, max_part
     CHECK(rasm_create_particle_emitter(nullptr, scene, &desc, &made) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(contains(rasm_get_last_error(), "renderer is NULL"));
     CHECK(rasm_update_particle_emitter(nullptr, none, &desc) == RASM_ERROR_INVALID_ARGUMENT);
-    const rasm_transform_d transform = {};
+    const rasm_transform transform = {};
     CHECK(rasm_set_particle_emitter_transform(nullptr, none, &transform) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(rasm_get_particle_emitter(nullptr, none, &desc) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(rasm_destroy_particle_emitter(nullptr, none) == RASM_ERROR_INVALID_ARGUMENT);
@@ -1600,9 +1529,8 @@ TEST_CASE("the 1.26 particle emitter desc starts from the C++ defaults, max_part
     CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
 }
 
-TEST_CASE("the 1.27 decal desc starts from the C++ defaults, the frame stats end with the decals, and the calls check their arguments")
+TEST_CASE("the decal desc starts from the C++ defaults, and the calls check their arguments")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 27);
     const rasm::DecalDesc defaults;
     rasm_decal_desc desc;
     REQUIRE(rasm_decal_desc_init(&desc, sizeof(desc)) == RASM_OK);
@@ -1616,9 +1544,7 @@ TEST_CASE("the 1.27 decal desc starts from the C++ defaults, the frame stats end
     CHECK(desc.fade_end == 0.0f);
     CHECK(desc.priority == 0);
     CHECK(desc.albedo.id == 0);
-    CHECK(offsetof(rasm_decal_desc, priority) + sizeof(int32_t) == sizeof(rasm_decal_desc));
     CHECK(rasm_decal_desc_init(&desc, 4) == RASM_ERROR_INVALID_ARGUMENT);
-    CHECK(offsetof(rasm_frame_stats, decals_dropped) + sizeof(uint32_t) == offsetof(rasm_frame_stats, cpu_work_ms));
 
     const rasm_decal none = {0};
     const rasm_scene scene = {0};
@@ -1637,24 +1563,8 @@ TEST_CASE("the 1.27 decal desc starts from the C++ defaults, the frame stats end
     CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
 }
 
-TEST_CASE("the 1.28 frame stats end with the CPU's work time")
+TEST_CASE("the renderer config checks the present mode")
 {
-    CHECK(RASM_C_API_VERSION_MINOR >= 28);
-    CHECK(offsetof(rasm_frame_stats, cpu_work_ms) + sizeof(float) <= sizeof(rasm_frame_stats));
-    rasm_frame_stats stats = {.size = sizeof(rasm_frame_stats)};
-    CHECK(rasm_get_frame_stats(nullptr, &stats) == RASM_ERROR_INVALID_ARGUMENT);
-}
-
-TEST_CASE("the 1.29 frame stats end with the frame thread's CPU time")
-{
-    CHECK(RASM_C_API_VERSION_MINOR >= 29);
-    CHECK(offsetof(rasm_frame_stats, cpu_work_ms) + sizeof(float) == offsetof(rasm_frame_stats, cpu_thread_ms));
-    CHECK(sizeof(rasm_frame_stats) - offsetof(rasm_frame_stats, cpu_thread_ms) < sizeof(uint64_t) + sizeof(float));
-}
-
-TEST_CASE("the 1.33 renderer config ends with the present mode")
-{
-    CHECK(RASM_C_API_VERSION_MINOR >= 33);
     rasm_renderer_config config;
     REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
     CHECK(config.present_mode == RASM_PRESENT_MODE_FIFO);
@@ -1662,11 +1572,4 @@ TEST_CASE("the 1.33 renderer config ends with the present mode")
     rasm_renderer *renderer = nullptr;
     CHECK(rasm_renderer_create(RASM_C_API_VERSION, &config, &renderer) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(contains(rasm_get_last_error(), "present_mode"));
-
-    // The last field, in what was the struct's padding, so a 1.32 caller's bytes there are not read.
-    CHECK(offsetof(rasm_renderer_config, max_particles) + sizeof(uint32_t) == offsetof(rasm_renderer_config, present_mode));
-    CHECK(offsetof(rasm_renderer_config, present_mode) + sizeof(rasm_present_mode) == sizeof(rasm_renderer_config));
-    config.anti_aliasing = 99; // so the call fails before it makes a device
-    CHECK(rasm_renderer_create((RASM_C_API_VERSION_MAJOR << 16) | 32, &config, &renderer) == RASM_ERROR_INVALID_ARGUMENT);
-    CHECK(contains(rasm_get_last_error(), "anti_aliasing"));
 }

@@ -14,7 +14,7 @@ rasm_result RASM_CALL rasm_animation_play_init(rasm_animation_play *play, uint32
 try
 {
     const rasm_animation_play defaults = c::toC(AnimationPlay{});
-    return c::initSized(play, size, c::ANIMATION_PLAY_SIZE_1_1, &defaults, sizeof(defaults), __func__, "play");
+    return c::initSized(play, size, sizeof(rasm_animation_play), &defaults, sizeof(defaults), __func__, "play");
 }
 RASM_C_CATCH_RESULT
 
@@ -39,7 +39,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_animation_play values = c::toC(AnimationPlay{});
-    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::readSized(play, c::ANIMATION_PLAY_SIZE_1_1, &values, sizeof(values), __func__, "play"))
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::readSized(play, sizeof(rasm_animation_play), &values, sizeof(values), __func__, "play"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     r->playAnimation(c::toCpp(entity), c::toCpp(values));
@@ -160,7 +160,7 @@ rasm_result RASM_CALL rasm_animation_layer_init(rasm_animation_layer *layer, uin
 try
 {
     const rasm_animation_layer defaults = c::toC(AnimationLayer{});
-    return c::initSized(layer, size, c::ANIMATION_LAYER_SIZE_1_24, &defaults, sizeof(defaults), __func__, "layer");
+    return c::initSized(layer, size, sizeof(rasm_animation_layer), &defaults, sizeof(defaults), __func__, "layer");
 }
 RASM_C_CATCH_RESULT
 
@@ -181,7 +181,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_animation_layer values = c::toC(AnimationLayer{});
-    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::readSized(desc, c::ANIMATION_LAYER_SIZE_1_24, &values, sizeof(values), __func__, "desc"))
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::readSized(desc, sizeof(rasm_animation_layer), &values, sizeof(values), __func__, "desc"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     r->setAnimationLayer(c::toCpp(entity), layer, c::toCpp(values));
@@ -234,7 +234,7 @@ try
     AnimationState result;
     const bool found = r->getAnimationState(c::toCpp(entity), layer, result);
     const rasm_animation_state values = c::toC(result);
-    if (!c::writeSized(state, c::ANIMATION_STATE_SIZE_1_24, &values, sizeof(values), __func__, "state"))
+    if (!c::writeSized(state, sizeof(rasm_animation_state), &values, sizeof(values), __func__, "state"))
         return RASM_ERROR_INVALID_ARGUMENT;
     return found ? RASM_OK : RASM_ERROR_FAILED;
 }
@@ -281,7 +281,7 @@ try
         return RASM_ERROR_INVALID_ARGUMENT;
     }
     const rasm_animation_event_hit values = c::toC(hits[index]);
-    return c::writeSized(hit, c::ANIMATION_EVENT_HIT_SIZE_1_24, &values, sizeof(values), __func__, "hit") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(hit, sizeof(rasm_animation_event_hit), &values, sizeof(values), __func__, "hit") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 

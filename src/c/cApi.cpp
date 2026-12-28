@@ -101,10 +101,10 @@ namespace rasm::c
 
         static_assert(RASM_MAX_ANIMATION_LAYERS == MAX_ANIMATION_LAYERS);
         static_assert(RASM_MAX_ANIMATION_TRACKS == MAX_ANIMATION_TRACKS);
-        static_assert(RASM_ANIMATION_LOOP_REPEAT == asNumber(AnimationLoop::REPEAT) + 1);
-        static_assert(RASM_ANIMATION_LOOP_CLAMP == asNumber(AnimationLoop::CLAMP) + 1);
-        static_assert(RASM_ANIMATION_LOOP_ONCE == asNumber(AnimationLoop::ONCE) + 1);
-        static_assert(RASM_ANIMATION_LOOP_PING_PONG == asNumber(AnimationLoop::PING_PONG) + 1);
+        static_assert(RASM_ANIMATION_LOOP_REPEAT == asNumber(AnimationLoop::REPEAT));
+        static_assert(RASM_ANIMATION_LOOP_CLAMP == asNumber(AnimationLoop::CLAMP));
+        static_assert(RASM_ANIMATION_LOOP_ONCE == asNumber(AnimationLoop::ONCE));
+        static_assert(RASM_ANIMATION_LOOP_PING_PONG == asNumber(AnimationLoop::PING_PONG));
         static_assert(RASM_ANIMATION_BLEND_OVERRIDE == asNumber(AnimationBlend::OVERRIDE));
         static_assert(RASM_ANIMATION_BLEND_ADDITIVE == asNumber(AnimationBlend::ADDITIVE));
         static_assert(RASM_PARTICLE_SHAPE_POINT == asNumber(ParticleShape::POINT));
@@ -548,14 +548,11 @@ namespace rasm::c
         return false;
     }
 
-    bool readRendererConfig(const rasm_renderer_config *source, uint32_t apiVersion, rasm_renderer_config &config, const char *function, const char *name)
+    bool readRendererConfig(const rasm_renderer_config *source, rasm_renderer_config &config, const char *function, const char *name)
     {
         config = toC(RendererConfig{});
-        if (!readSized(source, RENDERER_CONFIG_SIZE_1_0, &config, sizeof(config), function, name))
+        if (!readSized(source, sizeof(rasm_renderer_config), &config, sizeof(config), function, name))
             return false;
-        // The struct's padding before 1.33, so an older caller's size counts it and its value is not set.
-        if ((apiVersion & 0xFFFFu) < 33)
-            config.present_mode = RASM_PRESENT_MODE_FIFO;
         return checkEnum(config.native_window.type, RASM_NATIVE_WINDOW_TYPE_CANVAS + 1, function, "config->native_window.type") &&
                checkEnum(config.preferred_backend, RASM_BACKEND_WEBGPU + 1, function, "config->preferred_backend") &&
                checkEnum(config.meshlet_path, RASM_MESHLET_PATH_AUTO + 1, function, "config->meshlet_path") &&
@@ -581,55 +578,16 @@ namespace rasm::c
 
     Transform toCpp(const rasm_transform &transform)
     {
-        return {.position = glm::dvec3(toCpp(transform.position)),
+        return {.position = toCpp(transform.position),
                 .rotation = glm::quat(transform.rotation.w, transform.rotation.x, transform.rotation.y, transform.rotation.z),
                 .scale = toCpp(transform.scale)};
     }
 
     rasm_transform toC(const Transform &transform)
     {
-        return {.position = toC(glm::vec3(transform.position)),
-                .rotation = {transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w},
-                .scale = toC(transform.scale)};
-    }
-
-    Transform toCpp(const rasm_transform_d &transform)
-    {
-        return {.position = toCpp(transform.position),
-                .rotation = glm::quat(transform.rotation.w, transform.rotation.x, transform.rotation.y, transform.rotation.z),
-                .scale = toCpp(transform.scale)};
-    }
-
-    rasm_transform_d toTransformD(const Transform &transform)
-    {
         return {.position = toC(transform.position),
                 .rotation = {transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w},
                 .scale = toC(transform.scale)};
-    }
-
-    // A coordinate past a float's range has a float part of 0 and is all remainder, so the sum stays the double.
-    glm::vec3 getFloatPart(const glm::dvec3 &v)
-    {
-        glm::vec3 part = glm::vec3(v);
-        for (int i = 0; i < 3; ++i)
-            part[i] = std::isfinite(part[i]) ? part[i] : 0.0f;
-        return part;
-    }
-
-    rasm_vec3 toFloatPart(const glm::dvec3 &v)
-    {
-        return toC(getFloatPart(v));
-    }
-
-    rasm_dvec3 toRemainder(const glm::dvec3 &v)
-    {
-        return toC(v - glm::dvec3(getFloatPart(v)));
-    }
-
-    rasm_dvec3 keepRemainder(const rasm_vec3 &given, const rasm_vec3 &current, const rasm_dvec3 &currentRemainder)
-    {
-        const bool unchanged = given.x == current.x && given.y == current.y && given.z == current.z;
-        return unchanged ? currentRemainder : rasm_dvec3{0.0, 0.0, 0.0};
     }
 
     bool checkFinite(const rasm_dvec3 &v, const char *function, const char *name)
@@ -807,7 +765,7 @@ namespace rasm::c
                 .intensity = light.intensity,
                 .range = light.range,
                 .color = toCpp(light.color),
-                .position = glm::dvec3(toCpp(light.position)) + toCpp(light.position_d),
+                .position = toCpp(light.position),
                 .direction = toCpp(light.direction),
                 .innerConeAngle = light.inner_cone_angle,
                 .outerConeAngle = light.outer_cone_angle};
@@ -820,11 +778,10 @@ namespace rasm::c
                 .intensity = light.intensity,
                 .range = light.range,
                 .color = toC(light.color),
-                .position = toFloatPart(light.position),
+                .position = toC(light.position),
                 .direction = toC(light.direction),
                 .inner_cone_angle = light.innerConeAngle,
-                .outer_cone_angle = light.outerConeAngle,
-                .position_d = toRemainder(light.position)};
+                .outer_cone_angle = light.outerConeAngle};
     }
 
     // The name and the handle stay the current material's.
@@ -1027,7 +984,7 @@ namespace rasm::c
             reportError(function, "controller->track_ball_up is not finite.");
             return false;
         }
-        return checkFinite(controller.track_ball_center_d, function, "controller->track_ball_center_d") &&
+        return checkFinite(controller.track_ball_center, function, "controller->track_ball_center") &&
                checkEnum(controller.type, RASM_CAMERA_CONTROLLER_TYPE_NONE + 1, function, "controller->type") &&
                checkEnum(controller.track_ball_style, RASM_ORBIT_STYLE_ARCBALL + 1, function, "controller->track_ball_style");
     }
@@ -1117,7 +1074,7 @@ namespace rasm::c
         CameraController result = {.type = static_cast<CameraController::Type>(controller.type), .easingSpeed = controller.easing_speed};
         if (result.type == CameraController::Type::TRACK_BALL)
             result.trackBall = {.radius = controller.track_ball_radius,
-                                .center = glm::dvec3(toCpp(controller.track_ball_center)) + toCpp(controller.track_ball_center_d),
+                                .center = toCpp(controller.track_ball_center),
                                 .orbitSensitivity = controller.track_ball_orbit_sensitivity,
                                 .style = static_cast<CameraController::OrbitStyle>(controller.track_ball_style),
                                 .up = toCpp(controller.track_ball_up)};
@@ -1136,13 +1093,12 @@ namespace rasm::c
                 .type = RASM_CAMERA_CONTROLLER_TYPE_NONE,
                 .easing_speed = CameraController{}.easingSpeed,
                 .track_ball_radius = 5.0f,
-                .track_ball_center = {0.0f, 0.0f, 0.0f},
+                .track_ball_center = {0.0, 0.0, 0.0},
                 .track_ball_orbit_sensitivity = 1.0f,
                 .free_fly_yaw = 0.0f,
                 .free_fly_pitch = 0.0f,
                 .free_fly_speed = 5.0f,
                 .free_fly_look_sensitivity = 1.0f,
-                .track_ball_center_d = {0.0, 0.0, 0.0},
                 .free_fly_up = {0.0f, 1.0f, 0.0f},
                 .track_ball_style = RASM_ORBIT_STYLE_TURNTABLE,
                 .track_ball_up = {0.0f, 1.0f, 0.0f}};
@@ -1157,8 +1113,7 @@ namespace rasm::c
         if (controller.type == CameraController::Type::TRACK_BALL)
         {
             result.track_ball_radius = controller.trackBall.radius;
-            result.track_ball_center = toFloatPart(controller.trackBall.center);
-            result.track_ball_center_d = toRemainder(controller.trackBall.center);
+            result.track_ball_center = toC(controller.trackBall.center);
             result.track_ball_orbit_sensitivity = controller.trackBall.orbitSensitivity;
             result.track_ball_style = asNumber(controller.trackBall.style);
             if (glm::dot(controller.trackBall.up, controller.trackBall.up) > 0.0f)
@@ -1239,35 +1194,28 @@ namespace rasm::c
                 .minimized = window.minimized ? RASM_TRUE : RASM_FALSE};
     }
 
-    // loop_mode 0 takes the 1.1 flag: RASM_TRUE repeats, RASM_FALSE holds the last pose. A mode past the last stays out of
-    // range, so playAnimation refuses it.
+    // A loop past the last constant stays out of range, so playAnimation refuses it.
     AnimationPlay toCpp(const rasm_animation_play &play)
     {
-        AnimationLoop loop = play.loop != 0 ? AnimationLoop::REPEAT : AnimationLoop::CLAMP;
-        if (play.loop_mode != RASM_ANIMATION_LOOP_FROM_FLAG)
-            loop = static_cast<AnimationLoop>(play.loop_mode - 1);
         return {.clip = play.clip,
                 .startTime = play.start_time,
                 .clipTime = play.clip_time,
                 .speed = play.speed,
-                .loop = loop,
+                .loop = static_cast<AnimationLoop>(play.loop),
                 .layer = play.layer,
                 .fadeTime = play.fade_time,
                 .weight = play.weight,
                 .crossFade = play.cross_fade != 0};
     }
 
-    // REPEAT and CLAMP fit the flag, so a caller that sets loop after rasm_animation_play_init is heard.
     rasm_animation_play toC(const AnimationPlay &play)
     {
-        const bool flag = play.loop == AnimationLoop::REPEAT || play.loop == AnimationLoop::CLAMP;
         return {.size = sizeof(rasm_animation_play),
                 .clip = play.clip,
                 .start_time = play.startTime,
                 .clip_time = play.clipTime,
                 .speed = play.speed,
-                .loop = play.loop == AnimationLoop::REPEAT || play.loop == AnimationLoop::PING_PONG ? RASM_TRUE : RASM_FALSE,
-                .loop_mode = flag ? RASM_ANIMATION_LOOP_FROM_FLAG : toC(play.loop),
+                .loop = toC(play.loop),
                 .layer = play.layer,
                 .fade_time = play.fadeTime,
                 .weight = play.weight,
@@ -1276,7 +1224,7 @@ namespace rasm::c
 
     rasm_animation_loop toC(AnimationLoop loop)
     {
-        return static_cast<rasm_animation_loop>(loop) + 1;
+        return static_cast<rasm_animation_loop>(loop);
     }
 
     AnimationLayer toCpp(const rasm_animation_layer &layer)
@@ -1309,14 +1257,14 @@ namespace rasm::c
                 .clip_time = state.clipTime,
                 .speed = state.speed,
                 .weight = state.weight,
-                .loop_mode = toC(state.loop),
+                .loop = toC(state.loop),
                 .track_count = state.trackCount};
     }
 
     rasm_frame_stats toC(const FrameStats &stats)
     {
         rasm_frame_stats result = {.size = sizeof(rasm_frame_stats),
-                                   .cpu_frame_ms = stats.cpuFrameMs,
+                                   .frame_ms = stats.frameMs,
                                    .gpu_frame_ms = stats.gpuFrameMs,
                                    .upload_gpu_ms = stats.uploadGpuMs,
                                    .draws = stats.draws,

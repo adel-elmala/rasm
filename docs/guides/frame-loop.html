@@ -402,7 +402,7 @@
   <li><b>A web page</b> runs the same loop, <code>while (exampleRunning(…)) render(…)</code>. A page's thread must return to the browser before the canvas shows, so <code>present</code> suspends the whole program there, in every present mode. A page also has no worker threads: step 1 decodes the loads itself (<a href="webgpu.html#in-rasm">WebGPU</a>).</li>
 </ul>
 
-<p>RASM adds up all three waits. <code>FrameStats::cpuFrameMs</code> is the time from frame to frame, and <code>FrameStats::cpuWorkMs</code> is the same without the waits.</p>
+<p>RASM adds up all three waits. <code>FrameStats::frameMs</code> is the time from frame to frame, and <code>FrameStats::cpuWorkMs</code> is the same without the waits.</p>
 
 <h2 id="example"><span class="n">4</span>Worked example: three frames, two slots</h2>
 

@@ -80,7 +80,7 @@ rasm_result RASM_CALL rasm_inspection_init(rasm_inspection *inspection, uint32_t
 try
 {
     const rasm_inspection defaults = toC(Inspection{});
-    return c::initSized(inspection, size, c::INSPECTION_SIZE_1_18, &defaults, sizeof(defaults), __func__, "inspection");
+    return c::initSized(inspection, size, sizeof(rasm_inspection), &defaults, sizeof(defaults), __func__, "inspection");
 }
 RASM_C_CATCH_RESULT
 
@@ -89,7 +89,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_inspection values = toC(Inspection{});
-    if (r == nullptr || !c::readSized(inspection, c::INSPECTION_SIZE_1_18, &values, sizeof(values), __func__, "inspection") ||
+    if (r == nullptr || !c::readSized(inspection, sizeof(rasm_inspection), &values, sizeof(values), __func__, "inspection") ||
         !c::checkEnum(values.kind, RASM_INSPECT_KIND_LIGHT_CLUSTERS + 1, __func__, "inspection->kind"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const Inspection picked = {.target = values.target != nullptr ? values.target : "",
@@ -119,7 +119,7 @@ try
     const Inspection &current = r->getInspection();
     rasm_inspection values = toC(current);
     values.target = capacity > 0 ? target_buffer : nullptr;
-    if (!c::writeSized(inspection, c::INSPECTION_SIZE_1_18, &values, sizeof(values), __func__, "inspection"))
+    if (!c::writeSized(inspection, sizeof(rasm_inspection), &values, sizeof(values), __func__, "inspection"))
         return 0;
     return c::copyString(current.target, target_buffer, capacity);
 }

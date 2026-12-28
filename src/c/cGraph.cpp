@@ -319,7 +319,7 @@ rasm_result RASM_CALL rasm_pass_desc_init(rasm_pass_desc *desc, uint32_t size)
 try
 {
     const rasm_pass_desc defaults = {.size = sizeof(rasm_pass_desc)};
-    return c::initSized(desc, size, c::PASS_DESC_SIZE_1_17, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_pass_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -327,7 +327,7 @@ rasm_result RASM_CALL rasm_shadow_desc_init(rasm_shadow_desc *desc, uint32_t siz
 try
 {
     const rasm_shadow_desc defaults = c::getShadowDescDefaults();
-    return c::initSized(desc, size, c::SHADOW_DESC_SIZE_1_17, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_shadow_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -335,7 +335,7 @@ rasm_result RASM_CALL rasm_view_output_init(rasm_view_output *output, uint32_t s
 try
 {
     const rasm_view_output defaults = {.size = sizeof(rasm_view_output), .rect = {0.0f, 0.0f, 1.0f, 1.0f}};
-    return c::initSized(output, size, c::VIEW_OUTPUT_SIZE_1_17, &defaults, sizeof(defaults), __func__, "output");
+    return c::initSized(output, size, sizeof(rasm_view_output), &defaults, sizeof(defaults), __func__, "output");
 }
 RASM_C_CATCH_RESULT
 
@@ -394,7 +394,7 @@ try
 {
     rasm_render_graph *g = getGraph(graph, __func__);
     rasm_pass_desc values = {.size = sizeof(rasm_pass_desc)};
-    if (g == nullptr || !c::readSized(desc, c::PASS_DESC_SIZE_1_17, &values, sizeof(values), __func__, "desc") ||
+    if (g == nullptr || !c::readSized(desc, sizeof(rasm_pass_desc), &values, sizeof(values), __func__, "desc") ||
         !c::checkEnum(values.type, RASM_PASS_TYPE_ASYNC_COMPUTE + 1, __func__, "desc->type"))
         return RASM_ERROR_INVALID_ARGUMENT;
     RenderTargetHandle output;
@@ -548,7 +548,7 @@ try
     rasm_render_graph *g = getGraph(graph, __func__);
     rasm_view_output values = {.size = sizeof(rasm_view_output), .rect = {0.0f, 0.0f, 1.0f, 1.0f}};
     if (g == nullptr || !checkTarget(source, __func__, "source") || !c::checkHandle(camera.id, __func__, "camera") ||
-        (output != nullptr && !c::readSized(output, c::VIEW_OUTPUT_SIZE_1_17, &values, sizeof(values), __func__, "output")))
+        (output != nullptr && !c::readSized(output, sizeof(rasm_view_output), &values, sizeof(values), __func__, "output")))
         return RASM_ERROR_INVALID_ARGUMENT;
     const ViewOutput viewOutput = {.rect = c::toCpp(values.rect), .target = c::toCpp(values.target), .window = c::toCpp(values.window)};
     const c::CallErrors errors;
@@ -616,7 +616,7 @@ try
     if (cmd == nullptr)
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_pass_info values = {.size = sizeof(rasm_pass_info), .type = cmd->passType, .width = cmd->width, .height = cmd->height};
-    return c::writeSized(info, c::PASS_INFO_SIZE_1_17, &values, sizeof(values), __func__, "info") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(info, sizeof(rasm_pass_info), &values, sizeof(values), __func__, "info") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 

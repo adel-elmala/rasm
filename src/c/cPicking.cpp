@@ -60,7 +60,7 @@ namespace
     bool readDesc(const rasm_pick_desc *desc, PickDesc &converted, const char *function)
     {
         rasm_pick_desc values = toC(PickDesc{});
-        if (desc != nullptr && !c::readSized(desc, c::PICK_DESC_SIZE_1_7, &values, sizeof(values), function, "desc"))
+        if (desc != nullptr && !c::readSized(desc, sizeof(rasm_pick_desc), &values, sizeof(values), function, "desc"))
             return false;
         converted = {.rect = {.x = values.rect.x, .y = values.rect.y, .width = values.rect.width, .height = values.rect.height}, .minAlpha = values.min_alpha, .skip = values.skip};
         return true;
@@ -72,7 +72,7 @@ rasm_result RASM_CALL rasm_pick_desc_init(rasm_pick_desc *desc, uint32_t size)
 try
 {
     const rasm_pick_desc defaults = toC(PickDesc{});
-    return c::initSized(desc, size, c::PICK_DESC_SIZE_1_7, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_pick_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -80,7 +80,7 @@ rasm_result RASM_CALL rasm_pick_hit_init(rasm_pick_hit *hit, uint32_t size)
 try
 {
     const rasm_pick_hit defaults = toC(PickHit{});
-    return c::initSized(hit, size, c::PICK_HIT_SIZE_1_7, &defaults, sizeof(defaults), __func__, "hit");
+    return c::initSized(hit, size, sizeof(rasm_pick_hit), &defaults, sizeof(defaults), __func__, "hit");
 }
 RASM_C_CATCH_RESULT
 
@@ -128,9 +128,9 @@ try
     if (capacity > 0)
     {
         std::memcpy(&stride, hits, sizeof(stride));
-        if (stride < c::PICK_HIT_SIZE_1_7)
+        if (stride < sizeof(rasm_pick_hit))
         {
-            c::reportError(__func__, ("hits[0].size is " + std::to_string(stride) + ", less than a rasm_pick_hit of version 1.7: set it (rasm_pick_hit_init).").c_str());
+            c::reportError(__func__, ("hits[0].size is " + std::to_string(stride) + ", less than sizeof(rasm_pick_hit): set it (rasm_pick_hit_init).").c_str());
             return RASM_ERROR_INVALID_ARGUMENT;
         }
     }

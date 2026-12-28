@@ -159,7 +159,7 @@ namespace rasm
             }
         }
         slot.readFenceValue = fenceValue;
-        stats.cpuFrameMs = frameTime * 1000.0f;
+        stats.frameMs = frameTime * 1000.0f;
         stats.cpuWorkMs = frameWorkMs;
         stats.cpuThreadMs = frameThreadMs;
         // Every frame, measured or not: the copies' time is summed as their batches finish, on whatever queue.

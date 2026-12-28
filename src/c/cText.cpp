@@ -38,7 +38,7 @@ rasm_result RASM_CALL rasm_label_desc_init(rasm_label_desc *desc, uint32_t size)
 try
 {
     const rasm_label_desc defaults = toC(LabelDesc{});
-    return c::initSized(desc, size, c::LABEL_DESC_SIZE_1_6, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_label_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 

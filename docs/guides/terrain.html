@@ -637,7 +637,7 @@ streamer.setTileContent(node.tile, {.entities = entities, .entityCount = 1, .mat
   <tr><td>The grid and the CPU rule</td><td><code>buildTerrainGrid</code> (<code>src/scene/terrain.h</code>) and the rest in <code>src/scene/terrain.cpp</code></td></tr>
   <tr><td>The material row</td><td><code>gfx::TerrainData</code> in <code>MaterialData</code> (<code>src/renderer/uberMaterialTypes.h</code>, <code>shaders/lib/core.slang</code>), written by <code>toMaterialData</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Lifting the grid</td><td><code>getTerrainVertex</code> in <code>shaders/lib/terrain.slang</code>, called by <code>getVertexOutput</code> (<code>shaders/passes/rasm.slang</code>) and <code>getDepthPosition</code> (<code>shaders/passes/shadow.slang</code>)</td></tr>
-  <tr><td>The C API (1.4)</td><td><code>rasm_create_terrain_tile</code>, <code>rasm_get_terrain_mesh</code>, <code>rasm_get_terrain_transform</code>, <code>rasm_sample_terrain_height</code>, <code>rasm_get_terrain_position</code> in <code>src/c/cTerrain.cpp</code></td></tr>
+  <tr><td>The C API</td><td><code>rasm_create_terrain_tile</code>, <code>rasm_get_terrain_mesh</code>, <code>rasm_get_terrain_transform</code>, <code>rasm_sample_terrain_height</code>, <code>rasm_get_terrain_position</code> in <code>src/c/cTerrain.cpp</code></td></tr>
   <tr><td>Tests</td><td><code>tests/terrainTests.cpp</code> (the grid, the triangle rule, bit-equal edges, the box, the curvature); the image tests <code>terrain</code> and <code>far_terrain</code> (two levels side by side, no seam)</td></tr>
   <tr><td>Example</td><td><code>examples/24_map_tiles</code>: a 32 km quadtree of terrain tiles made on 3 server threads, streamed under 48 MiB</td></tr>
 </table>

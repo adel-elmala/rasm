@@ -119,7 +119,7 @@ namespace rasm::c
     uint32_t                copyString(const std::string& text, char* buffer, uint32_t capacity);
 
     // A sized struct: source's first size bytes over target, which holds the defaults. Refuses null and a size under
-    // minSize (the struct's size in version 1.0).
+    // minSize (the struct's size when the major version came out: its sizeof, until a field is added).
     bool                    readSized(const void* source, size_t minSize, void* target, size_t targetSize, const char* function, const char* name);
     // The other way: source's fields over target's, as far as target's size reaches; its size stays.
     bool                    writeSized(void* target, size_t minSize, const void* source, size_t sourceSize, const char* function, const char* name);
@@ -186,15 +186,7 @@ namespace rasm::c
 
     Transform               toCpp(const rasm_transform& transform);
     rasm_transform          toC(const Transform& transform);
-    Transform               toCpp(const rasm_transform_d& transform);
-    rasm_transform_d        toTransformD(const Transform& transform);
-    // A double as a float and the double of what the float left over: float + remainder is the double again.
-    rasm_vec3               toFloatPart(const glm::dvec3& v);
-    rasm_dvec3              toRemainder(const glm::dvec3& v);
     bool                    checkFinite(const rasm_dvec3& v, const char* function, const char* name);
-    // A 1.1 caller's update of a position split in a float and a double rest, which it cannot see: the float position,
-    // or the exact one when the caller left the float part as a get gave it.
-    rasm_dvec3              keepRemainder(const rasm_vec3& given, const rasm_vec3& current, const rasm_dvec3& currentRemainder);
     rasm_mat4               toC(const glm::mat4& matrix);
     NativeWindow            toCpp(const rasm_native_window& window);
     rasm_native_window      toC(const NativeWindow& window);
@@ -261,7 +253,7 @@ namespace rasm::c
     // An enum value from the caller: false, with an error, when it is past the last constant.
     bool                    checkEnum(uint32_t value, uint32_t count, const char* function, const char* name);
     // The caller's config over the defaults, checked: false with the error reported when it cannot be used.
-    bool                    readRendererConfig(const rasm_renderer_config* source, uint32_t apiVersion, rasm_renderer_config& config, const char* function, const char* name);
+    bool                    readRendererConfig(const rasm_renderer_config* source, rasm_renderer_config& config, const char* function, const char* name);
     // False, with an error, while the renderer records a frame and calls back (rasm_render_graph_execute's pass callbacks,
     // the UI callback): the call would start a frame, change a graph or free what the frame uses.
     bool                    checkNotRecording(const rasm_renderer* renderer, const char* function);
@@ -274,76 +266,6 @@ namespace rasm::c
     // A handle the call acts on: false, with an error, for 0, which names no object.
     bool                    checkHandle(uint64_t id, const char* function, const char* name);
 
-    // The struct sizes of version 1.0: the smallest a caller may pass. They stay when fields are added.
-    constexpr size_t        RENDERER_CONFIG_SIZE_1_0        = offsetof(rasm_renderer_config, anti_aliasing) + sizeof(rasm_anti_aliasing);
-    constexpr size_t        ASSET_LOADER_CONFIG_SIZE_1_0    = offsetof(rasm_asset_loader_config, load_memory_budget) + sizeof(uint64_t);
-    constexpr size_t        ENGINE_CONFIG_SIZE_1_0          = offsetof(rasm_engine_config, loader) + sizeof(void*);
-    constexpr size_t        MATERIAL_DESC_SIZE_1_0          = offsetof(rasm_material_desc, alpha_cutoff) + sizeof(float);
-    constexpr size_t        TEXTURE_DESC_SIZE_1_0           = offsetof(rasm_texture_desc, format) + sizeof(rasm_format);
-    constexpr size_t        LIGHT_DESC_SIZE_1_0             = offsetof(rasm_light_desc, outer_cone_angle) + sizeof(float);
-    constexpr size_t        LIGHT_DESC_SIZE_1_2             = offsetof(rasm_light_desc, position_d) + sizeof(rasm_dvec3);
-    constexpr size_t        CAMERA_CONTROLLER_SIZE_1_2      = offsetof(rasm_camera_controller, free_fly_up) + sizeof(rasm_vec3);
-    constexpr size_t        SCENE_ENVIRONMENT_SIZE_1_0      = offsetof(rasm_scene_environment, sky) + sizeof(rasm_bool);
-    constexpr size_t        CAMERA_PROJECTION_SIZE_1_0      = offsetof(rasm_camera_projection, top) + sizeof(float);
-    constexpr size_t        TERRAIN_TILE_DESC_SIZE_1_4      = offsetof(rasm_terrain_tile_desc, roughness) + sizeof(float);
-    constexpr size_t        MESH_BUILD_OPTIONS_SIZE_1_5     = offsetof(rasm_mesh_build_options, meshlets) + sizeof(rasm_bool);
-    constexpr size_t        LINE_SHAPE_SIZE_1_5             = offsetof(rasm_line_shape, miter_limit) + sizeof(float);
-    constexpr size_t        VECTOR_PLACEMENT_SIZE_1_5       = offsetof(rasm_vector_placement, drape_heights) + sizeof(rasm_terrain_heights);
-    // The structs of version 1.1.
-    constexpr size_t        WINDOW_DESC_SIZE_1_1            = offsetof(rasm_window_desc, hidden) + sizeof(rasm_bool);
-    constexpr size_t        WINDOW_INFO_SIZE_1_1            = offsetof(rasm_window_info, minimized) + sizeof(rasm_bool);
-    constexpr size_t        INPUT_EVENT_SIZE_1_1            = offsetof(rasm_input_event, codepoint) + sizeof(uint32_t);
-    constexpr size_t        CAMERA_INPUT_SIZE_1_1           = offsetof(rasm_camera_input, right) + sizeof(rasm_bool);
-    constexpr size_t        CAMERA_CONTROLLER_SIZE_1_1      = offsetof(rasm_camera_controller, free_fly_look_sensitivity) + sizeof(float);
-    constexpr size_t        VIEW_SIZE_1_1                   = offsetof(rasm_view, anti_aliasing) + sizeof(rasm_anti_aliasing);
-    constexpr size_t        RENDER_TARGET_DESC_SIZE_1_1     = offsetof(rasm_render_target_desc, readable) + sizeof(rasm_bool);
-    constexpr size_t        ANIMATION_PLAY_SIZE_1_1         = offsetof(rasm_animation_play, loop) + sizeof(rasm_bool);
-    constexpr size_t        ANIMATION_LAYER_SIZE_1_24       = offsetof(rasm_animation_layer, mask_node) + sizeof(int32_t);
-    constexpr size_t        PARTICLE_EMITTER_DESC_SIZE_1_26 = offsetof(rasm_particle_emitter_desc, stretch) + sizeof(float);
-    constexpr size_t        DECAL_DESC_SIZE_1_27            = offsetof(rasm_decal_desc, priority) + sizeof(int32_t);
-    constexpr size_t        ANIMATION_EVENT_HIT_SIZE_1_24   = offsetof(rasm_animation_event_hit, weight) + sizeof(float);
-    constexpr size_t        ANIMATION_STATE_SIZE_1_24       = offsetof(rasm_animation_state, track_count) + sizeof(uint32_t);
-    constexpr size_t        FRAME_STATS_SIZE_1_1            = offsetof(rasm_frame_stats, lights_dropped) + sizeof(uint32_t);
-    constexpr size_t        POOL_STATS_SIZE_1_1             = offsetof(rasm_pool_stats, releases_waiting) + sizeof(uint32_t);
-    constexpr size_t        LOAD_STATS_SIZE_1_1             = offsetof(rasm_load_stats, peak_decoded_bytes) + sizeof(uint64_t);
-    // The structs of version 1.3.
-    constexpr size_t        TILE_STREAMER_CONFIG_SIZE_1_3   = offsetof(rasm_tile_streamer_config, retry_failed_after) + sizeof(uint32_t);
-    constexpr size_t        TILE_DESC_SIZE_1_3              = offsetof(rasm_tile_desc, estimated_bytes) + sizeof(uint64_t);
-    constexpr size_t        TILE_CONTENT_SIZE_1_3           = offsetof(rasm_tile_content, texture_count) + sizeof(uint32_t);
-    constexpr size_t        TILE_STREAMER_STATS_SIZE_1_3    = offsetof(rasm_tile_streamer_stats, total_drops) + sizeof(uint64_t);
-    // The structs of version 1.6.
-    constexpr size_t        FONT_LOAD_OPTIONS_SIZE_1_6      = offsetof(rasm_font_load_options, codepoint_count) + sizeof(uint32_t);
-    constexpr size_t        LABEL_DESC_SIZE_1_6             = offsetof(rasm_label_desc, feature_id) + sizeof(uint32_t);
-    // The structs of version 1.7.
-    constexpr size_t        PICK_DESC_SIZE_1_7              = offsetof(rasm_pick_desc, skip) + sizeof(uint32_t);
-    constexpr size_t        PICK_HIT_SIZE_1_7               = offsetof(rasm_pick_hit, distance) + sizeof(double);
-
-    constexpr size_t        CAMERA_BUTTONS_SIZE_1_8         = offsetof(rasm_camera_buttons, shift_left) + sizeof(rasm_camera_drag);
-    constexpr size_t        GRID_SIZE_1_8                   = offsetof(rasm_grid, fade_distance) + sizeof(float);
-
-    constexpr size_t        POINT_CLOUD_CHUNK_DESC_SIZE_1_10 = offsetof(rasm_point_cloud_chunk_desc, count) + sizeof(uint32_t);
-
-    constexpr size_t        POINT_CHUNK_LOD_SIZE_1_12       = offsetof(rasm_point_chunk_lod, finer) + 8 * sizeof(float);
-    constexpr size_t        POINT_CLOUD_OCTREE_DESC_SIZE_1_12 = offsetof(rasm_point_cloud_octree_desc, max_node_points) + sizeof(uint32_t);
-    constexpr size_t        POINT_CLOUD_NODE_SIZE_1_12      = offsetof(rasm_point_cloud_node, level) + sizeof(uint32_t);
-    constexpr size_t        POINT_CLOUD_LOAD_OPTIONS_SIZE_1_12 = offsetof(rasm_point_cloud_load_options, z_up_to_y_up) + sizeof(rasm_bool);
-    constexpr size_t        POINT_CLOUD_INFO_SIZE_1_12      = offsetof(rasm_point_cloud_info, compressed) + sizeof(rasm_bool);
-
-    constexpr size_t        GLYPH_CHUNK_DESC_SIZE_1_14      = offsetof(rasm_glyph_chunk_desc, count) + sizeof(uint32_t);
-
-    constexpr size_t        EXPORT_DESC_SIZE_1_16           = offsetof(rasm_export_desc, tile_size) + sizeof(uint32_t);
-    constexpr size_t        EXPORT_PROGRESS_SIZE_1_16       = offsetof(rasm_export_progress, fraction) + sizeof(float);
-
-    constexpr size_t        PASS_DESC_SIZE_1_17             = offsetof(rasm_pass_desc, user_data) + sizeof(void*);
-    constexpr size_t        PASS_INFO_SIZE_1_17             = offsetof(rasm_pass_info, height) + sizeof(uint32_t);
-    constexpr size_t        SHADOW_DESC_SIZE_1_17           = offsetof(rasm_shadow_desc, split_lambda) + sizeof(float);
-    constexpr size_t        VIEW_OUTPUT_SIZE_1_17           = offsetof(rasm_view_output, window) + sizeof(rasm_window);
-    constexpr size_t        BUFFER_DESC_SIZE_1_17           = offsetof(rasm_buffer_desc, staged) + sizeof(rasm_bool);
-    constexpr size_t        PIPELINE_DESC_SIZE_1_17         = offsetof(rasm_pipeline_desc, topology) + sizeof(rasm_primitive_topology);
-
-    constexpr size_t        INSPECTION_SIZE_1_18            = offsetof(rasm_inspection, entity) + sizeof(rasm_entity);
-
-    constexpr size_t        SCENE_SAVE_OPTIONS_SIZE_1_22    = offsetof(rasm_scene_save_options, skip_unsaved) + sizeof(rasm_bool);
 
 }
 

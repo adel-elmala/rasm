@@ -83,7 +83,7 @@ namespace
     {
         rasm_particle_emitter_desc out = {};
         out.size = sizeof(rasm_particle_emitter_desc);
-        out.transform = c::toTransformD(desc.transform);
+        out.transform = c::toC(desc.transform);
         out.parent = c::toC(desc.parent);
         out.node = desc.node;
         out.capacity = desc.capacity;
@@ -136,7 +136,7 @@ namespace
     bool readDesc(const rasm_particle_emitter_desc *desc, ParticleEmitterDesc &out, const char *function)
     {
         rasm_particle_emitter_desc values = toC(ParticleEmitterDesc{});
-        if (!c::readSized(desc, c::PARTICLE_EMITTER_DESC_SIZE_1_26, &values, sizeof(values), function, "desc") ||
+        if (!c::readSized(desc, sizeof(rasm_particle_emitter_desc), &values, sizeof(values), function, "desc") ||
             !c::checkEnum(values.shape, RASM_PARTICLE_SHAPE_MESH + 1, function, "desc->shape") || !c::checkEnum(values.blend, RASM_PARTICLE_BLEND_SORTED + 1, function, "desc->blend") ||
             !c::checkEnum(values.collision, RASM_PARTICLE_COLLISION_DIE + 1, function, "desc->collision"))
             return false;
@@ -153,7 +153,7 @@ extern "C"
     try
     {
         const rasm_particle_emitter_desc defaults = toC(ParticleEmitterDesc{});
-        return c::initSized(desc, size, c::PARTICLE_EMITTER_DESC_SIZE_1_26, &defaults, sizeof(defaults), __func__, "desc");
+        return c::initSized(desc, size, sizeof(rasm_particle_emitter_desc), &defaults, sizeof(defaults), __func__, "desc");
     }
     RASM_C_CATCH_RESULT
 
@@ -184,7 +184,7 @@ extern "C"
     }
     RASM_C_CATCH_RESULT
 
-    rasm_result RASM_CALL rasm_set_particle_emitter_transform(rasm_renderer *renderer, rasm_particle_emitter emitter, const rasm_transform_d *transform)
+    rasm_result RASM_CALL rasm_set_particle_emitter_transform(rasm_renderer *renderer, rasm_particle_emitter emitter, const rasm_transform *transform)
     try
     {
         Renderer *r = c::getRenderer(renderer, __func__);
@@ -206,7 +206,7 @@ extern "C"
         if (!r->getParticleEmitter(c::toCpp(emitter), values))
             return RASM_ERROR_FAILED;
         const rasm_particle_emitter_desc found = toC(values);
-        return c::writeSized(desc, c::PARTICLE_EMITTER_DESC_SIZE_1_26, &found, sizeof(found), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+        return c::writeSized(desc, sizeof(rasm_particle_emitter_desc), &found, sizeof(found), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
     }
     RASM_C_CATCH_RESULT
 

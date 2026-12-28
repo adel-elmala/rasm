@@ -84,8 +84,8 @@ namespace rasm
 
     struct FrameStats
     {
-        float                       cpuFrameMs                  = 0.0f;
-        float                       cpuWorkMs                   = 0.0f;     // cpuFrameMs less the CPU's waits for the GPU and the swapchain
+        float                       frameMs                     = 0.0f;     // the time from frame to frame: with vsync, the display's refresh interval
+        float                       cpuWorkMs                   = 0.0f;     // frameMs less the CPU's waits for the GPU and the swapchain
         float                       cpuThreadMs                 = 0.0f;     // the CPU time the thread that runs the frames spent since the last frame: not its waits, not other threads' work
         float                       gpuFrameMs                  = 0.0f;
         float                       uploadGpuMs                 = 0.0f;     // GPU time of the upload copies that finished since the last frame, on their queues

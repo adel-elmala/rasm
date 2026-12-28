@@ -488,7 +488,7 @@ Each example runs with `--stats <file.json>` (`examples/exampleArgs.h`): no vali
 | Time | What it is |
 |---|---|
 | GPU frame | `FrameStats::gpuFrameMs`: the frame's GPU timestamps |
-| CPU work | `FrameStats::cpuWorkMs`: the time between two frame starts (`cpuFrameMs`) less the time the CPU waited for the GPU or the swapchain (`RenderContext::takeCpuWaitMs`: fence waits, acquire, present). A headless frame bound by the GPU has a `cpuFrameMs` equal to its GPU time, which would hide a slower CPU; this one does not. |
+| CPU work | `FrameStats::cpuWorkMs`: the time between two frame starts (`frameMs`) less the time the CPU waited for the GPU or the swapchain (`RenderContext::takeCpuWaitMs`: fence waits, acquire, present). A headless frame bound by the GPU has a `frameMs` equal to its GPU time, which would hide a slower CPU; this one does not. |
 | CPU thread | `FrameStats::cpuThreadMs`: the CPU time the thread that runs the frames was scheduled for (`QueryThreadCycleTime` on Windows, `CLOCK_THREAD_CPUTIME_ID` on POSIX), so a wait or another process on its core adds none. `n/a` for a revision older than it (phase 6 PR 2). |
 
 A run's value is the median of its frames; a revision's value is the median of its runs, with the IQR (the spread of the middle half) in brackets. The flags:
@@ -508,7 +508,7 @@ The CPU times say little on a Mac. macOS moves a program that waits often and br
 
 | Row | What it is |
 |---|---|
-| CPU, million instructions | The instructions the program runs per frame, over all its threads, on either kind of core: `proc_pid_rusage`'s count over the measured frames, without the first 5 % and the last 15 % of them. It sees more or less work. It does not see the same work running slower, for example from more cache misses. The `backend_*` tests have none: they write no `cpuFrameMs`. |
+| CPU, million instructions | The instructions the program runs per frame, over all its threads, on either kind of core: `proc_pid_rusage`'s count over the measured frames, without the first 5 % and the last 15 % of them. It sees more or less work. It does not see the same work running slower, for example from more cache misses. The `backend_*` tests have none: they write no `frameMs`. |
 
 A test commit with 0.15 million wasted instructions per frame was flagged in both examples it ran: `31_oit` +3.1 % and `11_many_lights` +1.6 %. The CPU work of the second read 5 % less in one measurement and 6 % more in the next.
 
