@@ -86,7 +86,7 @@ namespace rasm
         const RenderTarget&                 getRenderTarget(const RenderTargetHandle& handle);
         RenderTargetDesc                    getRenderTargetDesc(const RenderTargetHandle& handle);
         // The command buffer the frame records into now: a pass callback records with it. Ask in each callback, since the
-        // frame's passes may go into several.
+        // frame's passes may go into several. The Renderer sets it, and the frame slot below: a context without one has none.
         CommandBufferHandle                 getCommandBuffer() const;
         // A render target's textures for the frame slot that records now, so fetch them every frame. Invalid for an
         // attachment the target lacks, and for the previous one of a target without history.

@@ -1994,7 +1994,7 @@ namespace rasm
         rhiCommandBuffer->setMaterialTextures(rhiTextures, used);
     }
 
-    // The storage images of one set: slots of another set take the place of the ones named before.
+    // The storage images the pass's shaders write, added to those named since setPassTextures.
     void RenderContext::addPassStorageImages(const CommandBufferHandle &commandBuffer, const uint32_t *slots, uint32_t count)
     {
         if (!bindsPassTextures())
@@ -2002,8 +2002,6 @@ namespace rasm
         auto *rhiSet = lookup(impl->descriptorSets, impl->bindlessSet, __func__);
         if (!rhiSet)
             return;
-        if (rhiSet != impl->passStorageSet)
-            impl->passStorageSlots.clear();
         impl->passStorageSet = rhiSet;
         for (uint32_t i = 0; i < count; ++i)
         {

@@ -295,13 +295,13 @@ int main()
 </div>
 
 <pre><code>// B: your own frame. Inside a pass, record with the frame's command buffer.
+rasm::RenderContext &amp;ctx = engine.getRenderContext();
 while (engine.running())
 {
     if (!engine.beginFrame(camera))
         continue; // skipped: record nothing, no endFrame
     engine.beginPass("Main");
-    // engine.getRenderContext() records draws into
-    // ctx.getCommandBuffer() here
+    // record draws with ctx into ctx.getCommandBuffer() here
     engine.endPass();
     engine.endFrame();
 }</code></pre>
