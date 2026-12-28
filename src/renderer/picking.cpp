@@ -313,8 +313,8 @@ namespace rasm
 
     // In the frame's last graphics batch, after every pass: each pick waiting is a frustum cull of its view's draw list
     // through its rect (cull.slang, frustum only), then those draws into its column of the slot's targets with the
-    // pick pipelines, the viewport moved so that the view's pixels land where they do in the view. Then one copy of
-    // the targets' used corner. A pick whose view did not draw in this frame fails.
+    // pick pipelines, whose vertex stages stretch the rect over the column. Then one copy of the targets' used corner.
+    // A pick whose view did not draw in this frame fails.
     void Renderer::recordPicks()
     {
         const bool any = std::any_of(picks->requests.begin(), picks->requests.end(), [](const PickRequest &request)
