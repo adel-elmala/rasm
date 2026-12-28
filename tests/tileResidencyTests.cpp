@@ -68,10 +68,16 @@ namespace
             residency.setReady(residency.handleOf(index), bytes(size));
     }
 
-    void step(TileResidency &residency, const TileHandle *wanted, uint32_t count, uint64_t budget)
+    void update(TileResidency &residency, const TileHandle *wanted, uint32_t count, const TileCost &limits)
     {
         const TileView view = makeView();
-        residency.update(&view, 1, wanted, count, limits(budget));
+        const rasm::TileSceneCut cut{.wanted = wanted, .wantedCount = count};
+        residency.update(&view, 1, &cut, 1, limits);
+    }
+
+    void step(TileResidency &residency, const TileHandle *wanted, uint32_t count, uint64_t budget)
+    {
+        update(residency, wanted, count, limits(budget));
     }
 }
 
@@ -211,6 +217,66 @@ TEST_CASE("an ADD parent stays drawn with its children, and a REPLACE child belo
     CHECK_FALSE(other.find(detail)->drawn);
 }
 
+TEST_CASE("each scene draws its own cut, with its own stand-ins, and a tile both want loads once")
+{
+    TileResidency residency({});
+    const TileHandle root = residency.create(tileAt(10.0, 8.0));
+    TileHandle children[4];
+    for (uint32_t i = 0; i < 4; ++i)
+        children[i] = residency.create(tileAt(10.0 + i, 4.0, root));
+    // The main view wants the children, the map only the root.
+    TileView views[2] = {makeView(), makeView()};
+    views[1].scene = 1;
+    views[1].pixelsPerUnit = 5.0;
+    const rasm::TileSceneCut cuts[2] = {{.wanted = children, .wantedCount = 4, .scene = 0}, {.wanted = &root, .wantedCount = 1, .scene = 1}};
+    const auto step2 = [&](uint32_t cutCount)
+    {
+        residency.update(views, 2, cuts, cutCount, limits(1u << 20));
+    };
+
+    step2(2);
+    CHECK(residency.getStats().wanted == 5);
+    CHECK(residency.getStats().totalLoads == 4); // maxLoadsPerFrame
+    // The map's view is far: it does not raise the rank of the children, which it does not want.
+    CHECK(residency.find(children[0])->priority == doctest::Approx(rasm::getTileScreenError(views, 1, glm::dvec3(0.0, 0.0, -10.0), 1.0, 8.0)));
+    giveContent(residency);
+    step2(2);
+    // One child is not in yet: the root stands in for the main view, and is the map's own tile.
+    CHECK(residency.find(root)->drawn == 3);
+    CHECK(residency.getStats().fallbacks == 1);
+    CHECK(residency.getStats().drawn == 1);
+    CHECK(contains(residency.getToShow(), root));
+    giveContent(residency);
+    step2(2);
+    CHECK(residency.getStats().totalLoads == 5);
+    // The children take over in the main view only.
+    CHECK(residency.find(root)->drawn == 2);
+    CHECK(residency.find(root)->drawnBefore == 3);
+    CHECK(contains(residency.getToHide(), root));
+    CHECK_FALSE(contains(residency.getToShow(), root));
+    for (const TileHandle &child : children)
+        CHECK(residency.find(child)->drawn == 1);
+    CHECK(residency.getStats().drawn == 5);
+
+    // A steady update changes nothing.
+    step2(2);
+    CHECK(residency.getToShow().empty());
+    CHECK(residency.getToHide().empty());
+    // A scene without a cut draws nothing; with one again, its tiles show again.
+    step2(1);
+    CHECK(residency.find(root)->drawn == 0);
+    CHECK(contains(residency.getToHide(), root));
+    step2(2);
+    CHECK(residency.find(root)->drawn == 2);
+    CHECK(contains(residency.getToShow(), root));
+    // Another scene in the map's place starts with nothing drawn.
+    residency.forgetScene(1);
+    CHECK(residency.find(root)->drawn == 0);
+    step2(2);
+    CHECK(contains(residency.getToShow(), root));
+    CHECK(residency.getToHide().empty());
+}
+
 TEST_CASE("the budget holds: unwanted tiles go first, the oldest first, then wanted ones of a lower error")
 {
     TileResidency residency({.maxLoadsPerFrame = 8, .maxLoadsInFlight = 8});
@@ -316,15 +382,14 @@ TEST_CASE("pools are limits too, and destroying a tile leaves its children as ro
     TileCost oneTexture = bytes(TILE_BYTES);
     oneTexture.units[static_cast<uint32_t>(TileUnit::TEXTURES)] = 1;
 
-    const rasm::TileView view = makeView();
-    residency.update(&view, 1, &child, 1, poolLimits);
+    update(residency, &child, 1, poolLimits);
     for (uint32_t index : residency.getToLoad())
         residency.setLoading(residency.handleOf(index), {});
     residency.setReady(root, oneTexture);
-    residency.update(&view, 1, &child, 1, poolLimits);
+    update(residency, &child, 1, poolLimits);
     // The child comes in over the one slot: it goes again at once, and the root stands in for it.
     residency.setReady(child, oneTexture);
-    residency.update(&view, 1, &child, 1, poolLimits);
+    update(residency, &child, 1, poolLimits);
     CHECK(residency.getToDrop().size() == 1);
     CHECK(residency.getUsed().units[static_cast<uint32_t>(TileUnit::TEXTURES)] <= 1);
     CHECK(residency.find(root)->drawn);
@@ -332,7 +397,7 @@ TEST_CASE("pools are limits too, and destroying a tile leaves its children as ro
     CHECK(residency.destroy(root));
     CHECK_FALSE(residency.isLive(root));
     CHECK_FALSE(residency.destroy(root));
-    residency.update(&view, 1, &child, 1, limits(1u << 20));
+    update(residency, &child, 1, limits(1u << 20));
     CHECK(residency.getStats().wanted == 1);
     CHECK(residency.getStats().tiles == 1);
 }
@@ -443,13 +508,12 @@ TEST_CASE("a tile that needs more of a pool than one update's drops give waits, 
     room.units[SLOTS] = 10;
     TileCost slot = bytes(TILE_BYTES);
     slot.units[SLOTS] = 1;
-    const TileView view = makeView();
     TileHandle small[10];
     for (uint32_t i = 0; i < 10; ++i)
         small[i] = residency.create(tileAt(10.0 + i, 1.0));
     // The big tile took eight slots when it loaded, and was dropped since.
     const TileHandle big = residency.create(tileAt(2.0, 1.0));
-    residency.update(&view, 1, &big, 1, room);
+    update(residency, &big, 1, room);
     REQUIRE(residency.getToLoad().size() == 1);
     TileCost eight = bytes(TILE_BYTES);
     eight.units[SLOTS] = 8;
@@ -457,9 +521,9 @@ TEST_CASE("a tile that needs more of a pool than one update's drops give waits, 
     residency.setReady(big, eight);
     TileCost none = room;
     none.units[SLOTS] = 0;
-    residency.update(&view, 1, nullptr, 0, none);
+    update(residency, nullptr, 0, none);
     REQUIRE(residency.getToDrop().size() == 1);
-    residency.update(&view, 1, small, 10, limits(1u << 30)); // plenty of slots: their estimate is the big tile's cost
+    update(residency, small, 10, limits(1u << 30)); // plenty of slots: their estimate is the big tile's cost
     for (uint32_t index : residency.getToLoad())
     {
         residency.setLoading(residency.handleOf(index), slot);
@@ -468,7 +532,7 @@ TEST_CASE("a tile that needs more of a pool than one update's drops give waits, 
     REQUIRE(residency.getUsed().units[SLOTS] == 10);
 
     // The slots of dropped tiles wait for the GPU, so drops over several updates would never add up.
-    residency.update(&view, 1, &big, 1, room);
+    update(residency, &big, 1, room);
     CHECK(residency.getToDrop().empty());
     CHECK(residency.getToLoad().empty());
     CHECK(residency.getStats().waitingForBudget == 1);
@@ -488,6 +552,17 @@ TEST_CASE("a TileStreamer on a renderer that did not start is safe")
     streamer.getTilesToLoad(count);
     CHECK(count == 0);
     CHECK(streamer.getTileState(tile) == TileState::EMPTY);
+    // Another scene: once, and only a live one. Its cut may come with the first scene's; a scene has one cut at most.
+    const rasm::SceneHandle map = renderer.createScene();
+    CHECK_FALSE(streamer.addScene(scene));
+    CHECK_FALSE(streamer.addScene({}));
+    CHECK(streamer.addScene(map));
+    CHECK_FALSE(streamer.addScene(map));
+    const rasm::TileCut cuts[3] = {{.scene = scene, .tiles = &tile, .tileCount = 1}, {.scene = map}, {.scene = map}};
+    streamer.updateCuts(cuts, 3);
+    streamer.updateCuts(nullptr, 0);
+    CHECK_FALSE(streamer.isTileDrawn(map, tile));
+    CHECK(streamer.getScreenError(map, tile) == 0.0);
     // Content for a tile that was not handed out is refused.
     const rasm::EntityHandle stale{1, 7};
     CHECK_FALSE(streamer.setTileContent(tile, {.entities = &stale, .entityCount = 1}));

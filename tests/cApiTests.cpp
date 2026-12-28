@@ -1009,6 +1009,11 @@ TEST_CASE("a tile streamer call with a bad argument gives a code and a last erro
     CHECK(rasm_tile_streamer_create_tile(nullptr, &desc).id == 0);
     CHECK(contains(rasm_get_last_error(), "rasm_tile_streamer_create_tile: streamer is NULL"));
     CHECK(rasm_tile_streamer_update(nullptr, nullptr, 0) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_tile_streamer_update_cuts(nullptr, nullptr, 0) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_tile_streamer_add_scene(nullptr, rasm_scene{}) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_tile_streamer_is_tile_drawn_in(nullptr, rasm_scene{}, rasm_tile{}) == RASM_FALSE);
+    CHECK(rasm_tile_streamer_get_scene_screen_error(nullptr, rasm_scene{}, rasm_dvec3{}, 1.0, 1.0) == 0.0);
+    CHECK(rasm_tile_streamer_get_scene_tile_screen_error(nullptr, rasm_scene{}, rasm_tile{}) == 0.0);
     uint32_t count = 7;
     CHECK(rasm_tile_streamer_get_tiles_to_load(nullptr, &count) == nullptr);
     CHECK(rasm_tile_streamer_get_tile_state(nullptr, rasm_tile{}) == RASM_TILE_STATE_EMPTY);

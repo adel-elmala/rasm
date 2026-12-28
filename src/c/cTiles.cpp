@@ -14,6 +14,7 @@ struct rasm_tile_streamer
 {
     std::unique_ptr<TileStreamer> streamer;
     std::vector<TileHandle> wanted;
+    std::vector<TileCut> cuts;
     std::vector<rasm_tile> toLoad;
     std::vector<EntityHandle> entities;
     std::vector<MeshHandle> meshes;
@@ -106,6 +107,15 @@ namespace
     bool checkArray(const void *items, uint32_t count, const char *function, const char *name)
     {
         return count == 0 || c::checkPointer(items, function, name);
+    }
+
+    void listToLoad(rasm_tile_streamer &streamer)
+    {
+        uint32_t count = 0;
+        const TileHandle *toLoad = streamer.streamer->getTilesToLoad(count);
+        streamer.toLoad.clear();
+        for (uint32_t i = 0; i < count; ++i)
+            streamer.toLoad.push_back(c::toC(toLoad[i]));
     }
 }
 
@@ -233,11 +243,63 @@ try
         streamer->wanted.push_back(c::toCpp(wanted[i]));
     const c::CallErrors errors;
     streamer->streamer->update(streamer->wanted.data(), wanted_count);
-    uint32_t count = 0;
-    const TileHandle *toLoad = streamer->streamer->getTilesToLoad(count);
-    streamer->toLoad.clear();
-    for (uint32_t i = 0; i < count; ++i)
-        streamer->toLoad.push_back(c::toC(toLoad[i]));
+    listToLoad(*streamer);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_tile_streamer_add_scene(rasm_tile_streamer *streamer, rasm_scene scene)
+try
+{
+    if (!c::checkPointer(streamer, __func__, "streamer") || !c::checkHandle(scene.id, __func__, "scene"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    return streamer->streamer->addScene(c::toCpp(scene)) ? errors.result() : RASM_ERROR_FAILED;
+}
+RASM_C_CATCH_RESULT
+
+double RASM_CALL rasm_tile_streamer_get_scene_screen_error(rasm_tile_streamer *streamer, rasm_scene scene, rasm_dvec3 center, double radius, double geometric_error)
+try
+{
+    if (!c::checkPointer(streamer, __func__, "streamer"))
+        return 0.0;
+    return streamer->streamer->getScreenError(c::toCpp(scene), c::toCpp(center), radius, geometric_error);
+}
+RASM_C_CATCH(0.0)
+
+double RASM_CALL rasm_tile_streamer_get_scene_tile_screen_error(rasm_tile_streamer *streamer, rasm_scene scene, rasm_tile tile)
+try
+{
+    if (!c::checkPointer(streamer, __func__, "streamer"))
+        return 0.0;
+    return streamer->streamer->getScreenError(c::toCpp(scene), c::toCpp(tile));
+}
+RASM_C_CATCH(0.0)
+
+rasm_result RASM_CALL rasm_tile_streamer_update_cuts(rasm_tile_streamer *streamer, const rasm_tile_cut *cuts, uint32_t cut_count)
+try
+{
+    if (!c::checkPointer(streamer, __func__, "streamer") || !checkArray(cuts, cut_count, __func__, "cuts"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    streamer->wanted.clear();
+    streamer->cuts.clear();
+    for (uint32_t i = 0; i < cut_count; ++i)
+    {
+        if (!checkArray(cuts[i].tiles, cuts[i].tile_count, __func__, "cuts->tiles"))
+            return RASM_ERROR_INVALID_ARGUMENT;
+        for (uint32_t t = 0; t < cuts[i].tile_count; ++t)
+            streamer->wanted.push_back(c::toCpp(cuts[i].tiles[t]));
+    }
+    // The list no longer moves: each cut is a part of it.
+    size_t first = 0;
+    for (uint32_t i = 0; i < cut_count; ++i)
+    {
+        streamer->cuts.push_back({.scene = c::toCpp(cuts[i].scene), .tiles = streamer->wanted.data() + first, .tileCount = cuts[i].tile_count});
+        first += cuts[i].tile_count;
+    }
+    const c::CallErrors errors;
+    streamer->streamer->updateCuts(streamer->cuts.data(), cut_count);
+    listToLoad(*streamer);
     return errors.result();
 }
 RASM_C_CATCH_RESULT
@@ -300,6 +362,15 @@ try
     if (!c::checkPointer(streamer, __func__, "streamer"))
         return RASM_FALSE;
     return streamer->streamer->isTileDrawn(c::toCpp(tile)) ? RASM_TRUE : RASM_FALSE;
+}
+RASM_C_CATCH(RASM_FALSE)
+
+rasm_bool RASM_CALL rasm_tile_streamer_is_tile_drawn_in(rasm_tile_streamer *streamer, rasm_scene scene, rasm_tile tile)
+try
+{
+    if (!c::checkPointer(streamer, __func__, "streamer"))
+        return RASM_FALSE;
+    return streamer->streamer->isTileDrawn(c::toCpp(scene), c::toCpp(tile)) ? RASM_TRUE : RASM_FALSE;
 }
 RASM_C_CATCH(RASM_FALSE)
 

@@ -133,6 +133,74 @@ RasmLab.register("tile-cut", function (lab) {
     });
 });
 
+// Section 5: a camera, and a map of the whole world beside it that is mapSize pixels wide. An orthographic view has no
+// division, so a tile's error on the map is error × mapSize / the world's size. One cut for both refines a tile by the
+// larger of the two errors, and both views draw it; with a cut each, every view walks the tree with its own error.
+RasmLab.register("tile-scenes", function (lab) {
+    const W = TileLabWorld;
+    const TAU = 16;
+    const HEIGHT = 20;
+    const SMALL = 330 / W.WORLD.size;           // both maps are drawn at this scale
+    const svg = lab.svg(760, 420, "Two squares: on the left the tiles that the camera's view draws, on the right the tiles that the map draws.");
+    const mapSize = lab.slider({ label: "Width of the map", min: 100, max: 1200, step: 20, value: 300, format: function (v) { return `${v} px`; } });
+    const each = lab.toggle({ label: "A cut for each view", value: false });
+    const mainOut = lab.readout("tiles the camera's view draws");
+    const mapOut = lab.readout("tiles the map draws");
+    const memoryOut = lab.readout("tiles in memory: both cuts and their parents");
+    const note = lab.note();
+    const taskOne = lab.task("Give each view its cut, and make the map draw a single tile.");
+    const taskMore = lab.task("With a cut for each view, find a width where the map draws 16 tiles.");
+
+    const frames = [{ x: 20, title: "The camera's view draws" }, { x: 410, title: "The map draws" }].map(function (frame) {
+        lab.el(svg, "text", { x: frame.x, y: 26, class: "title", text: frame.title });
+        const group = lab.el(svg, "g", { transform: `translate(${(frame.x - W.WORLD.x * SMALL).toFixed(2)} ${(40 - W.WORLD.y * SMALL).toFixed(2)}) scale(${SMALL.toFixed(4)})` });
+        lab.el(group, "rect", { x: W.WORLD.x, y: W.WORLD.y, width: W.WORLD.size, height: W.WORLD.size, class: "zone" });
+        return lab.el(group, "g");
+    });
+    const dot = lab.el(svg, "circle", { r: 5, class: "hot" });
+    lab.el(svg, "text", { x: 20, y: 396, class: "small t-faint", text: "Drag the camera (the handle on the left)." });
+    lab.el(svg, "text", { x: 410, y: 396, class: "small t-faint", text: "The dot is the camera's place." });
+    const camera = lab.handle(svg, { x: 130, y: 270, r: 8, label: "Move the camera", minX: 20, maxX: 350, minY: 40, maxY: 370 });
+
+    function walk(error) {
+        const cut = [];
+        const kept = {};
+        function visit(level, x, y) {
+            const t = W.tile(level, x, y);
+            kept[t.key] = true;
+            if (level < W.MAX_LEVEL && error(t) > TAU) {
+                for (let c = 0; c < 4; c++) visit(level + 1, 2 * x + (c & 1), 2 * y + (c >> 1));
+            } else {
+                cut.push(t);
+            }
+        }
+        visit(0, 0, 0);
+        return { cut: cut, kept: kept };
+    }
+
+    lab.draw(function () {
+        const cam = { x: (camera.x - 20) / SMALL, y: (camera.y - 40) / SMALL, h: HEIGHT };
+        const fromCamera = function (t) { return W.screenError(t, cam, t.error); };
+        const onMap = function (t) { return t.error * mapSize.value / W.WORLD.size; };
+        const both = walk(function (t) { return Math.max(fromCamera(t), onMap(t)); });
+        const cuts = each.value ? [walk(fromCamera), walk(onMap)] : [both, both];
+        const memory = Object.keys(Object.assign({}, cuts[0].kept, cuts[1].kept)).length;
+        frames.forEach(function (group, i) {
+            lab.clear(group);
+            cuts[i].cut.forEach(function (t) { W.rect(lab, group, t, `gpu o-${t.level % 2 === 0 ? 50 : 75}`); });
+        });
+        lab.set(dot, { cx: (camera.x + 390).toFixed(1), cy: camera.y.toFixed(1) });
+        const mapTiles = cuts[1].cut.length;
+        mainOut.set(`${cuts[0].cut.length}`, "gpu");
+        mapOut.set(`${mapTiles}`, each.value ? "ok" : "hot");
+        memoryOut.set(`${memory}`, "mem");
+        if (each.value) note.set(`The map stops where ${TAU} px are enough for it: ${mapTiles} ${mapTiles === 1 ? "tile" : "tiles"}. The memory is the same as with one cut: a tile that both want is there once.`, "ok");
+        else note.set(`One cut for both: the map also draws the small tiles under the camera, which are a few pixels wide on it.`, "bad");
+        taskOne.reach(each.value && mapTiles === 1);
+        taskMore.reach(each.value && mapTiles === 16);
+    });
+});
+
 // Section 6: the budget. The camera flies a circle; every frame the cut is computed (with hysteresis), its tiles and
 // their parents are wanted, and a residency cache of BUDGET tiles decides what loads (by screen error, at most a few
 // per frame, each arriving LATENCY frames later), what is dropped (unwanted tiles first, the oldest first; then wanted

@@ -72,19 +72,20 @@ namespace rasm
     struct TileStreamer::Impl
     {
         Impl(Renderer &renderer, SceneHandle scene, const TileStreamerConfig &config)
-            : renderer(renderer), scene(scene), residency(config)
+            : renderer(renderer), scenes{scene}, residency(config)
         {
             this->config = residency.getConfig();
         }
 
         Renderer &renderer;
-        SceneHandle scene;
+        std::vector<SceneHandle> scenes; // the constructor's first; TileRecord::drawn has a bit for each
         TileResidency residency;
         TileStreamerConfig config;              // the residency's, its limits clamped
         std::vector<TileContentLists> contents; // by tile index
         std::vector<uint32_t> rowlessUpdates;   // by tile index: updates its loaded meshes' entities got no instance rows
         TileView views[MAX_SCENE_VIEWS] = {};
         uint32_t viewCount = 0;
+        std::vector<TileSceneCut> cuts;
         std::vector<TileHandle> toLoad;
         std::vector<uint32_t> polled;
         uint64_t budget = 0;
@@ -97,9 +98,23 @@ namespace rasm
             return *renderer.exports;
         }
 
-        bool sceneLive() const
+        bool sceneLive(SceneHandle scene) const
         {
             return renderer.isLive(scene);
+        }
+
+        // The scene's index in scenes, or ANY_TILE_SCENE when it is not the streamer's.
+        uint32_t findScene(SceneHandle scene) const
+        {
+            const auto found = std::find(scenes.begin(), scenes.end(), scene);
+            return found != scenes.end() ? static_cast<uint32_t>(found - scenes.begin()) : ANY_TILE_SCENE;
+        }
+
+        // A scene the streamer does not have shows nothing.
+        double getScreenError(SceneHandle scene, const glm::dvec3 &center, double radius, double geometricError) const
+        {
+            const uint32_t index = findScene(scene);
+            return index != ANY_TILE_SCENE ? getTileScreenError(views, viewCount, center, radius, geometricError, index) : 0.0;
         }
 
         TileContentLists &contentOf(uint64_t index)
@@ -262,24 +277,31 @@ namespace rasm
             content.textures.clear();
         }
 
-        void show(uint64_t index, bool shown)
+        // sceneBits: the scenes to add its entities to, or to take them out of.
+        void show(uint64_t index, uint32_t sceneBits, bool shown)
         {
-            if (index >= contents.size() || !renderer.isLive(scene))
+            if (index >= contents.size())
                 return;
-            for (const EntityHandle &entity : contents[index].entities)
+            for (uint32_t i = 0; i < scenes.size(); ++i)
             {
-                if (!renderer.isLive(entity))
+                if ((sceneBits & (1u << i)) == 0 || !renderer.isLive(scenes[i]))
                     continue;
-                if (shown)
-                    renderer.addEntityToScene(scene, entity);
-                else
-                    renderer.removeEntityFromScene(scene, entity);
+                for (const EntityHandle &entity : contents[index].entities)
+                {
+                    if (!renderer.isLive(entity))
+                        continue;
+                    if (shown)
+                        renderer.addEntityToScene(scenes[i], entity);
+                    else
+                        renderer.removeEntityFromScene(scenes[i], entity);
+                }
             }
         }
 
         bool makeView(const View &view, TileView &tileView)
         {
-            if (!(view.scene == scene) || !renderer.isLive(view.camera))
+            tileView.scene = findScene(view.scene);
+            if (tileView.scene == ANY_TILE_SCENE || !renderer.isLive(view.camera))
                 return false;
             uint32_t width = 0;
             uint32_t height = 0;
@@ -361,7 +383,7 @@ namespace rasm
     TileStreamer::TileStreamer(Renderer &renderer, SceneHandle scene, const TileStreamerConfig &config)
         : impl(std::make_unique<Impl>(renderer, scene, config))
     {
-        if (!impl->sceneLive())
+        if (!impl->sceneLive(scene))
             spdlog::error("TileStreamer: the scene handle is invalid, so no tile is drawn.");
     }
 
@@ -384,8 +406,7 @@ namespace rasm
             spdlog::error("destroyTile: invalid or destroyed tile handle.");
             return;
         }
-        if (record->drawn)
-            impl->show(tile.index, false);
+        impl->show(tile.index, record->drawn, false);
         impl->destroyContent(tile.index);
         impl->residency.destroy(tile);
     }
@@ -403,9 +424,33 @@ namespace rasm
         uint32_t width = 0;
         uint32_t height = 0;
         float pixelScale = 1.0f;
-        if (impl->viewCount < MAX_SCENE_VIEWS && getExportStreamView(impl->getExports(), impl->scene, camera, width, height, pixelScale) &&
-            impl->makeView(camera, width, height, pixelScale, impl->views[impl->viewCount]))
-            ++impl->viewCount;
+        for (uint32_t i = 0; i < impl->scenes.size() && impl->viewCount < MAX_SCENE_VIEWS; ++i)
+        {
+            TileView &view = impl->views[impl->viewCount];
+            view.scene = i;
+            if (getExportStreamView(impl->getExports(), impl->scenes[i], camera, width, height, pixelScale) && impl->makeView(camera, width, height, pixelScale, view))
+                ++impl->viewCount;
+        }
+    }
+
+    bool TileStreamer::addScene(SceneHandle scene)
+    {
+        if (!impl->sceneLive(scene) || impl->findScene(scene) != ANY_TILE_SCENE)
+        {
+            spdlog::error("addScene: the scene handle is invalid, or the streamer has the scene already.");
+            return false;
+        }
+        // A destroyed scene leaves its place, so there are never more places than scenes that can be alive.
+        for (uint32_t i = 0; i < impl->scenes.size(); ++i)
+        {
+            if (impl->sceneLive(impl->scenes[i]))
+                continue;
+            impl->residency.forgetScene(i);
+            impl->scenes[i] = scene;
+            return true;
+        }
+        impl->scenes.push_back(scene);
+        return true;
     }
 
     double TileStreamer::getScreenError(const glm::dvec3 &center, double radius, double geometricError) const
@@ -419,7 +464,24 @@ namespace rasm
         return record != nullptr ? getScreenError(record->center, record->radius, record->geometricError) : 0.0;
     }
 
+    double TileStreamer::getScreenError(SceneHandle scene, const glm::dvec3 &center, double radius, double geometricError) const
+    {
+        return impl->getScreenError(scene, center, radius, geometricError);
+    }
+
+    double TileStreamer::getScreenError(SceneHandle scene, TileHandle tile) const
+    {
+        const TileRecord *record = impl->residency.find(tile);
+        return record != nullptr ? impl->getScreenError(scene, record->center, record->radius, record->geometricError) : 0.0;
+    }
+
     void TileStreamer::update(const TileHandle *wanted, uint32_t wantedCount)
+    {
+        const TileCut cut{.scene = impl->scenes[0], .tiles = wanted, .tileCount = wantedCount};
+        updateCuts(&cut, 1);
+    }
+
+    void TileStreamer::updateCuts(const TileCut *cuts, uint32_t cutCount)
     {
         ZoneScoped;
         // A renderer that did not start has no pools nor a device to measure: nothing loads.
@@ -452,27 +514,43 @@ namespace rasm
             }
         }
 
-        // While an export of the scene draws its tiles nothing drawn changes: loads still finish, and show once it ends.
-        if (isExportFrozen(impl->getExports(), impl->scene))
+        // While an export of one of the scenes draws its tiles nothing drawn changes: loads still finish, and show once it ends.
+        for (const SceneHandle &scene : impl->scenes)
         {
+            if (!isExportFrozen(impl->getExports(), scene))
+                continue;
             impl->toLoad.clear();
             return;
         }
-        residency.update(impl->views, impl->viewCount, wanted, wantedCount, impl->getLimits());
+        impl->cuts.clear();
+        uint32_t scenesCut = 0;
+        for (uint32_t i = 0; cuts != nullptr && i < cutCount; ++i)
+        {
+            const uint32_t scene = impl->findScene(cuts[i].scene);
+            if (scene == ANY_TILE_SCENE || (scenesCut & (1u << scene)) != 0)
+            {
+                spdlog::error("updateCuts: cut {} is of a scene that is not the streamer's (addScene), or that has a cut already; it is left out.", i);
+                continue;
+            }
+            scenesCut |= 1u << scene;
+            impl->cuts.push_back({.wanted = cuts[i].tiles, .wantedCount = cuts[i].tileCount, .scene = scene});
+        }
+        residency.update(impl->views, impl->viewCount, impl->cuts.data(), static_cast<uint32_t>(impl->cuts.size()), impl->getLimits());
 
         // Hidden first, so a tile and its stand-in never draw together.
         for (uint32_t index : residency.getToHide())
-            impl->show(index, false);
+            impl->show(index, residency.record(index).drawnBefore & ~residency.record(index).drawn, false);
         for (uint32_t index : residency.getToDrop())
             impl->destroyContent(index);
         for (uint32_t index : residency.getToShow())
-            impl->show(index, true);
+            impl->show(index, residency.record(index).drawn & ~residency.record(index).drawnBefore, true);
         impl->toLoad.clear();
         for (uint32_t index : residency.getToLoad())
             impl->toLoad.push_back(residency.handleOf(index));
 
-        setExportStreamSettled(impl->getExports(), impl->scene,
-                               residency.getLoading().empty() && impl->toLoad.empty() && residency.getToShow().empty() && residency.getToHide().empty() && residency.getToDrop().empty());
+        const bool settled = residency.getLoading().empty() && impl->toLoad.empty() && residency.getToShow().empty() && residency.getToHide().empty() && residency.getToDrop().empty();
+        for (const SceneHandle &scene : impl->scenes)
+            setExportStreamSettled(impl->getExports(), scene, settled);
         impl->stats = residency.getStats();
         impl->stats.deviceBudget = impl->memory.vramBudget;
         impl->stats.deviceUsage = impl->memory.vramUsage;
@@ -520,7 +598,14 @@ namespace rasm
     bool TileStreamer::isTileDrawn(TileHandle tile) const
     {
         const TileRecord *record = impl->residency.find(tile);
-        return record != nullptr && record->drawn;
+        return record != nullptr && record->drawn != 0;
+    }
+
+    bool TileStreamer::isTileDrawn(SceneHandle scene, TileHandle tile) const
+    {
+        const TileRecord *record = impl->residency.find(tile);
+        const uint32_t index = impl->findScene(scene);
+        return record != nullptr && index != ANY_TILE_SCENE && (record->drawn & (1u << index)) != 0;
     }
 
     const TileStreamerStats &TileStreamer::getStats() const

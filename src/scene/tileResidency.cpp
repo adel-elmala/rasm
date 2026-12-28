@@ -54,12 +54,14 @@ namespace rasm
 
     // Error in pixels = error in world units x pixels per world unit, which is the view's pixels per unit at depth 1 over
     // the depth of the sphere's nearest point (lodSelection.slang's rule for a mesh LOD).
-    double getTileScreenError(const TileView *views, uint32_t viewCount, const glm::dvec3 &center, double radius, double geometricError)
+    double getTileScreenError(const TileView *views, uint32_t viewCount, const glm::dvec3 &center, double radius, double geometricError, uint32_t scene)
     {
         double most = 0.0;
         for (uint32_t i = 0; i < viewCount; ++i)
         {
             const TileView &view = views[i];
+            if (scene != ANY_TILE_SCENE && view.scene != scene)
+                continue;
             bool inside = true;
             for (const glm::dvec4 &plane : view.planes)
                 inside = inside && glm::dot(glm::dvec3(plane), center) + plane.w >= -radius;
@@ -110,6 +112,18 @@ namespace rasm
         return record.handle;
     }
 
+    void TileResidency::forgetScene(uint32_t scene)
+    {
+        const auto others = static_cast<uint16_t>(~(1u << scene));
+        for (uint32_t index : drawnList)
+        {
+            records[index].drawn &= others;
+            records[index].drawnBefore &= others;
+        }
+        std::erase_if(drawnList, [this](uint32_t index)
+                      { return records[index].drawn == 0; });
+    }
+
     bool TileResidency::destroy(TileHandle tile)
     {
         TileRecord *record = findRecord(tile);
@@ -120,7 +134,7 @@ namespace rasm
             release(index);
         if (record->state == TileState::LOADING)
             eraseIndex(loading, index);
-        if (record->drawn)
+        if (record->drawn != 0)
             eraseIndex(drawnList, index);
         setState(index, TileState::EMPTY);
         *record = TileRecord{};
@@ -372,6 +386,45 @@ namespace rasm
         return true;
     }
 
+    // Links a cut and every ancestor of it, each once, to its wanted children: in linked, with the tops in roots. A tile
+    // may be in several cuts with other children in each, so a cut is linked again before its drawn set is found.
+    void TileResidency::linkCut(const TileSceneCut &cut)
+    {
+        ++linkCount;
+        linked.clear();
+        roots.clear();
+        for (uint32_t i = 0; cut.wanted != nullptr && i < cut.wantedCount; ++i)
+        {
+            if (!isLive(cut.wanted[i]))
+                continue;
+            auto index = static_cast<uint32_t>(cut.wanted[i].index);
+            while (records[index].linkedAt != linkCount)
+            {
+                TileRecord &record = records[index];
+                record.linkedAt = linkCount;
+                record.firstChild = 0;
+                record.nextSibling = 0;
+                linked.push_back(index);
+                if (!parentLive(record))
+                    break;
+                index = static_cast<uint32_t>(record.parent.index);
+            }
+        }
+        for (uint32_t index : linked)
+        {
+            TileRecord &record = records[index];
+            // A live parent is linked too: the walk went on to it.
+            if (parentLive(record))
+            {
+                TileRecord &parent = records[record.parent.index];
+                record.nextSibling = parent.firstChild;
+                parent.firstChild = index;
+            }
+            else
+                roots.push_back(index);
+        }
+    }
+
     // A tile's priority is at least its wanted children's: they need it as their stand-in.
     double TileResidency::propagatePriority(uint32_t index)
     {
@@ -399,7 +452,7 @@ namespace rasm
     }
 
     // standIn: a drawn ancestor fills this place already (an ADD parent).
-    void TileResidency::draw(uint32_t index, bool standIn)
+    void TileResidency::draw(uint32_t index, bool standIn, uint16_t sceneBit)
     {
         TileRecord &record = records[index];
         const bool ready = record.state == TileState::READY;
@@ -419,18 +472,25 @@ namespace rasm
             ++stats.fallbacks;
         }
         if (drawnHere)
-            newDrawn.push_back(index);
+        {
+            if (record.drawn == 0)
+                newDrawn.push_back(index);
+            record.drawn |= sceneBit;
+        }
         else if (record.firstChild == 0 && !standIn)
             ++stats.holes;
         if (!descend)
             return;
         for (uint32_t child = record.firstChild; child != 0; child = records[child].nextSibling)
-            draw(child, standIn || (drawnHere && record.refine == TileRefine::ADD));
+            draw(child, standIn || (drawnHere && record.refine == TileRefine::ADD), sceneBit);
     }
 
-    void TileResidency::update(const TileView *views, uint32_t viewCount, const TileHandle *wanted, uint32_t wantedCount, const TileCost &limits)
+    void TileResidency::update(const TileView *views, uint32_t viewCount, const TileSceneCut *cuts, uint32_t cutCount, const TileCost &limits)
     {
         ++updateCount;
+        // The caller has hidden them: the next time they are drawn, they show again.
+        for (uint32_t index : toHide)
+            records[index].drawnBefore = 0;
         toLoad.clear();
         toDrop.clear();
         toShow.clear();
@@ -443,44 +503,28 @@ namespace rasm
         stats.loadsStarted = 0;
         stats.dropped = 0;
 
-        // The cut and every ancestor of it, each once, with its wanted children linked.
+        // Every cut with its ancestors. A tile ranks by the largest error among the scenes that want it.
         wantedList.clear();
-        roots.clear();
-        for (uint32_t i = 0; wanted != nullptr && i < wantedCount; ++i)
+        for (uint32_t c = 0; c < cutCount; ++c)
         {
-            if (!isLive(wanted[i]))
-                continue;
-            auto index = static_cast<uint32_t>(wanted[i].index);
-            while (records[index].lastWanted != updateCount)
+            linkCut(cuts[c]);
+            for (uint32_t index : linked)
             {
                 TileRecord &record = records[index];
-                record.lastWanted = updateCount;
-                record.firstChild = 0;
-                record.nextSibling = 0;
-                wantedList.push_back(index);
-                if (!parentLive(record))
-                    break;
-                index = static_cast<uint32_t>(record.parent.index);
+                if (record.lastWanted != updateCount)
+                {
+                    record.lastWanted = updateCount;
+                    record.priority = 0.0;
+                    wantedList.push_back(index);
+                }
+                // A tile is wanted for the error of its parent, which it fixes: that error, seen at the tile's own bounds, ranks
+                // it (a leaf's own error is 0).
+                const double error = parentLive(record) ? std::max(record.geometricError, records[record.parent.index].geometricError) : record.geometricError;
+                record.priority = std::max(record.priority, getTileScreenError(views, viewCount, record.center, record.radius, error, cuts[c].scene));
             }
+            for (uint32_t root : roots)
+                propagatePriority(root);
         }
-        for (uint32_t index : wantedList)
-        {
-            TileRecord &record = records[index];
-            // A tile is wanted for the error of its parent, which it fixes: that error, seen at the tile's own bounds, ranks
-            // it (a leaf's own error is 0).
-            const double error = parentLive(record) ? std::max(record.geometricError, records[record.parent.index].geometricError) : record.geometricError;
-            record.priority = getTileScreenError(views, viewCount, record.center, record.radius, error);
-            if (parentLive(record) && records[record.parent.index].lastWanted == updateCount)
-            {
-                TileRecord &parent = records[record.parent.index];
-                record.nextSibling = parent.firstChild;
-                parent.firstChild = index;
-            }
-            else
-                roots.push_back(index);
-        }
-        for (uint32_t root : roots)
-            propagatePriority(root);
 
         // Over a limit (a load came in larger than its estimate, the budget fell): first a tile that alone is over a limit,
         // which can never fit, then from the front of the order.
@@ -576,25 +620,31 @@ namespace rasm
             ++stats.totalLoads;
         }
 
-        // The drawn set: each wanted tile once it is ready, else its nearest ready ancestor in its place.
-        newDrawn.clear();
-        for (uint32_t root : roots)
-            cover(root);
-        for (uint32_t root : roots)
-            draw(root, false);
-        for (uint32_t index : newDrawn)
+        // Each scene's drawn set: each wanted tile once it is ready, else its nearest ready ancestor in its place.
+        for (uint32_t index : drawnList)
         {
-            if (!records[index].drawn)
-                toShow.push_back(index);
+            records[index].drawnBefore = records[index].drawn;
+            records[index].drawn = 0;
+        }
+        newDrawn.clear();
+        for (uint32_t c = 0; c < cutCount; ++c)
+        {
+            if (cutCount > 1)
+                linkCut(cuts[c]);
+            for (uint32_t root : roots)
+                cover(root);
+            for (uint32_t root : roots)
+                draw(root, false, static_cast<uint16_t>(1u << cuts[c].scene));
         }
         for (uint32_t index : drawnList)
-            records[index].drawn = false;
-        for (uint32_t index : newDrawn)
-            records[index].drawn = true;
-        for (uint32_t index : drawnList)
         {
-            if (!records[index].drawn)
+            if ((records[index].drawnBefore & ~records[index].drawn) != 0)
                 toHide.push_back(index);
+        }
+        for (uint32_t index : newDrawn)
+        {
+            if ((records[index].drawn & ~records[index].drawnBefore) != 0)
+                toShow.push_back(index);
         }
         std::swap(drawnList, newDrawn);
 

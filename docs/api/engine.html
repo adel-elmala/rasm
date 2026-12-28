@@ -1221,29 +1221,35 @@ endforeach()</code></pre>
 
 <h3 id="tile-streaming">Streaming tiles under a memory budget</h3>
 
-<p>A map, a globe or an open world too big for memory is cut into tiles, and a <code>TileStreamer</code> keeps one scene's tiles in GPU memory under a byte budget. Your application owns its tree and what a tile is; each frame it sets the views, walks its tree with <code>getScreenError</code>, and passes the tiles it wants drawn (its cut) to <code>update</code>. The streamer decides what loads, what is dropped and what is drawn, and hands you the tiles to load. The ideas, with labs: <a href="../guides/tile-streaming.html">Tile streaming under a memory budget</a>.</p>
+<p>A map, a globe or an open world too big for memory is cut into tiles, and a <code>TileStreamer</code> keeps the tiles of a scene, or of several, in GPU memory under a byte budget. Your application owns its tree and what a tile is; each frame it sets the views, walks its tree with <code>getScreenError</code>, and passes the tiles it wants drawn (its cut) to <code>update</code>. The streamer decides what loads, what is dropped and what is drawn, and hands you the tiles to load. The ideas, with labs: <a href="../guides/tile-streaming.html">Tile streaming under a memory budget</a>.</p>
 
 <div class="api" id="TileStreamer">
   <pre class="sig">TileStreamer(Renderer&amp; renderer, SceneHandle scene, const TileStreamerConfig&amp; config = {});
 ~TileStreamer();
 TileHandle                  createTile(const TileDesc&amp; desc);
 void                        destroyTile(TileHandle tile);
+bool                        addScene(SceneHandle scene);
 void                        setViews(const View* views, uint32_t viewCount);
 double                      getScreenError(const glm::dvec3&amp; center, double radius, double geometricError) const;
 double                      getScreenError(TileHandle tile) const;
+double                      getScreenError(SceneHandle scene, const glm::dvec3&amp; center, double radius, double geometricError) const;
+double                      getScreenError(SceneHandle scene, TileHandle tile) const;
 void                        update(const TileHandle* wanted, uint32_t wantedCount);
+void                        updateCuts(const TileCut* cuts, uint32_t cutCount);
 const TileHandle*           getTilesToLoad(uint32_t&amp; count) const;
 bool                        setTileContent(TileHandle tile, const TileContent&amp; content);
 TileState                   getTileState(TileHandle tile) const;
 bool                        isTileDrawn(TileHandle tile) const;
+bool                        isTileDrawn(SceneHandle scene, TileHandle tile) const;
 const TileStreamerStats&amp;    getStats() const;
 TileStreamerConfig          getConfig() const;</pre>
   <div class="body">
     <p>In <code>rasm/tileStreamer.h</code> and the <code>rasm::renderer</code> library: it works on a <code>Renderer</code> alone, and with an <code>AssetLoader</code>. <span class="tag main-thread">main thread</span> The renderer must outlive the streamer; destroying the streamer destroys every tile's content.</p>
     <ul>
       <li><code>createTile</code> makes a record of your tree (<a href="#TileDesc"><code>TileDesc</code></a>); <code>destroyTile</code> destroys its content and the record, and its children become roots. At most <code>TileStreamerConfig::maxTiles</code>.</li>
-      <li><code>setViews</code>: the views that draw the scene this frame (views of other scenes are skipped). <code>getScreenError</code> is then a sphere's or a tile's geometric error in pixels, the largest over the views whose frustum touches it, 0 outside all of them: the number your walk compares with its limit.</li>
-      <li><code>update</code> takes the cut. The cut's ancestors are wanted too. It polls the loads, reads the budget and the pools, drops and hands out tiles within the config's limits, and adds or removes the drawn tiles' entities in the scene. Call it before <a href="#render"><code>render</code></a>; with no tile change it allocates nothing.</li>
+      <li><code>setViews</code>: the views that draw the streamer's scenes this frame (views of other scenes are skipped). <code>getScreenError</code> is then a sphere's or a tile's geometric error in pixels, the largest over the views whose frustum touches it, 0 outside all of them: the number your walk compares with its limit.</li>
+      <li><code>update</code> takes the cut. The cut's ancestors are wanted too. It polls the loads, reads the budget and the pools, drops and hands out tiles within the config's limits, and adds or removes the drawn tiles' entities in the scene, or in each of its scenes. Call it before <a href="#render"><code>render</code></a>; with no tile change it allocates nothing.</li>
+      <li id="TileStreamer-addScene"><code>addScene</code> and <code>updateCuts</code>: views that need other detail, as a main view and a map beside it, draw a scene each. Every scene then has its own cut and its own stand-ins, and a tile that several want is loaded and held once. Walk your tree once for each scene, with the <code>getScreenError</code> that takes it, and pass a <a href="#TileCut"><code>TileCut</code></a> for each to <code>updateCuts</code> in place of <code>update</code>. A scene with no cut there draws no tile, as every scene but the constructor's does after <code>update</code>. The streamer puts only tiles in the scene: add its lights and the rest yourself. <code>addScene</code> is false for an invalid scene, or one the streamer has. The new scene may take the place of a destroyed one, also the constructor's: <code>update</code> then draws in it, so use <code>updateCuts</code>. An <a href="#exportView">export</a> of one of the scenes waits for the tiles of all of them, and holds them all still while its tiles draw. The guide's <a href="../guides/tile-streaming.html#two-cuts">Two views, two cuts</a> has a lab.</li>
       <li><code>getTilesToLoad</code>: the tiles the last <code>update</code> handed out (<code>TileState::REQUESTED</code>), valid until the next <code>update</code>. Make each one's content, now or in a later frame, and give it with <code>setTileContent</code> (<a href="#TileContent"><code>TileContent</code></a>). The streamer owns it from then on, also when the call returns false (then it destroys it): false for a tile that is not <code>REQUESTED</code> (the streamer cancelled it since, so a late answer of a server costs nothing, or it has content), an invalid tile, or an invalid handle in the content (the tile then fails).</li>
       <li>A tile is <code>READY</code> when the renderer's own state says so: every mesh <code>READY</code> with its import's textures filled, every texture filled, every entity with its instance rows and textures. A failed mesh, or an entity that gets no instance rows within 4 updates of its mesh being in (a full instance table), fails the tile (<code>FAILED</code>), which is handed out again after <code>TileStreamerConfig::retryFailedAfter</code> updates. <code>isTileDrawn</code>: drawn now, as itself or in place of children.</li>
     </ul>
@@ -1263,6 +1269,21 @@ for (uint32_t i = 0; i &lt; count; ++i)
     streamer.setTileContent(toLoad[i], {.entities = &amp;entity, .entityCount = 1, .meshes = &amp;mesh, .meshCount = 1});
 }
 engine.render(views.data(), static_cast&lt;uint32_t&gt;(views.size()));</code></pre>
+  </div>
+</div>
+
+<div class="api" id="TileCut">
+  <pre class="sig">struct TileCut
+{
+    SceneHandle                 scene;
+    const TileHandle*           tiles                   = nullptr;
+    uint32_t                    tileCount               = 0;
+};</pre>
+  <div class="body">
+    <p>The tiles to draw in one of a streamer's scenes, for <a href="#TileStreamer-addScene"><code>updateCuts</code></a>. A second cut of one scene, or a cut of a scene that is not the streamer's, logs an error and is left out.</p>
+    <pre><code>const rasm::TileCut cuts[2] = {{.scene = scene, .tiles = fine.data(), .tileCount = fineCount},
+                               {.scene = mapScene, .tiles = coarse.data(), .tileCount = coarseCount}};
+streamer.updateCuts(cuts, 2);</code></pre>
   </div>
 </div>
 
@@ -1297,7 +1318,7 @@ struct TileDesc
     uint32_t                    textureCount            = 0;
 };</pre>
   <div class="body">
-    <p>What a tile owns: the streamer adds the entities to its scene while the tile is drawn (so do not add them yourself), and destroys everything listed, the entities first, when it drops the tile. List only what is the tile's own: content several tiles share (one tree mesh, a common material) stays outside. A mesh from <a href="#AssetLoader"><code>loadGLTF</code></a> brings its import's materials and textures, which count with it; destroying a mesh that still loads drops its load, so a tile dropped while it loads cancels it. The same file loaded by two tiles is one mesh (the loader caches by path): give such a file to one tile only.</p>
+    <p>What a tile owns: the streamer adds the entities to each scene that draws the tile (so do not add them yourself), and destroys everything listed, the entities first, when it drops the tile. List only what is the tile's own: content several tiles share (one tree mesh, a common material) stays outside. A mesh from <a href="#AssetLoader"><code>loadGLTF</code></a> brings its import's materials and textures, which count with it; destroying a mesh that still loads drops its load, so a tile dropped while it loads cancels it. The same file loaded by two tiles is one mesh (the loader caches by path): give such a file to one tile only.</p>
   </div>
 </div>
 
@@ -1325,7 +1346,7 @@ struct TileDesc
     uint64_t                    bytes, peakBytes, budget, deviceBudget, deviceUsage, totalLoads, totalDrops;
 };</pre>
   <div class="body">
-    <p>After the last <code>update</code>: the records, the wanted tiles (the cut and its ancestors), the ready and loading ones (<code>REQUESTED</code> and <code>LOADING</code>), the wanted ones that failed, the drawn ones, the parents drawn in place of children (<code>fallbacks</code>), the wanted tiles with nothing drawn in their place (<code>holes</code>), the wanted tiles that did not fit (<code>waitingForBudget</code>), and the loads and drops of that update. <code>bytes</code>: the ready tiles' measured bytes and the loading ones' reserved bytes, which the update keeps under <code>budget</code>; <code>deviceBudget</code> and <code>deviceUsage</code> are the device-local heaps' budget and the process's use.</p>
+    <p>After the last <code>update</code>: the records, the wanted tiles (the cut and its ancestors), the ready and loading ones (<code>REQUESTED</code> and <code>LOADING</code>), the wanted ones that failed, the drawn ones (in any scene, each once), the parents drawn in place of children (<code>fallbacks</code>) and the wanted tiles with nothing drawn in their place (<code>holes</code>), both summed over the scenes, the wanted tiles that did not fit (<code>waitingForBudget</code>), and the loads and drops of that update. <code>bytes</code>: the ready tiles' measured bytes and the loading ones' reserved bytes, which the update keeps under <code>budget</code>; <code>deviceBudget</code> and <code>deviceUsage</code> are the device-local heaps' budget and the process's use.</p>
   </div>
 </div>
 

@@ -127,6 +127,8 @@ namespace
         std::shared_ptr<rasm::TileStreamer> tiles;
         std::vector<TileBox> tileBoxes;
         std::vector<rasm::TileHandle> cut;
+        // Another scene of the streamer's, whose cut is the first of tileBoxes, the root.
+        rasm::SceneHandle coarseScene;
         std::vector<PickProbe> probes;
         rasm::Grid grid;       // the camera's, its origin moved with the content
         rasm::ClipPlanes clip; // the camera's, moved with the content
@@ -961,6 +963,9 @@ namespace
         content.cut.push_back(children[1]);
         content.cut.push_back(children[2]);
         content.cut.push_back(add(children[3], glm::vec3(2.0f, 1.0f, 2.0f), 1.0f, 2.0f, 2, rasm::TileRefine::REPLACE));
+        content.coarseScene = engine.createScene();
+        if (!content.tiles->addScene(content.coarseScene))
+            return false;
         content.eye = glm::vec3(0.0f, 9.0f, 10.0f);
         content.center = glm::vec3(0.0f, 0.0f, 0.5f);
         content.fovY = 45.0f;
@@ -1835,12 +1840,15 @@ namespace
         return buildPicking(engine, assets, content);
     }
 
-    // The tile_streaming test's frame: the streamer's update, and the tiles it hands out get their boxes at once.
+    // The tile_streaming test's frame: the streamer's update with each scene's cut, and the tiles it hands out get their
+    // boxes at once. The test's image is of the first scene: the second one's cut must not show in it.
     void updateTiles(rasm::Engine &engine, const Assets &assets, const Content &content, rasm::CameraHandle camera)
     {
-        const rasm::View view = {.scene = content.scene, .camera = camera};
-        content.tiles->setViews(&view, 1);
-        content.tiles->update(content.cut.data(), static_cast<uint32_t>(content.cut.size()));
+        const rasm::View views[2] = {{.scene = content.scene, .camera = camera}, {.scene = content.coarseScene, .camera = camera}};
+        const rasm::TileCut cuts[2] = {{.scene = content.scene, .tiles = content.cut.data(), .tileCount = static_cast<uint32_t>(content.cut.size())},
+                                       {.scene = content.coarseScene, .tiles = &content.tileBoxes[0].tile, .tileCount = 1}};
+        content.tiles->setViews(views, 2);
+        content.tiles->updateCuts(cuts, 2);
         uint32_t count = 0;
         const rasm::TileHandle *toLoad = content.tiles->getTilesToLoad(count);
         for (uint32_t i = 0; i < count; ++i)
@@ -2709,6 +2717,49 @@ namespace
         return failures;
     }
 
+    // The streamer's two scenes side by side: at the top of the building one draws the building, and the other the root
+    // tile behind it. Returns how many checks failed.
+    uint32_t checkTileScenes(rasm::Engine &engine, const Assets &assets, const Content &content, rasm::CameraHandle camera, const ImageTest &test)
+    {
+        // Two views of a window need a camera each.
+        const rasm::CameraHandle second = engine.createCamera(engine.getCameraProjection(camera), engine.getCameraTransform(camera));
+        engine.setCameraController(second, rasm::CameraController{.type = rasm::CameraController::Type::NONE});
+        const rasm::View views[2] = {
+            {.scene = content.scene, .camera = camera, .output = {.rect = {.width = 0.5f}}, .bloom = rasm::ViewToggle::OFF},
+            {.scene = content.coarseScene, .camera = second, .output = {.rect = {.x = 0.5f, .width = 0.5f}}, .bloom = rasm::ViewToggle::OFF},
+        };
+        const double tops[2] = {2.0, 0.0};
+        rasm::PickHandle picks[2];
+        for (int frame = 0; frame < 12; ++frame)
+        {
+            updateTiles(engine, assets, content, camera);
+            for (int i = 0; frame == 3 && i < 2; ++i)
+            {
+                const glm::dvec2 at = getPointInWindow(engine.getCameraTransform(camera), content.fovY, content.origin + glm::dvec3(2.0, 2.0, 2.0), views[i].output.rect);
+                picks[i] = engine.pick(views[i], {.rect = {.x = static_cast<uint32_t>(at.x - views[i].output.rect.x * WIDTH), .y = static_cast<uint32_t>(at.y), .width = 1, .height = 1}});
+            }
+            engine.render(views, 2);
+        }
+        uint32_t failures = 0;
+        for (int i = 0; i < 2; ++i)
+        {
+            rasm::PickHit hit;
+            uint32_t count = 0;
+            const bool taken = engine.takePick(picks[i], &hit, 1, count) && count == 1;
+            const rasm::SceneHandle scene = views[i].scene;
+            const uint32_t drawn = static_cast<uint32_t>(std::count_if(content.tileBoxes.begin(), content.tileBoxes.end(), [&](const TileBox &box)
+                                                                       { return content.tiles->isTileDrawn(scene, box.tile); }));
+            const uint32_t expected = i == 0 ? 8 : 1;
+            if (!taken || std::abs(hit.position.y - tops[i]) > 0.02 || drawn != expected)
+            {
+                std::printf("  %s: scene %d: %s at height %.3f, not %.3f; %u tiles drawn, not %u\n", test.name, i, taken ? "a hit" : "no hit", taken ? hit.position.y : 0.0, tops[i], drawn, expected);
+                ++failures;
+            }
+        }
+        engine.destroyCamera(second);
+        return failures;
+    }
+
     bool renderTest(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const ImageTest &test, std::vector<BuiltContent> &built, rasm::ReadbackImage &image,
                     AllocationCount &steady, uint32_t &pickFailures)
     {
@@ -2844,6 +2895,8 @@ namespace
         steady = taken ? stopCountingAllocations() : AllocationCount{};
         if (test.pointer && taken)
             pickFailures += checkPointer(engine, *content, camera, test, graph);
+        if (content->tiles && taken)
+            pickFailures += checkTileScenes(engine, assets, *content, camera, test);
         engine.setDebugView(rasm::DebugView::NONE);
         engine.setMeshletPath(rasm::MeshletPath::OFF);
         return taken;
