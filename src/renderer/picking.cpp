@@ -313,7 +313,7 @@ namespace rasm
 
     // In the frame's last graphics batch, after every pass: each pick waiting is a frustum cull of its view's draw list
     // through its rect (cull.slang, frustum only), then those draws into its column of the slot's targets with the
-    // pick pipelines, whose vertex stages stretch the rect over the column. Then one copy of the targets' used corner.
+    // pick pipelines, each pixel of the rect drawn as the view drew it. Then one copy of the targets' used corner.
     // A pick whose view did not draw in this frame fails.
     void Renderer::recordPicks()
     {
@@ -537,8 +537,14 @@ namespace rasm
                 sceneData.slotCountsPtr = sceneData.cullStatsPtr + CULL_STATS_WORDS * sizeof(uint32_t);
                 sceneData.slotRecordsPtr = cullAddress + layout.slotRecords;
             }
-            sceneData.pickRect[0] = request.rect.x | (request.rect.y << 16);
-            sceneData.pickRect[1] = request.rect.width | (request.rect.height << 16);
+            // What the vertex stages stretch over the viewport (getPickPosition in pick.slang): the whole view, which moves
+            // nothing, with the view's own viewport below. WebGPU's in Safari refuses a viewport that leaves the target
+            // (B64), so there it is the rect. Not everywhere: a rasterizer that clips the stretched triangles to the small
+            // viewport, as WARP does, moves the hit's position on a large triangle (B66).
+            const bool stretched = ctx.bindsPassTextures();
+            const ViewPixels moved = stretched ? request.rect : ViewPixels{.x = 0, .y = 0, .width = target.width, .height = target.height};
+            sceneData.pickRect[0] = moved.x | (moved.y << 16);
+            sceneData.pickRect[1] = moved.width | (moved.height << 16);
             sceneData.hizLevelCount = 0;
             sceneData.visibilityPtr = 0;
             sceneData.hizPtr = 0;
@@ -617,10 +623,9 @@ namespace rasm
             ctx.transitionTexture(commandBuffer, slot.positions, TextureUsage::COLOR_ATTACHMENT, i == 0);
             ctx.transitionTexture(commandBuffer, slot.depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, i == 0);
             ctx.beginRendering(commandBuffer, colors, 2, slot.depth, glm::vec4(0.0f), {.loadColor = i > 0, .loadDepth = i > 0, .storeDepth = true});
-            // The vertex stages move the rect's corners to the clip volume's (getPickPosition in pick.slang), so the view's
-            // pixel (x, y) of the rect lands on the column's (0, 0). The view's whole viewport, started at (-x, -y), would do
-            // the same, but WebGPU's in Safari refuses a viewport that leaves the target (B64).
-            ctx.setViewport(commandBuffer, static_cast<float>(request.atlasX), 0.0f, static_cast<float>(request.rect.width), static_cast<float>(request.rect.height));
+            // The view's pixel (x, y) of the rect lands on the column's (0, 0): the rasterizer sees the view's pixels.
+            ctx.setViewport(commandBuffer, static_cast<float>(request.atlasX) - static_cast<float>(request.rect.x - moved.x), -static_cast<float>(request.rect.y - moved.y),
+                            static_cast<float>(moved.width), static_cast<float>(moved.height));
             ctx.setScissor(commandBuffer, static_cast<int32_t>(request.atlasX), 0, request.rect.width, request.rect.height);
             ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
             // Tier B binds the textures the pick's draws sample beyond their materials' groups: the point run's colormaps,

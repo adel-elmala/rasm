@@ -145,7 +145,7 @@
       <text x="18" y="26" class="small">the view starts at (−x, −y)</text>
     </svg>
     <h4>A shifted view</h4>
-    <p>Draw as if the view's W × H pixels started at (−x, −y). The rect's pixels land on a target the size of the rect, and everything else is cut off. A viewport can say so, but WebGPU in Safari refuses one that starts at a negative place. The same stretch as the narrow frustum's, on each vertex's clip position, works everywhere.</p>
+    <p>Draw as if the view's W × H pixels started at (−x, −y). The rect's pixels land on a target the size of the rect, and everything else is cut off. A viewport can say so. WebGPU in Safari refuses one that starts at a negative place, so there each vertex's clip position gets the same stretch as the narrow frustum's.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two pixel grids, the view's and the target's, with the same sample point at the centre of each pixel. The shift is a whole number of pixels, so every sample is where the view's was.">
@@ -530,7 +530,7 @@
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Narrow frustum</td><td><code>getPickClipMatrix</code> is the stretch, and <code>getFrustumPlanes</code> gives the planes. The cull is the view's own (<code>shaders/passes/cull.slang</code>), without occlusion culling and meshlets.</td></tr>
-  <tr><td>Small target</td><td>Up to <code>MAX_FRAME_PICKS</code> (8) picks a frame lie side by side in one row, at most <code>MAX_PICK_ROW_WIDTH</code> (2048) pixels wide. The others wait a frame. <code>getPickPosition</code> (<code>shaders/lib/pick.slang</code>) stretches the rect over the pick's column.</td></tr>
+  <tr><td>Small target</td><td>Up to <code>MAX_FRAME_PICKS</code> (8) picks a frame lie side by side in one row, at most <code>MAX_PICK_ROW_WIDTH</code> (2048) pixels wide. The others wait a frame. The view's viewport moves by the rect's corner; on WebGPU <code>getPickPosition</code> (<code>shaders/lib/pick.slang</code>) stretches the rect over the pick's column instead.</td></tr>
   <tr><td>Same vertex code</td><td><code>shaders/passes/rasm.slang</code> compiled with <code>RASM_PICK</code>: <code>vertMain</code> as in the image, <code>pickMain</code> instead of <code>fragMain</code>. The pipelines are made at the first pick, or in the first frame of an orbit camera, whose <a href="camera-controllers.html#zoom-at-point">pans and zooms</a> pick.</td></tr>
   <tr><td>Position</td><td>In the view's render space (<a href="large-world-precision.html">Large worlds</a>); <code>toWorldPosition</code> adds the view's origin of that frame. An overlay or a label gives the ground under it.</td></tr>
   <tr><td>Ids that outlive the frame</td><td>The GPU writes the instance row. <code>InstanceOwners</code> keeps which entity each row held in each frame slot, so <code>readPicks</code> names the old <code>EntityHandle</code>, and <code>Renderer::isAlive</code> then says it is dead.</td></tr>

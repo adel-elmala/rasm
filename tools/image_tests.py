@@ -101,6 +101,7 @@ PR_SUITE = [
     "animation_blend", "attachments",                           # the animation blend kernel (B45), attachments
     "export_labels", "export_labels_single",                    # tiled export, one tile against tiles
     "far_shadows", "views",
+    "picking",                                                  # a pick's object and position (B66)
 ]
 
 # What a test cost on CI's runner, in seconds, for the tests over a quarter of a minute: --jobs and --shard deal the
@@ -443,7 +444,9 @@ def main():
                          [f"{name} (Dawn on {api})" for name, api in re.findall(r"WebGPU adapter: (.+?) \(Dawn on (\w+)", log)]))
     table = [line for line in log.splitlines() if re.match(r"^(test |\S+ +(pass|FAIL|update|skip) |skipped: |\d+ of \d+ tests|  \S)", line)]
     if sharded:
-        table = log[log.rindex("test           result"):].splitlines()
+        # A shard's own table is merged into the last one, but not the lines above it that say what a failed check saw.
+        end = log.rindex("test           result")
+        table = [line for line in log[:end].splitlines() if re.match(r"^  \S", line)] + log[end:].splitlines()
     messages = [line for line in log.splitlines() if re.match(r"^\[(ERROR|WARNING): (Validation|Performance|General)\]", line) or re.search(r"\] \[(error|warning)\] ", line)]
     # What the backend_present_ tests get on a window without their mode, which presents with FIFO.
     messages = [line for line in messages if not re.search(r"The window has no (MAILBOX|IMMEDIATE) present mode", line)]

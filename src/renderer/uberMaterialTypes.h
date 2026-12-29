@@ -859,7 +859,7 @@ namespace rasm::gfx
         uint64_t         slotCountsPtr;             // tier B: per draw slot, MAX_MESH_LODS visible counts (the atomic pool), 0 between culls
         uint32_t         slotCount;                 // tier B: draw slots at slotRangesPtr
         uint32_t         clipPlaneCount;            // planes in clipPlanes: the camera's, or a cascade's around its casters; 0: nothing is cut
-        uint32_t         pickRect[2];               // a pick's own copy only: its rect in the view's pixels, x | y << 16 and width | height << 16 (pick.slang)
+        uint32_t         pickRect[2];               // a pick's own copy only: what getPickPosition (pick.slang) stretches over the viewport, in the view's pixels, x | y << 16 and width | height << 16
         glm::vec4        clipPlanes[MAX_CLIP_PLANES]; // render space, kept where dot(xyz, p) + w >= 0 (lib/clipPlanes.slang)
     };
 
