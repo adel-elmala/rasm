@@ -33,8 +33,8 @@ float getPickMinAlpha()
     return float((pc.argument >> 8) & 0xFF) / 255.0;
 }
 
-// The view's clip position, moved so that the pick's rect of the view's pixels fills the clip volume: the viewport is as
-// large as the rect, and each of its pixels samples where the view's did.
+// The view's clip position, moved so that pickRect of the view's pixels fills the clip volume: the viewport is as large as
+// it, and each of its pixels samples where the view's did. The whole view (every backend but WebGPU) moves nothing.
 float4 getPickPosition(GpuPtr<SceneData> scene, float4 clip)
 {
     float2 view     = float2((*scene).viewportWidth, (*scene).viewportHeight);

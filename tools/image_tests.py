@@ -101,6 +101,7 @@ PR_SUITE = [
     "animation_blend", "attachments",                           # the animation blend kernel (B45), attachments
     "export_labels", "export_labels_single",                    # tiled export, one tile against tiles
     "far_shadows", "views",
+    "picking",                                                  # a pick's object and position (B66)
 ]
 
 # What a test cost on CI's runner, in seconds, for the tests over a quarter of a minute: --jobs and --shard deal the
