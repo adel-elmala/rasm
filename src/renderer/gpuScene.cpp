@@ -2390,11 +2390,11 @@ namespace rasm
 
         // Occlusion culling samples the pass's depth, which is in the bindless set from its creation
         // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment. Its cost is nearly the same for any
-        // scene, so a view with little to draw leaves it out.
+        // scene, so a view with little to draw leaves it out. A mesh of many meshlets counts one per chunk of them.
         const uint32_t depthSlot = ctx.getBindlessTextureIndex(depthTexture);
         uint32_t cullCount = drawCount;
         for (const DrawRun &run : drawList.runs)
-            cullCount += meshletDraws && run.alphaMode != AlphaMode::BLEND ? run.chunks : 0;
+            cullCount += meshletDraws && run.alphaMode != AlphaMode::BLEND ? run.chunks - run.meshletDraws : 0;
         // Frozen culling draws what the last late pass saw, so it needs one: a view that had none stays frustum culled,
         // whatever its count does while it is frozen.
         const bool frozen = cullingFrozen && !view.depthOnly && exportFrame == nullptr;
