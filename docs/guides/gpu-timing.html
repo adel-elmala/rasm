@@ -747,6 +747,8 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
   <figcaption>Turn on the slow minute and pick "All base, then all head": head looks slower though it is not. Then set a real change of 2 % with 4 % noise and few runs, and watch it get missed.</figcaption>
 </figure>
 
+<p>Two builds of one engine have the same timers, and mostly do the same work. Two different engines do not: <a href="benchmarking.html">Benchmarking</a> explains how to compare those, and how often a careless order names the wrong winner.</p>
+
 <p>Which time to compare matters too. When the GPU is the slow side (section 1), the CPU spends most of the frame <b>waiting</b> for it, so the CPU's frame time equals the GPU's. A change that doubles the CPU's work then shows nowhere. Measure the waits (for a fence, for the swapchain) and subtract them: what is left is the CPU's own work, which a CPU change does move.</p>
 
 <p>The operating system gives one more number: the <b>thread's CPU time</b>, the time the scheduler really ran the thread. It counts nothing while the thread sleeps in a wait, and nothing while another program has its core.</p>

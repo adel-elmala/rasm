@@ -154,6 +154,7 @@ const SECTIONS = [
             { path: "guides/temporal-history.html",      title: "History buffers: last frame's image", blurb: "Reading what the last frame drew." },
             { path: "guides/multiple-views.html",        title: "Many views of one scene",             blurb: "Split screen, a map in the corner and render to texture: viewports, a target per view, and history kept by the view.", bar: true },
             { path: "guides/gpu-timing.html",            title: "GPU timing and frame statistics",     blurb: "Measuring where a frame's time goes." },
+            { path: "guides/benchmarking.html",          title: "Benchmarking: comparing renderers fairly", blurb: "Milliseconds, wall time, heat and noise, runs in turns, equal work, and taking one thing away to find the cause.", bar: true },
             { path: "guides/bitmap-text.html",           title: "Text from a bitmap font",             blurb: "Debug text from bits packed into integers." },
             { path: "guides/immediate-mode-ui.html",     title: "Immediate-mode UI",                   blurb: "Windows and sliders as code each frame: draw lists, clip rectangles and an atlas." },
             { path: "guides/debug-views.html",           title: "Debug views",                         blurb: "Normals, UVs, overdraw, LODs, culling and light counts in place of the shading." },
