@@ -17,6 +17,7 @@ namespace rasm
             index = generations.size();
             generations.push_back(1);
             alive.push_back(0);
+            freeIndices.reserve(generations.capacity()); // so release never allocates (C34)
         }
         else
             return {};

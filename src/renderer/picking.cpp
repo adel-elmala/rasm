@@ -230,6 +230,8 @@ namespace rasm
         request.quiet = false;
         request.hits.clear();
         picks->requests.push_back(std::move(request));
+        // Room for all of them once taken: a late GPU can delay that to any frame, which must not allocate then (C34).
+        picks->spare.reserve(picks->requests.capacity());
         return picks->requests.back().handle;
     }
 
