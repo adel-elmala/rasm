@@ -680,7 +680,7 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM asks two questions, with two tools. "Is this change slower than <samp>main</samp>?" is the job of <code>tools/perf_compare.py</code>, which every change to the renderer runs. "Is RASM slower than another engine?" is the job of a benchmark of its own, <a href="https://github.com/adel-elmala/rasm-benchmarks">rasm-benchmarks</a>, with wall times and one small program per engine. It compares the pictures of every run with RASM's. That found a run that no time gave away: Godot stops drawing while another window covers its own, and its frame still took 6.9 ms, near the true 5.6.</p>
+<p>RASM asks two questions, with two tools. "Is this change slower than <samp>main</samp>?" is the job of <code>tools/perf_compare.py</code>, which every change to the renderer runs. "Is RASM slower than another engine?" is the job of a benchmark of its own, <a href="https://github.com/adel-elmala/rasm-benchmarks">rasm-benchmarks</a>, with wall times and one small program per engine. It compares the pictures of every run with RASM's. That found a run that no time gave away: Godot stops drawing while another window covers its own, and its frame still took 6.0 to 6.6 ms, not far from the true 5.7.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>revisions and builds</span>

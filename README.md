@@ -107,7 +107,7 @@ Vulkan is the default backend. The others are build options, picked at run time 
 | Metal | `-DRASM_METAL=ON` | macOS 26 or newer on Apple silicon |
 | WebGPU | `-DRASM_WEBGPU=ON` | Windows or macOS, through [Dawn](https://dawn.googlesource.com/dawn). In a browser, it runs in Chrome and Safari (tried on a Mac): [a live map](https://adel-elmala.github.io/rasm/live/24_map_tiles.html) |
 
-On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal, which draws a frame 1.6 to 4.7 times as fast there (`P65`). RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
+On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal, which draws a frame 1.6 to 4.7 times as fast there, and more with very many objects (`P65`). RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
 
 RASM is developed on an NVIDIA GPU and on Apple silicon, and has not been tested on AMD or Intel GPUs.
 
@@ -256,7 +256,7 @@ The [development plan](docs/development_plan.md) holds what comes next:
 
 Version 0.3.0 is the latest release, the first with the point cloud viewer and the browser version, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
 
-**How fast is it?** [rasm-benchmarks](https://github.com/adel-elmala/rasm-benchmarks) measures RASM next to Filament, Godot, Bevy, three.js, Babylon.js and Potree on one Mac. RASM is the fastest in 5 of the 12 scenes that several engines draw, and the report says why it loses the others.
+**How fast is it?** [rasm-benchmarks](https://github.com/adel-elmala/rasm-benchmarks) measures RASM next to Filament, Godot, Bevy, three.js, Babylon.js and Potree on one Mac. RASM is the fastest in 5 of the 12 scenes that several engines draw, and the report says why it loses the others, as far as we know.
 
 Known issues and design limits are tracked in [`docs/code_review.md`](docs/code_review.md).
 
