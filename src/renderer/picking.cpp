@@ -540,7 +540,7 @@ namespace rasm
             // What the vertex stages stretch over the viewport (getPickPosition in pick.slang): the whole view, which moves
             // nothing, with the view's own viewport below. WebGPU's in Safari refuses a viewport that leaves the target
             // (B64), so there it is the rect. Not everywhere: a rasterizer that clips the stretched triangles to the small
-            // viewport, as WARP does, loses up to half a pixel of the hit's position on a large triangle (B66).
+            // viewport, as WARP does, moves the hit's position on a large triangle (B66).
             const bool stretched = ctx.bindsPassTextures();
             const ViewPixels moved = stretched ? request.rect : ViewPixels{.x = 0, .y = 0, .width = target.width, .height = target.height};
             sceneData.pickRect[0] = moved.x | (moved.y << 16);
