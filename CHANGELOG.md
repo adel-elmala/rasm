@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Shadow maps are drawn without occlusion culling, which cost more than it saved in every scene measured. With `occlusionMinDraws`, a frame of Sponza takes 40 % less GPU time than in 0.3.0, one of FlightHelmet 60 % less, and one of 1,000 separate objects 50 % less.
+- Shadow maps are drawn without occlusion culling, which cost more than it saved in every scene measured. With `occlusionMinDraws`, a frame of Sponza takes 40 % less GPU time than in 0.3.0, one of FlightHelmet 60 % less, and one of 1,000 separate objects about 40 % less.
 - A directional light's shadow is drawn faster: a cascade's map takes only the objects whose shadow can reach the part of the view it serves. The picture does not change. The Bistro street takes 26 % less GPU time a frame.
 - Shadow maps read less of each vertex: the Bistro street takes another 4 % less.
 - Opaque objects with plain materials (PBR, one UV set, no texture transform) are drawn by a shader without the code for the rest: 5 to 15 % less GPU time a frame in the scenes measured. It is chosen by itself, and the picture does not change.
