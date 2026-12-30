@@ -820,7 +820,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
   <tr><td>Splats</td><td><code>PointShape</code> <code>SQUARE</code>, <code>ROUND</code> (default), <code>SPHERE</code>; <code>PointMaterial::size</code> in <code>VectorUnit::PIXELS</code> or <code>METRES</code>, at least a pixel; round points under 3 pixels are drawn square (<code>getPointShape</code>, the same on both paths). Unlit. <code>PointSizeMode::ADAPTIVE</code> grows them where the chunk's spacing on screen leaves gaps, up to <code>PointMaterial::maxSize</code> (<a href="point-octree.html#adaptive">Adaptive point size</a>).</td></tr>
-  <tr><td>One triangle a point</td><td><code>gfx::POINT_INDICES</code> (3). The chunks share one index range 0, 1, 2, …, taken from the index pool with the first chunk. One pipeline for every shape writes its depth with <code>SV_DepthLessEqual</code>, so the early depth test still works.</td></tr>
+  <tr><td>One triangle a point</td><td><code>gfx::POINT_INDICES</code> (3). The chunks share one index range 0, 1, 2, …, taken from the index pool with the first chunk. One pipeline for every shape writes its depth with <code>SV_DepthLessEqual</code>, so the early depth test still works. WebGPU has no such output: there the depth test runs after the shader.</td></tr>
   <tr><td>16 bits in the box</td><td><code>gfx::PointChunkHeader</code> (48 B, with the chunk's spacing, given or measured) in the point pool (<code>RendererConfig::geometryPoolPoints</code>, 8 B units, 8 MiB by default); the chunk's <code>GeometryData::vertexOffset</code> is its first unit.</td></tr>
   <tr><td>Prefix LOD</td><td><code>selectPointCount</code> in <code>shaders/lib/points.slang</code>, called by the cull pass for the point run (<code>SceneData::pointRun</code>), the one place that decides what a chunk draws. <code>PointMaterial::density</code> is 2 by default. <code>lodErrorPixels</code> 0 draws every point; the forced LOD <var>k</var> (F2) draws <var>N</var> / 2<sup><var>k</var></sup>.</td></tr>
   <tr><td>Colormaps</td><td><code>Renderer::createColormap</code> from 1 to <code>COLORMAP_SIZE</code> linear colors or a <code>ColormapPreset</code>; <code>PointColorMode::SCALAR</code> reads it through <code>PointMaterial::range</code> (<code>ScalarRange</code>); <code>COLOR</code> takes the points' own colors.</td></tr>
@@ -834,7 +834,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 </div>
 
 <div class="callout"><strong>Pixel sizes in an export</strong>
-  <p>In a <a href="tiled-export.html">tiled export</a>'s pipelines (<code>RASM_EXPORT_VIEW</code>) sizes given in pixels are multiplied by <code>SceneData::pixelScale</code> (<code>getPixelScale</code>), its <code>ExportDesc::pixelScale</code>, which also divides the LOD's pixels per unit; in every other view it is 1 and the shaders do no work for it. Sizes in metres do not change.</p>
+  <p>In a <a href="tiled-export.html">tiled export</a>'s pipelines (<code>RASM_EXPORT_VIEW</code>) sizes given in pixels are multiplied by <code>SceneData::pixelScale</code> (<code>getPixelScale</code>), its <code>ExportDesc::pixelScale</code>, which also divides the LOD's pixels per unit; in every other view it is 1, and only the compute passes that all views share (the cull and the point raster) read it. Sizes in metres do not change.</p>
 </div>
 
 <h3 id="measured">Measured</h3>

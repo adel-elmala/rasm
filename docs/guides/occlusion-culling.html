@@ -1878,7 +1878,7 @@
     <text x="285" y="166" class="mid mono small">hizPtr: level 0 (12 floats) · level 1 (4) · level 2 (1)</text>
     <text x="20" y="198" class="small">A texel of RASM's level L covers 2^(L+1) × 2^(L+1) pixels. Odd sizes round up and read their last row or column twice.</text>
   </svg>
-  <figcaption><code>hizMain</code> in <code>hiz.slang</code> builds one level per dispatch, in groups of <code>HIZ_GROUP_SIZE</code> × <code>HIZ_GROUP_SIZE</code> threads, with a barrier after each level. With a multisampled target (MSAA), level 0 reads every sample of its 2 × 2 pixels (<code>loadDepth</code>, <code>SceneData::depthSamples</code>) and keeps the farthest, so no depth resolve is needed (<a href="msaa.html#depth">MSAA</a>). <code>getHizLevelCount</code> on the CPU and <code>getHizLevel</code> in the shaders agree on the sizes.</figcaption>
+  <figcaption><code>hizMain</code> in <code>hiz.slang</code> builds one level per dispatch, in groups of <code>HIZ_GROUP_SIZE</code> × <code>HIZ_GROUP_SIZE</code> threads, with a barrier between two levels. With a multisampled target (MSAA), level 0 reads every sample of its 2 × 2 pixels (<code>loadDepth</code>, <code>SceneData::depthSamples</code>) and keeps the farthest, so no depth resolve is needed (<a href="msaa.html#depth">MSAA</a>). <code>getHizLevelCount</code> on the CPU and <code>getHizLevel</code> in the shaders agree on the sizes.</figcaption>
 </figure>
 
 <h3>The test in RASM</h3>
@@ -1886,7 +1886,7 @@
 <p><code>isOccluded</code> in <code>occlusionCulling.slang</code> follows sections 4 to 6 closely:</p>
 
 <ol>
-  <li>Move the world-space sphere into view space and take the 8 corners of the box around it. Project each one.</li>
+  <li>Move the render-space sphere (the world, with the camera at the origin) into view space and take the 8 corners of the box around it. Project each one.</li>
   <li>A corner with clip <var>w</var> ≤ 0 (behind the camera), or a nearest depth ≥ 1 (reaching the near plane), means visible.</li>
   <li>The rectangle is clamped to the viewport in pixels. Its level-0 texels are the pixels shifted right by 1.</li>
   <li>Go up one level at a time while the texel range is wider than 2 in x or y. The 1 × 1 top level always fits.</li>
@@ -1947,7 +1947,7 @@
     <text x="609" y="184" class="mid small t-hot">depth → attachment</text>
     <text x="10" y="212" class="small">Orange: barriers between passes, from what each pass declares. "barrier" in a box: one between two dispatches.</text>
   </svg>
-  <figcaption>Each box has its own GPU timer in the <a href="gpu-timing.html">frame stats</a>. <code>Scene 1</code> stores its depth because <code>Hi-Z</code> reads it (<code>PassBuilder::readDepth</code>) and <code>Scene 2</code> loads it, so the early draws stay. In a frame whose <code>hizLevelCount</code> is 0, <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code> record nothing. With async compute on, the frame is four batches: compute <code>Cull 1</code>, graphics <code>Scene 1</code>, compute <code>Hi-Z</code> and <code>Cull 2</code>, graphics <code>Scene 2</code> with the passes after it (<code>Tone Map</code>). A barrier between two passes on different queues becomes a semaphore wait at the start of a batch; the layout transitions are still recorded, on the queue of the pass that needs them (<a href="render-graphs.html#rasm-queues">render graphs</a>).</figcaption>
+  <figcaption>Each box has its own GPU timer in the <a href="gpu-timing.html">frame stats</a>. <code>Scene 1</code> stores its depth because <code>Hi-Z</code> reads it (<code>PassBuilder::readDepth</code>) and <code>Scene 2</code> loads it, so the early draws stay. In a frame whose <code>hizLevelCount</code> is 0, <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code> are left out, and have no timer. With async compute on, the frame is four batches: compute <code>Cull 1</code>, graphics <code>Scene 1</code>, compute <code>Hi-Z</code> and <code>Cull 2</code>, graphics <code>Scene 2</code> with the passes after it (<code>Tone Map</code>). A barrier between two passes on different queues becomes a semaphore wait at the start of a batch; the layout transitions are still recorded, on the queue of the pass that needs them (<a href="render-graphs.html#rasm-queues">render graphs</a>).</figcaption>
 </figure>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
@@ -1956,19 +1956,19 @@
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Source of depth</td><td>occluder prepass, reprojection or two-pass</td><td>Two-pass, per scene view.</td></tr>
-  <tr><td>History</td><td>one flag per object and view</td><td>One <code>uint</code> per instance row (a sub-mesh of an entity), in <code>SceneView::visibility</code>, one buffer per scene view, so a view always reads its own camera's history. Both frame slots share it: only the compute passes use it, and they run on one queue in frame order. Rows start at 0, so a new instance is drawn late first.</td></tr>
+  <tr><td>History</td><td>one flag per object and view</td><td>One <code>uint</code> per instance row (a sub-mesh of an entity), in <code>SceneView::visibility</code>, one buffer per scene view, so a view always reads its own camera's history. Both frame slots share it: only the compute passes use it (and the culling debug view's ghosts), and they run on one queue in frame order. Rows start at 0, so a new instance is drawn late first.</td></tr>
   <tr><td>Late test</td><td>every object against the new Hi-Z</td><td>The same: every draw in the frustum, also the early ones, so their flag is fresh. Only the ones not drawn early are drawn late.</td></tr>
   <tr><td>Level 0</td><td>the depth buffer itself</td><td>Already half size. <code>hizMain</code> reads level 0 straight from the depth texture through the bindless set, so there is no full-size copy. A level-<var>L</var> texel covers 2<sup><var>L</var>+1</sup> pixels.</td></tr>
   <tr><td>Storage</td><td>a mip-mapped texture</td><td>One buffer of <code>float</code>s with the levels back to back (<code>hizPtr</code>), one per frame slot and scene view (<code>SceneView::hiz</code>). It grows with the target. No sampler, no min/max reduction: 4 plain reads. The passes declare it, and the visible draws, per frame slot (the array form of <code>PassBuilder::write</code>), so a frame's barriers and waits cover only its own slot.</td></tr>
   <tr><td>Queue</td><td>graphics, or async compute</td><td>The culling and Hi-Z passes run on the compute queue with <code>EngineConfig::asyncCompute</code>. Only <code>Cull 1</code> can then run next to the previous frame's <code>Scene 2</code>; the rest is a chain, so it costs a little more than it saves today, and it is off by default (<b>P11</b>).</td></tr>
-  <tr><td>Build</td><td>one dispatch per level, or single-pass</td><td>One dispatch per level, with a barrier after each.</td></tr>
+  <tr><td>Build</td><td>one dispatch per level, or single-pass</td><td>One dispatch per level, with a barrier between two.</td></tr>
   <tr><td>Odd sizes</td><td>round up and clamp, or read 3</td><td>Round up and clamp: the last texel reads its last row or column twice.</td></tr>
   <tr><td>Bound</td><td>box corners or exact sphere</td><td>The view-space box around the sphere, 8 corners. Works for perspective and orthographic cameras.</td></tr>
   <tr><td>Level choice</td><td>log<sub>2</sub> formula, or check the texel range</td><td>Checks the texel range, one level at a time, from level 0 up.</td></tr>
-  <tr><td>Granularity</td><td>objects, clusters or triangles</td><td>Draws (one sub-mesh of one entity). No clusters.</td></tr>
+  <tr><td>Granularity</td><td>objects, clusters or triangles</td><td>Draws (one sub-mesh of one entity), and the <a href="meshlets.html#in-rasm">meshlets</a> of big ones, with the same test (<code>cullMeshletChunk</code>). No triangles.</td></tr>
   <tr><td>Seeing it</td><td>–</td><td>The culling debug view (<code>DebugView::CULLING</code>, <a href="debug-views.html#culling">Debug views</a>) colors each draw by its pass, green early and yellow late, and draws the culled ones as ghosts through the walls: red when occluded, blue outside the frustum. The RASM window's Buffers section shows each level of a view's Hi-Z as view depth (<code>InspectKind::HIZ</code>, <code>Renderer::setInspection</code>), copied by an inspect pass right after the Hi-Z build.</td></tr>
-  <tr><td>Freezing it</td><td>–</td><td><code>Renderer::setCullingFrozen</code> keeps a shaded view's frustum, LOD camera and visibility of one frame. Only <code>Cull 1</code> and <code>Scene 1</code> run, with them; <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code> record nothing, so the visibility buffer stays as it was. The early pass then also keeps the blend run, unsorted. Fly out and look at what was kept.</td></tr>
-  <tr><td>When it is skipped</td><td>–</td><td>Without <code>EngineConfig::occlusionCulling</code> the view has only the passes <code>Cull</code> and <code>Scene</code>. So does a depth-only view. With it, a frame is only frustum culled (<code>hizLevelCount</code> = 0) when the scene has fewer than <code>occlusionMinDraws</code> draws, a big mesh counting one per 64 meshlets. It is skipped too where nothing hides, such as many objects seen from above: the late pass counts what the Hi-Z hides (<code>SceneData::hiddenStats</code>), and below 131,072 triangles and one draw in 16 the view leaves occlusion culling out for 32 frames, then tries again (<code>updateOcclusionPause</code>; <code>occlusionMinDraws</code> = 0 never leaves it out). Also when <code>hiz.slang</code> fails to compile, when the depth texture has no bindless slot, or when the Hi-Z buffer cannot grow.</td></tr>
+  <tr><td>Freezing it</td><td>–</td><td><code>Renderer::setCullingFrozen</code> keeps a shaded view's frustum, LOD camera and visibility of one frame. Only <code>Cull 1</code> and <code>Scene 1</code> run, with them; <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code> are left out, so the visibility buffer stays as it was. The early pass then also keeps the blend run, unsorted. Fly out and look at what was kept.</td></tr>
+  <tr><td>When it is skipped</td><td>–</td><td>Without <code>EngineConfig::occlusionCulling</code> the view has one culling pass and one pass for its opaque draws, <code>Cull</code> and <code>Scene</code>. A depth-only view also has only one of each. With it, a frame is only frustum culled (<code>hizLevelCount</code> = 0) when the scene has fewer than <code>occlusionMinDraws</code> draws, a big mesh counting one per 64 meshlets. It is skipped too where nothing hides, such as many objects seen from above: the late pass counts what the Hi-Z hides (<code>SceneData::hiddenStats</code>), and below 131,072 triangles and one draw in 16 the view leaves occlusion culling out for 32 frames, then tries again (<code>updateOcclusionPause</code>; <code>occlusionMinDraws</code> = 0 never leaves it out). Also when <code>hiz.slang</code> fails to compile, when the depth texture has no bindless slot, or when the Hi-Z buffer cannot grow.</td></tr>
 </table>
 </div>
 
@@ -1981,7 +1981,7 @@
   <tr><td>Level sizes and offsets (GPU)</td><td><code>getHizLevel</code> in <code>shaders/lib/occlusionCulling.slang</code></td></tr>
   <tr><td>Level sizes (CPU)</td><td><code>getHizLevelCount</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Hi-Z build</td><td><code>hizMain</code> in <code>shaders/passes/hiz.slang</code></td></tr>
-  <tr><td>Early and late phases</td><td><code>countMain</code> in <code>shaders/passes/cull.slang</code>; <code>CULL_EARLY</code>, <code>CULL_LATE</code> there and in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Early and late phases</td><td><code>countMain</code> in <code>shaders/passes/cull.slang</code>; <code>CULL_EARLY</code>, <code>CULL_LATE</code> in <code>shaders/lib/meshletCulling.slang</code> and <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>The five passes</td><td><code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code>; <code>RenderGraph::addAsyncComputePass</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
   <tr><td>Per-view buffers</td><td><code>SceneView::visibility</code>, <code>SceneView::hiz</code> in <code>src/renderer/gpuScene.h</code>; made by <code>Renderer::createSceneView</code>, grown by <code>Renderer::prepareSceneView</code></td></tr>
   <tr><td>When to occlusion-cull this frame</td><td><code>Renderer::prepareSceneView</code> (sets <code>hizLevelCount</code>)</td></tr>
@@ -2008,7 +2008,7 @@
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>No cluster or triangle culling, no single-pass Hi-Z build, no min/max sampler. A draw that moves between the early and late pass can change which of two equal-depth surfaces wins (<code>B24</code> showed this, with a camera that moved by float noise).</p>
+  <p>No triangle culling, no single-pass Hi-Z build, no min/max sampler. A draw that moves between the early and late pass can change which of two equal-depth surfaces wins (<code>B24</code> showed this, with a camera that moved by float noise).</p>
 </div>
 
 <h3>Further reading</h3>

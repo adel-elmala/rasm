@@ -175,7 +175,7 @@ renderer.render(scene, camera);</code></pre>
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 236" role="img" aria-label="Your program holds two handles, both index 1 and generation 1. The mesh handle leads to slot 1 of the renderer's mesh table, the entity handle to slot 1 of its entity table. The entity names the mesh. The mesh names its ranges in GPU memory: 1536 bytes of vertices, 144 bytes of indices and a table row of 200 bytes. The entity gets an instance row of 164 bytes when the frame starts.">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Your program holds two handles, both index 1 and generation 1. The mesh handle leads to slot 1 of the renderer's mesh table, the entity handle to slot 1 of its entity table. The entity names the mesh. The mesh names its ranges in GPU memory: 1536 bytes of vertices, a copy of the positions of 288 bytes, 144 bytes of indices and a table row of 200 bytes. The entity gets an instance row of 164 bytes when the frame starts.">
     <text x="85" y="20" class="mid title">your program</text>
     <text x="330" y="20" class="mid title">Renderer's tables</text>
     <text x="610" y="20" class="mid title">GPU memory</text>
@@ -201,16 +201,17 @@ renderer.render(scene, camera);</code></pre>
     <text x="340" y="130" class="small">uses the mesh</text>
 
     <line x1="420" y1="69" x2="478" y2="69" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <rect x="480" y="34" width="270" height="70" rx="6" class="mem"/>
+    <rect x="480" y="34" width="270" height="88" rx="6" class="mem"/>
     <text x="494" y="54" class="small">vertices: 24 · 64 B = 1&nbsp;536 B</text>
-    <text x="494" y="73" class="small">indices: 36 · 4 B = 144 B</text>
-    <text x="494" y="92" class="small">the mesh's row in a table: 200 B</text>
+    <text x="494" y="73" class="small">positions again, alone: 24 · 12 B = 288 B</text>
+    <text x="494" y="92" class="small">indices: 36 · 4 B = 144 B</text>
+    <text x="494" y="111" class="small">the mesh's row in a table: 200 B</text>
     <line x1="420" y1="181" x2="478" y2="181" class="arrow mem dashed" marker-end="url(#ah-mem)"/>
     <rect x="480" y="156" width="270" height="50" rx="6" class="mem"/>
     <text x="494" y="176" class="small">an instance row: 164 B</text>
     <text x="494" y="195" class="small">written when the next frame starts</text>
   </svg>
-  <figcaption>Both handles are <code>{1, 1}</code>: slot 1, first use. They cannot be mixed up, because each table counts for itself and each handle is its own C++ type.</figcaption>
+  <figcaption>Both handles are <code>{1, 1}</code>: slot 1, first use. They cannot be mixed up, because each table counts for itself and each handle is its own C++ type. The copy of the positions is for shadow maps, which need no more of a vertex (<a href="vertex-pulling.html">vertex pulling</a>).</figcaption>
 </figure>
 
 <p>Now the same three calls, layer by layer, on Vulkan:</p>
@@ -220,21 +221,21 @@ renderer.render(scene, camera);</code></pre>
   <tr><th>Layer</th><th><code>createMesh</code></th><th><code>createEntity</code></th><th><code>render</code></th></tr>
   <tr><td>Application</td><td>gives 24 vertices and 36 indices</td><td>gives a name and the mesh's handle</td><td>gives the scene's and the camera's handles</td></tr>
   <tr><td><code>Renderer</code></td><td>finds a place in the <b>geometry pool</b>, the buffers of all meshes</td><td>stores the entity in slot 1; it waits for its row</td><td>1 entity · 1 part of the mesh = 1 instance row; then runs the passes</td></tr>
-  <tr><td><code>RenderContext</code></td><td><code>fillBuffer</code>, 3 times: 1&nbsp;536, 144 and 200 B</td><td>—</td><td>finds the buffers behind the handles</td></tr>
+  <tr><td><code>RenderContext</code></td><td><code>fillBuffer</code>, 4 times: 1&nbsp;536, 288, 144 and 200 B</td><td>—</td><td>finds the buffers behind the handles</td></tr>
   <tr><td><code>rhi::Device</code></td><td><code>fillBuffer</code></td><td>—</td><td><code>drawIndexedIndirectCount</code></td></tr>
-  <tr><td><code>VulkanDevice</code></td><td>writes 1&nbsp;880&nbsp;B into memory</td><td>—</td><td>records the draw, then submits</td></tr>
+  <tr><td><code>VulkanDevice</code></td><td>writes 2&nbsp;168&nbsp;B into memory</td><td>—</td><td>records the draw, then submits</td></tr>
   <tr><td>GPU</td><td>later: copies them with the next submit</td><td>—</td><td>draws 36 indices: 12 triangles</td></tr>
   <tr><td><b>Comes back</b></td><td><code>MeshHandle</code> {1, 1}</td><td><code>EntityHandle</code> {1, 1}</td><td>nothing</td></tr>
 </table>
 </div>
 
 <div class="stats">
-  <div><b>1&nbsp;880&nbsp;B</b><span>geometry of the crate</span><small>1&nbsp;536 + 144 + 200</small></div>
+  <div><b>2&nbsp;168&nbsp;B</b><span>geometry of the crate</span><small>1&nbsp;536 + 288 + 144 + 200</small></div>
   <div><b>164 B</b><span>for each crate you place</span><small>one instance row</small></div>
   <div><b>0 B</b><span>of geometry for a second crate with the same mesh</span><small>its handle is {2, 1}</small></div>
 </div>
 
-<p>On a graphics card the 1&nbsp;880 bytes first wait in a <b>staging buffer</b>, memory that the CPU can write. The next submit copies them into the pool, before the frame that draws them. <a href="gpu-memory.html">GPU memory and uploads</a> explains why.</p>
+<p>On a graphics card the 2&nbsp;168 bytes first wait in a <b>staging buffer</b>, memory that the CPU can write. The next submit copies them into the pool, before the frame that draws them. <a href="gpu-memory.html">GPU memory and uploads</a> explains why.</p>
 
 <h2 id="owners"><span class="n">3</span>Who owns what</h2>
 
@@ -688,7 +689,7 @@ renderer.render(scene, camera);</code></pre>
 
 <details class="quiz">
   <summary>You place 100 crates, all with the mesh of the example. How many bytes of geometry, and how many bytes of instance rows, does a frame need?</summary>
-  <p>1&nbsp;880 bytes of geometry, as for one crate: the mesh is there once, and each entity only names it. The rows are for each entity: 100 · 164 = 16&nbsp;400 bytes. With a mesh of its own for each crate, the geometry would be 188&nbsp;000 bytes.</p>
+  <p>2&nbsp;168 bytes of geometry, as for one crate: the mesh is there once, and each entity only names it. The rows are for each entity: 100 · 164 = 16&nbsp;400 bytes. With a mesh of its own for each crate, the geometry would be 216&nbsp;800 bytes.</p>
 </details>
 
 <details class="quiz">

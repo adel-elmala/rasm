@@ -570,7 +570,7 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM has an optional compute queue. With <code>EngineConfig::asyncCompute</code> on, and a GPU with a compute family that has no graphics, the frame's animation passes and each scene view's culling and Hi-Z passes run on it. They are added with <code>RenderGraph::addAsyncComputePass</code>, and the graph places the semaphore waits. With the option off (the default), or without such a family, every pass runs on the graphics queue in one submit, as before. Direct3D 12 always has a compute queue; its lists know no depth layouts, so a depth an async pass reads (the Hi-Z's) leaves its attachment layout on the graphics queue before the queues switch, on both backends (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</p>
+<p>RASM has an optional compute queue. With <code>EngineConfig::asyncCompute</code> on, and a GPU with a compute family that has no graphics, the frame's animation passes, each scene view's culling and Hi-Z passes and the culling of the shadow maps run on it. They are added with <code>RenderGraph::addAsyncComputePass</code>, and the graph places the semaphore waits. With the option off (the default), or without such a family, every pass runs on the graphics queue in one submit, as before. Direct3D 12 always has a compute queue; its lists know no depth layouts, so a depth an async pass reads (the Hi-Z's) leaves its attachment layout on the graphics queue before the queues switch, on both backends (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</p>
 
 <div class="legend">
   <span><i class="shader"></i>compute batches</span>
@@ -606,7 +606,7 @@
     <path d="M520,96V102H612V96" class="arrow ok"/>
     <text x="620" y="103" class="small t-ok">runs next to Scene 2</text>
   </svg>
-  <figcaption><code>Animate</code> and <code>Skin</code> run once per frame, before every view. Frame N+1's <code>Animate</code>, <code>Skin</code> and <code>Cull 1</code> write the other frame slot's buffers (animated vertices, visible draws, light clusters), so they wait for nothing of frame N and run next to <code>Scene 2</code>. Batches are cut while the frame is recorded and all submitted at the end of the frame, in that order. The last graphics batch waits for all of the frame's compute work and presents.</figcaption>
+  <figcaption><code>Animate</code> and <code>Skin</code> run once per frame, before every view. Frame N+1's <code>Animate</code>, <code>Skin</code> and <code>Cull 1</code> write the other frame slot's buffers (animated vertices, visible draws, light clusters), so they wait for nothing of frame N and run next to <code>Scene 2</code>. On a GPU with mesh shaders <code>Cull 1</code> does wait for it: there <code>Scene 2</code> writes the meshlets' visibility bits, which have one copy. Batches are cut while the frame is recorded and all submitted at the end of the frame, in that order. The last graphics batch waits for all of the frame's compute work and presents.</figcaption>
 </figure>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
@@ -615,7 +615,7 @@
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Which queue</td><td>a compute-only family</td><td>The same. <code>VulkanDevice::initialize</code> takes vk-bootstrap's compute queue only from a family without graphics, and only if its timestamps have as many valid bits as the graphics queue's. <code>RenderContext::hasAsyncCompute</code> says whether there is one.</td></tr>
-  <tr><td>Which passes</td><td>independent work</td><td>The frame's <code>Animate</code> and <code>Skin</code>, then each scene view's <code>Cull 1</code> (which also fills the light clusters), <code>Hi-Z</code> and <code>Cull 2</code>: a chain with the draws, so the only overlap is the next frame's first compute work next to this frame's last draws (<b>P11</b>).</td></tr>
+  <tr><td>Which passes</td><td>independent work</td><td>The frame's <code>Animate</code> and <code>Skin</code>, then each scene view's <code>Cull 1</code> (which also fills the light clusters), <code>Hi-Z</code> and <code>Cull 2</code>: a chain with the draws, so the only overlap is the next frame's first compute work next to this frame's last draws (<b>P11</b>). Each light with shadow maps adds one cull pass for all its maps, like <code>Cascades Cull</code>. A pass with nothing to do in a frame is left out, with its waits.</td></tr>
   <tr><td>Semaphores</td><td>one timeline per queue</td><td>The same: <code>frameFence</code> for graphics and <code>computeFence</code> for compute. A frame slot waits for both before it is reused.</td></tr>
   <tr><td>Batches</td><td>cut where a queue needs the other's result</td><td>The same, done by the graph: <code>Renderer::waitForQueue</code> closes the other queue's open batch when a pass needs it. All batches go out at the end of the frame, in the order they were closed (<code>Renderer::submitBatches</code>).</td></tr>
   <tr><td>Finding the waits</td><td>from declared reads and writes</td><td>The graph keeps, per resource and per queue, how it was used and in which batch. A use on the other queue becomes a wait instead of a barrier. Undeclared resources get no wait.</td></tr>

@@ -984,7 +984,7 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
   <tr><td>Data and normal maps</td><td>UNORM formats: the stored numbers. A glTF normal map is also renormalized in each level. <code>loadTexture</code> does not know what the image is for, so it does not renormalize.</td></tr>
   <tr><td>Samplers</td><td>18 shared ones (<code>SamplerType</code>): <code>LINEAR_*</code> is trilinear with 8× anisotropy, <code>NEAREST_*</code> is nearest for everything. Each comes with nine pairs of wrap modes for <var>u</var> and <var>v</var>: repeat, mirrored repeat, clamp to edge. In <code>LINEAR_REPEAT_CLAMP</code>, <var>u</var> repeats and <var>v</var> clamps.</td></tr>
   <tr><td>glTF samplers</td><td>Both wrap modes are kept. One filter serves near and far: <code>magFilter</code>, or <code>minFilter</code> if the file gives only that.</td></tr>
-  <tr><td>Level</td><td>Material textures use the hardware's λ, plus <code>SceneData::textureLodBias</code>: −1 with <a href="taa.html">TAA</a>, else 0. Decals pass their own derivatives (<code>sampleDecal</code>).</td></tr>
+  <tr><td>Level</td><td>Material textures use the hardware's λ, plus <code>SceneData::textureLodBias</code>: −1 with <a href="taa.html">TAA</a> and in an <a href="tiled-export.html">export</a> with several samples, else 0. Decals pass their own derivatives (<code>sampleDecal</code>).</td></tr>
 </table>
 </div>
 

@@ -135,7 +135,7 @@ struct Handle
 </table>
 </div>
 
-<p>Each alias is <code>Handle&lt;XTag&gt;</code> with its own tag: <code>MeshTag</code>, <code>BufferTag</code>, <code>TextureTag</code>, <code>MaterialTag</code>, <code>PipelineTag</code>, <code>CommandBufferTag</code>, <code>FenceTag</code>, <code>SwapchainTag</code>, <code>ShaderTag</code>, <code>SceneTag</code>, <code>EntityTag</code>, <code>CameraTag</code>, <code>WindowTag</code>, <code>ResourceTag</code>, <code>RenderTargetTag</code>, <code>LightTag</code>, <code>QueryPoolTag</code>, <code>EnvironmentTag</code>, <code>ReadbackTag</code>. The tags are only declared, never defined.</p>
+<p>Each alias is <code>Handle&lt;XTag&gt;</code> with its own tag: <code>MeshTag</code>, <code>BufferTag</code>, <code>TextureTag</code>, <code>MaterialTag</code>, <code>PipelineTag</code>, <code>CommandBufferTag</code>, <code>FenceTag</code>, <code>SwapchainTag</code>, <code>ShaderTag</code>, <code>SceneTag</code>, <code>EntityTag</code>, <code>CameraTag</code>, <code>WindowTag</code>, <code>ResourceTag</code>, <code>RenderTargetTag</code>, <code>LightTag</code>, <code>QueryPoolTag</code>, <code>EnvironmentTag</code>, <code>ReadbackTag</code>, <code>TileTag</code>, <code>FontTag</code>, <code>PickTag</code>, <code>ExportTag</code>, <code>ParticleEmitterTag</code>, <code>DecalTag</code>. The tags are only declared, never defined.</p>
 
 <div class="api" id="HandlePool">
   <pre class="sig">struct HandleSlot
@@ -213,7 +213,7 @@ public:
   <pre class="sig">enum class Format
 {
     UNKNOWN,
-    R8G8B8A8_UNORM, R8G8B8A8_SRGB, B8G8R8A8_SRGB, R8G8B8_UNORM,
+    R8G8B8A8_UNORM, R8G8B8A8_SRGB, B8G8R8A8_SRGB, B8G8R8A8_UNORM, R8G8B8_UNORM,
     R16G16B16A16_SFLOAT, R32G32B32_SFLOAT, R32G32B32A32_SFLOAT,
     D24_UNORM_S8_UINT, D32_SFLOAT, D32_SFLOAT_S8_UINT,
     R32G32_SFLOAT, U16_UINT, U32_UINT,
@@ -237,7 +237,7 @@ public:
       <tr><td><code>R8G8B8A8_UNORM</code></td><td>data textures: normal, metallic-roughness, occlusion. Gets a mip chain.</td></tr>
       <tr><td><code>B8G8R8A8_SRGB</code></td><td>the swapchain format RASM asks for first; use <code>getSwapchainImageFormat()</code> for the real one</td></tr>
       <tr><td><code>B8G8R8A8_UNORM</code></td><td>the swapchain's second view, which the UI draws through (<code>getSwapchainEncodedFormat()</code>)</td></tr>
-      <tr><td><code>D32_SFLOAT</code></td><td>the engine's depth format; needed by <code>addScenePasses</code> and <code>createPipeline</code>. The only depth format a pass can sample (<code>readDepth</code>)</td></tr>
+      <tr><td><code>D32_SFLOAT</code></td><td>the engine's depth format; needed by <code>addScenePasses</code>. The only depth format a pass can sample (<code>readDepth</code>)</td></tr>
       <tr><td><code>D24_UNORM_S8_UINT</code>, <code>D32_SFLOAT_S8_UINT</code></td><td>depth + stencil, for pipelines you build yourself</td></tr>
       <tr><td><code>BC7_SRGB</code>, <code>ASTC_4x4_SRGB</code>, <code>ETC2_R8G8B8A8_SRGB</code></td><td>block-compressed color, 16 bytes per 4 × 4 texels. <code>loadTexture</code> picks one for a <samp>.ktx2</samp> file in a color slot.</td></tr>
       <tr><td><code>BC7_UNORM</code>, <code>ASTC_4x4_UNORM</code>, <code>ETC2_R8G8B8A8_UNORM</code></td><td>block-compressed data, 16 bytes per 4 × 4 texels</td></tr>
@@ -261,7 +261,7 @@ public:
 <div class="api" id="Backend">
   <pre class="sig">enum class Backend { VULKAN, DX12, METAL, WEBGPU };</pre>
   <div class="body">
-    <p><code>EngineConfig::preferredBackend</code>. <code>VULKAN</code> runs every feature, in every build but one with <code>RASM_VULKAN</code> off. <code>DX12</code> runs the engine on D3D12 in a build with <code>RASM_D3D12</code> (Windows): every example, the renderer's fallbacks where the device lacks a feature (<a href="../guides/d3d12.html">Direct3D 12</a>). <code>WEBGPU</code> runs every example on WebGPU through Dawn in a build with <code>RASM_WEBGPU</code> (Windows and macOS), the tier B way (<a href="../guides/webgpu.html">WebGPU</a>); the environment variable <samp>RASM_WEBGPU_BACKEND</samp> picks Dawn's backend (<samp>d3d12</samp>, <samp>vulkan</samp>, <samp>metal</samp> or <samp>null</samp>). <code>METAL</code> runs on Metal 4 in a build with <code>RASM_METAL</code> (macOS 26 and Apple silicon), every example, its scene by draw slots as on WebGPU (<a href="../guides/metal.html">Metal</a>), with mesh shaders, and with compute points on an M3 or later. Without its option a backend logs one error. In each of those cases the engine does not start (<code>running</code> returns false). The examples, <code>rasm_image_tests</code> and <code>tools/image_tests.py</code> pick it with <samp>--backend vulkan|d3d12|metal|webgpu</samp>.</p>
+    <p><code>EngineConfig::preferredBackend</code>. <code>VULKAN</code> runs every feature, in every build but one with <code>RASM_VULKAN</code> off. <code>DX12</code> runs the engine on D3D12 in a build with <code>RASM_D3D12</code> (Windows): every example, the renderer's fallbacks where the device lacks a feature (<a href="../guides/d3d12.html">Direct3D 12</a>). <code>WEBGPU</code> runs every example on WebGPU in a build with <code>RASM_WEBGPU</code>, through Dawn (Windows and macOS) or the browser (a web page), the tier B way (<a href="../guides/webgpu.html">WebGPU</a>); the environment variable <samp>RASM_WEBGPU_BACKEND</samp> picks Dawn's backend (<samp>d3d12</samp>, <samp>vulkan</samp>, <samp>metal</samp> or <samp>null</samp>). <code>METAL</code> runs on Metal 4 in a build with <code>RASM_METAL</code> (macOS 26 and Apple silicon), every example, its scene by draw slots as on WebGPU (<a href="../guides/metal.html">Metal</a>), with mesh shaders and compute points. Without its option a backend logs one error. In each of those cases the engine does not start (<code>running</code> returns false). The examples, <code>rasm_image_tests</code> and <code>tools/image_tests.py</code> pick it with <samp>--backend vulkan|d3d12|metal|webgpu</samp>.</p>
   </div>
 </div>
 
@@ -359,6 +359,7 @@ public:
     uint32_t     geometryPoolSubMeshes   = 1u &lt;&lt; 14;
     uint32_t     geometryPoolMeshlets    = 1u &lt;&lt; 17;
     uint32_t     geometryPoolMeshletData = 1u &lt;&lt; 23;
+    uint32_t     geometryPoolPoints      = 1u &lt;&lt; 20;
     uint32_t     maxInstances            = 1u &lt;&lt; 16;
     uint32_t     maxLights               = 1u &lt;&lt; 14;
     uint32_t     maxMaterials            = 1u &lt;&lt; 12;
@@ -884,7 +885,7 @@ engine.addInputEvent({.type = rasm::InputEventType::TEXT, .codepoint = 0x00E9});
 
 <h2><span class="n">5</span>Constants and limits</h2>
 
-<p>All are <code>constexpr</code> in the public headers. Exceeding a <code>create</code> limit logs a warning or error and returns an invalid handle. Because handle indices start at 1, the limits on handle indices hold one live object less than their value. A destroyed object gives its index back; <code>loadMesh</code> keeps the index of a file that does not parse (B13).</p>
+<p>All are <code>constexpr</code> in the public headers. Exceeding a <code>create</code> limit logs a warning or error and returns an invalid handle. Because handle indices start at 1, the limits on handle indices hold one live object less than their value. A destroyed object gives its index back; <code>loadMesh</code> keeps the index of a file that does not parse until <code>destroyMesh</code>. The limits of one feature are explained with it: <a href="camera.html#ClipPlanes"><code>MAX_CLIP_PLANES</code></a>, <a href="engine.html#pick"><code>MAX_PICK_SIZE</code></a>, <a href="engine.html#ExportDesc"><code>MAX_EXPORT_SAMPLES</code></a>, and those of <a href="scene.html">animation, terrain, labels, point clouds, glyphs and particles</a>.</p>
 
 <div class="table-wrap">
 <table>
@@ -906,7 +907,7 @@ engine.addInputEvent({.type = rasm::InputEventType::TEXT, .codepoint = 0x00E9});
   <tr id="MOTION_FORMAT"><td><code>MOTION_FORMAT</code><br><code>rasm/types.h</code></td><td><code>Format::R16G16_SFLOAT</code></td><td>Not a limit: the format of a scene target's second color, each pixel's motion since the last frame in texture coordinates, which <a href="engine.html#addScenePasses"><code>addScenePasses</code></a> writes and <a href="engine.html#addTaaPass"><code>addTaaPass</code></a> reads.</td></tr>
   <tr id="MAX_ENTITIES"><td><code>MAX_ENTITIES</code><br><code>rasm/entity.h</code></td><td>262144 (2<sup>18</sup>)</td><td>Entities: 262143 fit.</td></tr>
   <tr id="MAX_CLUSTER_LIGHTS"><td><code>MAX_CLUSTER_LIGHTS</code><br><code>rasm/light.h</code></td><td>256</td><td>Lights that reach one cluster of a shaded view; more are left out of it (<code>FrameStats::lightsDropped</code>). The number of lights is <code>EngineConfig::maxLights</code>.</td></tr>
-  <tr id="MAX_CLUSTER_DECALS"><td><code>MAX_CLUSTER_DECALS</code><br><code>rasm/decal.h</code></td><td>32</td><td>Decals whose boxes touch one cluster of a shaded view; more are left out of it, the lowest priorities first (<code>FrameStats::decalsDropped</code>). The number of decals has no limit but memory: 120 bytes each, twice.</td></tr>
+  <tr id="MAX_CLUSTER_DECALS"><td><code>MAX_CLUSTER_DECALS</code><br><code>rasm/decal.h</code></td><td>32</td><td>Decals whose boxes touch one cluster of a shaded view; more are left out of it, the lowest priorities first (<code>FrameStats::decalsDropped</code>). At most 1,048,575 decals are alive at once, 120 bytes each, twice.</td></tr>
   <tr id="MAX_TEXTURE_SLOTS"><td><code>MAX_TEXTURE_SLOTS</code><br><code>rasm/material.h</code></td><td>6 (<code>PbrSlot::COUNT</code>)</td><td>Textures per material, one per <a href="materials.html#PbrSlot">PbrSlot</a>.</td></tr>
   <tr id="MAX_PARAM_SLOTS"><td><code>MAX_PARAM_SLOTS</code><br><code>rasm/material.h</code></td><td>10 (<code>PbrParam::COUNT</code>)</td><td>Floats in <code>Material::params</code>, indexed by <a href="materials.html#PbrParam">PbrParam</a>.</td></tr>
   <tr id="MAX_VERTEX_UV_SETS"><td><code>MAX_VERTEX_UV_SETS</code><br><code>rasm/mesh.h</code></td><td>3</td><td>UV sets per <code>Vertex</code>. Mirrored in <code>shaders/lib/core.slang</code>.</td></tr>

@@ -91,16 +91,16 @@ RasmLab.register("webgpu-uniform-ring", function (lab) {
 // Section 11: the storage pools (WebGPUBindings::allocate, createPool). Buffers take 256-byte-aligned ranges of the first
 // pool with room; a new pool k holds at least 128 MiB << k and the request, at most the adapter's largest storage
 // binding. Pool 0 never hands out its first 256 bytes, so a reference of 0 is null. The buffers are the
-// geometry pool's at RendererConfig's defaults, in the order GeometryPool makes them.
+// geometry pool's at RendererConfig's defaults, in the order GeometryPool::create makes them; the streams that only some
+// meshes have (colors, skins, morph targets, points) are made later, with the first mesh that needs one.
 RasmLab.register("webgpu-pools", function (lab) {
     const MIB = 1024 * 1024;
     const ALIGN = 256;
     const POOLS = 6;
     const FIRST_POOL = 128 * MIB;
     const BUFFERS = [
-        { name: "vertices", bytes: 128 * MIB }, { name: "indices", bytes: 64 * MIB }, { name: "colors", bytes: 4 * MIB },
-        { name: "skins", bytes: 16 * MIB }, { name: "morphs", bytes: 24 * MIB }, { name: "meshlets", bytes: 6 * MIB },
-        { name: "mesh table", bytes: 16384 * 200 }, { name: "your buffer", bytes: 0 }
+        { name: "vertices", bytes: 128 * MIB }, { name: "positions", bytes: 24 * MIB }, { name: "indices", bytes: 64 * MIB },
+        { name: "meshlets", bytes: 6 * MIB }, { name: "mesh table", bytes: 16384 * 200 }, { name: "your buffer", bytes: 0 }
     ];
     const svg = lab.svg(760, 176, "The storage pools as bars, each as long as its size, with the buffers placed in them; under them each buffer's GPU reference, its pool's slot and its offset.");
     const bars = lab.el(svg, "g", {});

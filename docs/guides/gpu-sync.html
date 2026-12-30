@@ -978,7 +978,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <rect x="400" y="726" width="20" height="14" rx="3" class="shader"/><text x="428" y="737" class="small">compute work</text>
     <rect x="580" y="726" width="20" height="14" rx="3" class="gpu"/><text x="608" y="737" class="small">rendering</text>
   </svg>
-  <figcaption>One frame of <code>Renderer::render</code> with the default <code>EngineConfig</code>: occlusion culling on; async compute, shadows, anti-aliasing, bloom and the UI off, and no mesh shaders. The graph records the barriers before each pass from what the pass declares. A pass that runs several dispatches records the <code>COMPUTE → COMPUTE</code> barriers between them itself (<code>recordSceneCulling</code>, <code>recordHiz</code>); the picture leaves out those of light clusters, attached meshes, point clouds, particles and sorted draws. <code>endFrame</code> copies the culling counters to a buffer that the CPU reads fast (<code>GpuScene::cullStatsRead</code>), after the slot's fence. A readback asked for this frame is copied there too, before the move to <code>PRESENT</code>. See <a href="occlusion-culling.html#in-rasm">occlusion culling</a>.</figcaption>
+  <figcaption>One frame of <code>Renderer::render</code> with the default <code>EngineConfig</code>: occlusion culling on; async compute, shadows, anti-aliasing, bloom and the UI off, and no mesh shaders. It needs every pass: a pass with nothing to do, like <code>Hi-Z</code> in a view of few draws, is left out with its barriers. The graph records the barriers before each pass from what the pass declares. A pass that runs several dispatches records the <code>COMPUTE → COMPUTE</code> barriers between them itself (<code>recordSceneCulling</code>, <code>recordHiz</code>); the picture leaves out those of light clusters, attached meshes, point clouds, particles and sorted draws. <code>endFrame</code> copies the culling counters to a buffer that the CPU reads fast (<code>GpuScene::cullStatsRead</code>), after the slot's fence. A readback asked for this frame is copied there too, before the move to <code>PRESENT</code>. See <a href="occlusion-culling.html#in-rasm">occlusion culling</a>.</figcaption>
 </figure>
 
 <h3>Across queues</h3>
@@ -1016,7 +1016,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   <tr><td>a compute batch and a graphics batch</td><td>a timeline fence wait at all commands (<code>VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT</code>), since a batch often starts with a layout transition that must come after it</td></tr>
   <tr><td>uploads and the compute queue</td><td>the upload submit waits for the last compute submit, and a compute submit waits for the last upload (<code>UploadManager::lastSubmit</code>)</td></tr>
   <tr><td>barriers in a compute-queue command buffer</td><td><code>fitToComputeQueue</code>: graphics source stages become all commands, which chains to the submit's wait; graphics destination stages and graphics-only accesses are dropped</td></tr>
-  <tr><td>resource ownership</td><td>with a compute queue, every buffer and image is created <code>VK_SHARING_MODE_CONCURRENT</code> for both families; a texture a load fills on the transfer queue moves to the graphics family by a release and an acquire (<a href="transfer-queue.html">transfer queues</a>)</td></tr>
+  <tr><td>resource ownership</td><td>with a compute queue, every buffer and image is created <code>VK_SHARING_MODE_CONCURRENT</code> for both families; without one, a texture a load fills on the transfer queue moves to the graphics family by a release and an acquire (<a href="transfer-queue.html">transfer queues</a>)</td></tr>
 </table>
 </div>
 
@@ -1034,7 +1034,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   <tr><td>Images</td><td>Always all mips and layers. Only a readback moves the one mip and layer it copies, and puts it back.</td></tr>
   <tr><td>Discard</td><td>The <code>discard</code> flag, or <code>UNKNOWN</code> as the state. <code>beginPass</code> discards the attachments that a pass clears, and keeps the ones it loads.</td></tr>
   <tr><td>Reads by the CPU</td><td>A copy whose last barrier names the host, then the slot's fence. <code>readBuffer</code> also invalidates the range (<a href="headless-readback.html">readbacks</a>).</td></tr>
-  <tr><td>Other backends</td><td>D3D12 records the same calls as enhanced barriers. On Metal 4, every encoder starts after all earlier work of its queue, so <code>memoryBarrier</code> records nothing. WebGPU places its own.</td></tr>
+  <tr><td>Other backends</td><td>D3D12 records the same calls as enhanced barriers. On Metal 4, every encoder starts after all earlier work of its queue; inside a compute encoder, the next dispatch waits only after a <code>memoryBarrier</code> or a <code>transitionTexture</code>, and a copy always waits. WebGPU places its own.</td></tr>
 </table>
 </div>
 

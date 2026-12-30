@@ -381,7 +381,7 @@ engine.updateMaterial(handle, material);</code></pre>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
-  <p>The weighted, additive and sorted runs are the last three runs, in that order, each with cull mode <code>NONE</code>; the early cull keeps none of them. Nothing but <code>drawWeighted</code> and the composite touches a view's weighted target. A pick's <code>SceneData</code> has no <code>weightedRangePtr</code>: the range is the view's to measure.</p>
+  <p>The weighted, additive and sorted runs are the last three runs, in that order, each with cull mode <code>NONE</code>; with occlusion culling the early cull keeps none of them. Nothing but <code>drawWeighted</code> and the composite touches a view's weighted target. A pick's <code>SceneData</code> has no <code>weightedRangePtr</code>: the range is the view's to measure.</p>
 </div>
 
 <h3>Further reading</h3>

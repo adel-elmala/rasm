@@ -6,10 +6,11 @@ RasmLab.register("layer-calls", function (lab) {
     const VERTICES = 6 * 4;                 // a cube: 6 sides, 4 corners each
     const INDICES = 6 * 2 * 3;              // 6 sides, 2 triangles, 3 corners
     const VERTEX_BYTES = 64;                // sizeof(Vertex)
+    const POSITION_BYTES = 12;              // the position alone, a copy that shadow maps read
     const INDEX_BYTES = 4;
     const MESH_ROW_BYTES = 40 + 20 * 8;     // sizeof(GeometryData): 8 levels of detail at most
-    // GeometryPool::write fills these three ranges.
-    const FILLS = [VERTICES * VERTEX_BYTES, INDICES * INDEX_BYTES, MESH_ROW_BYTES];
+    // GeometryPool::write fills these four ranges.
+    const FILLS = [VERTICES * VERTEX_BYTES, VERTICES * POSITION_BYTES, INDICES * INDEX_BYTES, MESH_ROW_BYTES];
     const MESH_BYTES = FILLS.reduce(function (sum, bytes) { return sum + bytes; }, 0);
 
     // What each backend calls for the same work. drawCount: the API has a draw that reads its count from the GPU

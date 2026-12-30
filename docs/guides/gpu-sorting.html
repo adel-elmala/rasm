@@ -591,7 +591,7 @@
     <text x="425" y="140" class="mid small">for each merge of 2048 keys and more</text>
     <rect x="140" y="160" width="490" height="30" rx="4" class="mem"/><text x="385" y="180" class="mid small">sort buffer: keys (uint2 × capacity), then the copied draws (DrawInfo × capacity)</text>
   </svg>
-  <figcaption>The sort inside the cull pass that keeps the blend run: <code>Cull 2</code> with occlusion culling, or the only <code>Cull</code> pass. One <code>COMPUTE → COMPUTE</code> barrier before each dispatch.</figcaption>
+  <figcaption>The sort inside the cull pass that keeps the blend run: <code>Cull 2</code> when the view is occlusion culled, else its first cull pass. One <code>COMPUTE → COMPUTE</code> barrier before each dispatch.</figcaption>
 </figure>
 
 <div class="stats">
@@ -613,7 +613,7 @@
   <tr><td>Block</td><td>1024 keys for a workgroup of <code>BLEND_SORT_GROUP_SIZE</code> (256) threads. Each thread does 2 of the 512 compares of a step.</td></tr>
   <tr><td>Plan</td><td><code>getBlendSortDispatches</code>. A step's sizes go in the push constant's <code>argument</code> as log<sub>2</sub> <var>k</var> and log<sub>2</sub> <var>j</var>.</td></tr>
   <tr><td>Moving the draws</td><td>They are copied aside first (<code>sortDrawsPtr</code>). <code>sortWriteMain</code> writes them back in order, so the Transparent pass draws the run as it is.</td></tr>
-  <tr><td>Which views</td><td>Shaded views (<code>SceneView::sortBlend</code>); shadow maps need no order. With culling frozen (<a href="debug-views.html"><code>Renderer::setCullingFrozen</code></a>) and occlusion culling on, the draws stay unsorted.</td></tr>
+  <tr><td>Which views</td><td>Shaded views (<code>SceneView::sortBlend</code>); shadow maps need no order. With culling frozen (<a href="debug-views.html"><code>Renderer::setCullingFrozen</code></a>) a view that was occlusion culled when it froze leaves the draws unsorted.</td></tr>
   <tr><td>Who else sorts</td><td>Picking sorts the run of its own small view. Sorted <a href="gpu-particles.html">particles</a> use the same plan and the same network, on the particles' own list (<code>shaders/passes/particles.slang</code>).</td></tr>
 </table>
 </div>

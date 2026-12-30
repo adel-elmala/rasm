@@ -256,7 +256,7 @@ The [development plan](docs/development_plan.md) holds what comes next:
 
 Version 0.3.0 is the latest release, the first with the point cloud viewer and the browser version, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
 
-**How fast is it?** [rasm-benchmarks](https://github.com/adel-elmala/rasm-benchmarks) measures RASM next to Filament, Godot, Bevy, three.js, Babylon.js and Potree on one Mac. RASM is the fastest in 5 of the 12 scenes that several engines draw, and the report says why it loses the others, as far as we know.
+**How fast is it?** [rasm-benchmarks](https://github.com/adel-elmala/rasm-benchmarks) measures RASM next to Filament, Godot, Bevy, three.js, Babylon.js and Potree on one Mac. RASM is the fastest in 7 of the 12 scenes that several engines draw, and the report says why it loses the others, as far as we know.
 
 Known issues and design limits are tracked in [`docs/code_review.md`](docs/code_review.md).
 

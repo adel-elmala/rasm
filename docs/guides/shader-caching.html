@@ -524,7 +524,7 @@
   <figcaption>A hit skips Slang only: the struct check and the pipeline follow as after a compile. Slang gives the backend's own code, so SPIR-V here is DXIL, WGSL or MSL on the others. A shipped shader pack (<code>RendererConfig::shaderPack</code>, <a href="asset-cooking.html#shader-pack">Asset cooking</a>) is looked up first. Its key has no compiler in it, so a RASM built without Slang can read it.</figcaption>
 </figure>
 
-<p>Most of this runs on the shader workers: <code>warmPipelines</code> queues at startup every shader a frame can need (<a href="shader-warmup.html">Shader warm-up</a>).</p>
+<p>Most of this runs on the shader workers: <code>warmPipelines</code> queues at startup every shader a frame can need, but those of debug views and clip planes (<a href="shader-warmup.html">Shader warm-up</a>).</p>
 
 <h3>What RASM chose</h3>
 
