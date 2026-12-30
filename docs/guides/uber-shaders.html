@@ -621,7 +621,7 @@ default:         return shadeStandard(material, input);
 
 <h3 id="plain">The one exception: plain materials</h3>
 
-<p>Most materials of most scenes use little of the uber shader: PBR, one set of UVs, no texture transform. They still paid for the rest, because its code was in the shader (<a href="#registers">section 5</a>). So RASM compiles <code>rasm.slang</code> once more, with <code>RASM_PLAIN</code>, and leaves that code out.</p>
+<p>Most materials of most scenes use little of the uber shader: PBR, one set of UVs, no texture transform. They still paid for the rest, because its code was in the shader (<a href="#registers">section 5</a>). So RASM compiles <code>rasm.slang</code> once more, with <code>RASM_PLAIN</code>, and leaves that code out. Cut-out materials get the same, in the image and in the shadow maps.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 214" role="img" aria-label="Two runs of the draw list. In the first, every material is plain, so the whole run takes the plain shader. In the second, one of six materials has a texture transform, so the whole run takes the complete shader.">
@@ -687,7 +687,7 @@ default:         return shadeStandard(material, input);
   <tr><td>Shared helpers</td><td><code>hasTexture</code>, <code>selectUV</code>, <code>applyTextureTransform</code>, <code>transformTangent</code>, <code>getTextureUV</code>, <code>sampleBaseColor</code>, <code>getBaseAlpha</code>, <code>MaterialId</code> in <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>The material row</td><td><code>gfx::MaterialData</code>, <code>gfx::MaterialId</code> in <code>src/renderer/uberMaterialTypes.h</code>; <code>convertToGfxMaterial</code>, <code>toMaterialData</code>, <code>getGfxMaterialId</code>, <code>Renderer::writeMaterialRow</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Making the pipelines</td><td><code>Renderer::createScenePipeline</code> in <code>src/renderer/renderer.cpp</code>; called from <code>Renderer::prepareSceneView</code>, with <code>getMotionDefine</code>; the sets in <code>ShadedPipelines</code> (<code>src/renderer/gpuScene.h</code>)</td></tr>
-  <tr><td>Plain materials</td><td><code>isPlain</code>, <code>PLAIN_DEFINE</code>, <code>DrawRun::plain</code>, <code>ShadedPipelines::plainPipeline</code> and <code>plainMeshPipeline</code> in <code>src/renderer/</code>; <code>RASM_PLAIN</code> in <code>shaders/passes/rasm.slang</code></td></tr>
+  <tr><td>Plain materials</td><td><code>isPlain</code>, <code>PLAIN_DEFINE</code>, <code>DrawRun::plain</code>, <code>ShadedPipelines::plainPipeline</code>, <code>plainMeshPipeline</code>, <code>plainMaskPipeline</code> and <code>plainMeshMaskPipeline</code>, <code>GpuScene::depthPlainMaskPipeline</code> in <code>src/renderer/</code>; <code>RASM_PLAIN</code> in <code>shaders/passes/rasm.slang</code> and <code>shaders/passes/shadow.slang</code></td></tr>
   <tr><td>Fixed and dynamic state</td><td><code>VulkanDevice::createGraphicsPipeline</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>The public material types</td><td><code>MaterialType</code> in <code>include/rasm/material.h</code></td></tr>
 </table>

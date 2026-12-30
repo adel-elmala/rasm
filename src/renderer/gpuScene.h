@@ -39,14 +39,24 @@ namespace rasm
     constexpr uint32_t                  CULL_STATS_DECALS_VISIBLE                                           = CULL_STATS_GLYPHS_VISIBLE + 1;    // lightClusters.slang
     constexpr uint32_t                  CULL_STATS_DECALS_DROPPED                                           = CULL_STATS_DECALS_VISIBLE + 1;
     constexpr uint32_t                  CULL_STATS_WORDS                                                    = CULL_STATS_DECALS_DROPPED + 1;
-    // The counter buffer of a frame slot (GpuScene::cullStats): the cull stats, then each view's weighted range, two words.
-    constexpr uint32_t                  COUNTER_WEIGHTED_RANGES                                             = CULL_STATS_WORDS;
+    // The counter buffer of a frame slot (GpuScene::cullStats): the cull stats, then what the Hi-Z hides in each view (its
+    // draws, their triangles, and the draws it does not hide), then each view's weighted range, two words.
+    constexpr uint32_t                  COUNTER_HIDDEN                                                      = CULL_STATS_WORDS;
+    constexpr uint32_t                  HIDDEN_WORDS                                                        = 3;
+    constexpr uint32_t                  COUNTER_WEIGHTED_RANGES                                             = COUNTER_HIDDEN + HIDDEN_WORDS * MAX_SCENE_VIEWS;
     constexpr uint32_t                  COUNTER_WORDS                                                       = COUNTER_WEIGHTED_RANGES + 2 * MAX_SCENE_VIEWS;
 
     constexpr uint8_t                   POINT_RUN_NONE                                                      = 0;
     constexpr uint8_t                   POINT_RUN_POINTS                                                    = 1;
     constexpr uint8_t                   POINT_RUN_GLYPHS                                                    = 2;
     constexpr uint8_t                   POINT_RUN_GLYPHS_TWO_SIDED                                          = 3;
+
+    // The one culling pass of a shadow's maps (addShadowPasses): the scene views it culls, whose dispatches run side by side.
+    struct ShadowCullPass
+    {
+        uint32_t                        pass                                                                = UINT32_MAX;   // in the graph, once the first view is added
+        std::vector<uint32_t>           views                                                               = {};
+    };
 
     struct EntityDrawState
     {
@@ -195,6 +205,8 @@ namespace rasm
         bool                            late                                                                = false;
         DebugView                       debugView                                                           = DebugView::NONE;
         bool                            frozen                                                              = false;
+        bool                            hiddenCounted[MAX_FRAMES_IN_FLIGHT]                                 = {};       // the slot's frame counted what the Hi-Z hid (COUNTER_HIDDEN)
+        uint32_t                        occlusionPause                                                      = 0;        // frames left without occlusion culling, since it hid too little
         bool                            occlusionCulled                                                     = false;    // the last frame that was not frozen had a late pass, which left the visibility
         glm::vec4                       frozenPlanes[6]                                                     = {};
         float                           frozenLodPixelsPerUnit                                              = 0.0f;
@@ -265,6 +277,8 @@ namespace rasm
         PipelineHandle                  meshPipeline                                                        = {};       // the opaque and MASK runs' meshlets, with mesh shaders
         PipelineHandle                  meshMaskPipeline                                                    = {};
         PipelineHandle                  plainMeshPipeline                                                   = {};
+        PipelineHandle                  plainMaskPipeline                                                   = {};       // the MASK runs of plain materials alone
+        PipelineHandle                  plainMeshMaskPipeline                                               = {};
         DecalPipelines                  decals;
         DebugPipelines                  debug;
         DebugPipelines                  overdraw;
@@ -282,6 +296,8 @@ namespace rasm
         PipelineHandle                  depthMaskPipeline                                                   = {};
         PipelineHandle                  depthMeshPipeline                                                   = {};
         PipelineHandle                  depthMeshMaskPipeline                                               = {};
+        PipelineHandle                  depthPlainMaskPipeline                                              = {};       // the MASK runs of plain materials alone
+        PipelineHandle                  depthPlainMeshMaskPipeline                                          = {};
         PipelineHandle                  sortPipelines[BLEND_SORT_STEPS]                                     = {};
         PipelineHandle                  cullCountPipeline                                                   = {};
         PipelineHandle                  cullWritePipeline                                                   = {};

@@ -815,7 +815,7 @@ namespace rasm::gfx
         uint32_t         meshletRuns;               // a bit per run whose big draws are drawn by meshlets
         uint32_t         coneRuns;                  // a bit per run culled by face, where the cone test holds
         uint32_t         viewFlags;                 // VIEW_*
-        uint32_t         padding;                   // keeps meshletDataPtr 8-byte aligned
+        uint32_t         hiddenStats;               // the word at cullStatsPtr of the view's hidden draws (COUNTER_HIDDEN); 0: they are not counted
         uint64_t         meshletDataPtr;            // the meshlets' vertices and triangles, for the mesh shaders; 0 without them
         glm::vec3        originLow;                 // the origin is originHigh + originLow (splitPosition)
         uint32_t         zero;                      // always 0: the shaders' render-space sums keep their order (renderSpace.slang)
@@ -831,7 +831,7 @@ namespace rasm::gfx
         uint64_t         pointBatchesPtr;           // uint2 per batch, POINT_BATCH_POINTS points of a chunk each
         uint64_t         pointPixelsPtr;            // a 64-bit word per pixel: depth << 32 | instance row << 16 | point
         uint32_t         pointBatchCapacity;        // batches the buffer holds
-        uint32_t         pointRasterPadding;        // keeps the size a multiple of 8
+        uint32_t         decalCount;                // rows at sceneDecalsPtr; 0: no pixel looks for a decal
         uint64_t         glyphCullPtr;              // GlyphCullHeader of the view's glyph buffer; 0: no glyph is drawn
         uint64_t         glyphChunksPtr;            // GlyphChunkSlot per glyph chunk the cull kept
         uint64_t         glyphBatchesPtr;           // per batch: chunk slot << 8 | its batch in the chunk
@@ -851,8 +851,7 @@ namespace rasm::gfx
         uint64_t         decalsPtr;                 // the decal table
         uint64_t         sceneDecalsPtr;            // the scene's decal rows, the topmost first
         uint64_t         decalClustersPtr;          // the view's decal clusters (lightClusters.slang); 0: every pixel tests every decal
-        uint32_t         decalCount;                // rows at sceneDecalsPtr; 0: no pixel looks for a decal
-        uint32_t         decalPadding;
+        uint64_t         positionsPtr;              // the geometry pool's positions alone, one per vertex of vertsPtr: what a depth-only draw reads
         uint64_t         drawSlotsPtr;              // tier B (no draw count): per draw of the list, its draw slot (cull.slang); 0 elsewhere
         uint64_t         slotRangesPtr;             // tier B: per draw slot: its first draw, draw count, first record and record count
         uint64_t         slotRecordsPtr;            // tier B: the view's indirect records, each draw slot's from its first record
@@ -1069,7 +1068,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, labelProbesPtr) == 2280, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, labelSlotCount) == 2300, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, pointRun) == 436, "SceneData must match the shader's scalar layout");
-    static_assert(offsetof(SceneData, padding) == 2060, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, hiddenStats) == 2060, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, pointsPtr) == 2304, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, pointRasterPtr) == 2312, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, pointPixelsPtr) == 2328, "SceneData must match the shader's scalar layout");
@@ -1082,7 +1081,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, weightedDepths) == 2416, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, weightedSamples) == 2432, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, decalsPtr) == 2440, "SceneData must match the shader's scalar layout");
-    static_assert(offsetof(SceneData, decalCount) == 2464, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, positionsPtr) == 2464, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, drawSlotsPtr) == 2472, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, slotCount) == 2504, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, clipPlaneCount) == 2508, "SceneData must match the shader's scalar layout");

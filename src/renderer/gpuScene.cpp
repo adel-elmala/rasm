@@ -72,6 +72,9 @@ namespace rasm
         constexpr uint32_t LABEL_DEPTH_GROUP_SIZE = 64; // numthreads of labelDepth.slang
         constexpr uint32_t CULL_EARLY = 0;              // the cull phases of cull.slang
         constexpr uint32_t CULL_LATE = 1;
+        constexpr uint32_t OCCLUSION_MIN_TRIANGLES = 128 * 1024;     // hidden triangles a frame from which occlusion culling pays for its passes (P69: it broke even at about 280,000 on an M4 Pro)
+        constexpr uint32_t OCCLUSION_MIN_DRAWS_SHARE = 16;           // or hidden draws, one of this many: few triangles may still cover many pixels
+        constexpr uint32_t OCCLUSION_RETRY_FRAMES = 32;              // frames until a view that left it out tries again
         constexpr uint32_t GHOST_BOX_VERTICES = 36;                  // a box's 12 triangles, debugGhosts.slang
         constexpr uint32_t MESHLET_RUN_SHIFT = 4;                    // the meshlet dispatches' argument: the phase, and the run above it (cull.slang)
         constexpr uint32_t MESHLET_ARGS_SIZE = 4 * sizeof(uint32_t); // a run's dispatch group counts and its chunk count
@@ -201,6 +204,31 @@ namespace rasm
                     return true;
             }
             return false;
+        }
+
+        // Whether a view leaves occlusion culling out of this frame, since the last frames that had it hid little (P69): its
+        // passes cost nearly the same whatever they hide. The counts are those of the frame slot's last frame, which the
+        // slot's fence wait has finished, so a run repeats exactly. occlusionMinDraws = 0 asks for it in every frame.
+        bool updateOcclusionPause(const GpuScene &gpuScene, const RendererConfig &config, SceneView &view, uint32_t viewIndex, uint32_t frame)
+        {
+            if (view.occlusionPause > 0)
+                --view.occlusionPause;
+            if (view.hiddenCounted[frame] && gpuScene.cullStatsCopied[frame])
+            {
+                const uint32_t *counts = gpuScene.counters + COUNTER_HIDDEN + static_cast<size_t>(HIDDEN_WORDS) * viewIndex;
+                const uint64_t testedDraws = static_cast<uint64_t>(counts[0]) + counts[2];
+                const bool hidesLittle = counts[1] < OCCLUSION_MIN_TRIANGLES && static_cast<uint64_t>(counts[0]) * OCCLUSION_MIN_DRAWS_SHARE < testedDraws;
+                view.occlusionPause = hidesLittle ? OCCLUSION_RETRY_FRAMES : 0;
+            }
+            view.hiddenCounted[frame] = false;
+            return view.occlusionPause > 0 && config.occlusionMinDraws > 0;
+        }
+
+        // A run whose materials are all plain (isPlain), which a pipeline without the rest draws.
+        bool hasPlainRun(const SceneDrawList &drawList, AlphaMode alphaMode)
+        {
+            return std::any_of(drawList.runs.begin(), drawList.runs.end(), [alphaMode](const DrawRun &run)
+                               { return run.plain && !run.points && run.alphaMode == alphaMode; });
         }
 
         void destroyViewBuffer(RenderContext &ctx, BufferHandle &buffer)
@@ -607,6 +635,17 @@ namespace rasm
                 return false;
         }
         return true;
+    }
+
+    bool testsLabelDepth(const SceneView &view)
+    {
+        return view.ready && view.labelDepthSlots > 0;
+    }
+
+    // Whether the Transparent pass has anything to draw. A debug view may show its ghosts and any blend run there.
+    bool drawsTransparent(const SceneView &view)
+    {
+        return view.grid || view.drawBlend || view.drawWeighted || view.drawAdditive || view.drawParticles || view.debugView != DebugView::NONE;
     }
 
     // The planes of clip space (-w <= x, y <= w and 0 <= z <= w) are sums of rows of projection * view, in world space.
@@ -1402,7 +1441,7 @@ namespace rasm
             }
         }
 
-        return addSceneViewPasses(graph, scene, camera, renderTarget, 0, shadows, shadowCount, depthOnly, sampled, sampledCount);
+        return addSceneViewPasses(graph, scene, camera, renderTarget, 0, shadows, shadowCount, depthOnly, sampled, sampledCount, nullptr);
     }
 
     // A light's shadow: depth-only maps, each drawn by its own scene view, with LODs from the camera. A directional
@@ -1488,11 +1527,12 @@ namespace rasm
                 return {};
             }
         }
+        const auto shadowCull = std::make_shared<ShadowCullPass>();
         for (uint32_t i = 0; i < viewCount; ++i)
         {
             const bool cube = type == LightType::POINT;
             const size_t firstPass = graph.passes.size();
-            if (!addSceneViewPasses(graph, scene, camera, shadow.maps[cube ? 0 : i], cube ? i : 0, &shadow, 1, true, nullptr, 0))
+            if (!addSceneViewPasses(graph, scene, camera, shadow.maps[cube ? 0 : i], cube ? i : 0, &shadow, 1, true, nullptr, 0, shadowCull))
                 return {};
             // The caller's maps may hold another view's depth from earlier in the frame (the ViewGraph's shadow sets):
             // the first pass that draws each one clears it.
@@ -1509,7 +1549,7 @@ namespace rasm
     }
 
     bool Renderer::addSceneViewPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget, uint32_t face, const SceneShadow *shadows, uint32_t shadowCount, bool depthOnly,
-                                      const RenderTargetHandle *sampled, uint32_t sampledCount)
+                                      const RenderTargetHandle *sampled, uint32_t sampledCount, const std::shared_ptr<ShadowCullPass> &shadowCull)
     {
         // A view's passes run once per frame: a second set would read its own visibility as last frame's.
         for (uint32_t heldView : graph.sceneViews)
@@ -1531,6 +1571,7 @@ namespace rasm
         const SceneView &sceneView = gpuScene->views[view];
         const bool occlusion = sceneView.visibility.isValid();
         std::string drawName = depthOnly ? "Shadow" : "Scene";
+        std::string cullName = depthOnly ? "Shadow Cull" : (occlusion ? "Cull 1" : "Cull");
         if (depthOnly && shadowCount > 0)
         {
             // Local lights' passes name the light, like their targets, so two of them can be told apart.
@@ -1538,6 +1579,7 @@ namespace rasm
             const std::string light = std::to_string(shadows[0].light.index);
             if (type == LightType::SPOT)
                 drawName = "Spot " + light;
+            cullName = type == LightType::POINT ? "Cube " + light + " Cull" : (type == LightType::SPOT ? drawName + " Cull" : "Cascades Cull");
             if (type == LightType::POINT)
                 drawName = "Cube " + light + " Face " + std::to_string(face);
             for (uint32_t i = 0; type == LightType::DIRECTIONAL && i < shadows[0].mapCount; ++i)
@@ -1546,7 +1588,6 @@ namespace rasm
                     drawName = "Cascade " + std::to_string(i);
             }
         }
-        const std::string prefix = depthOnly ? drawName + " " : "";
 
         // A shaded view's first culling pass also sorts its lights into clusters, which its draw passes read.
         const ViewClusters &clusters = gpuLights->views[view];
@@ -1596,26 +1637,47 @@ namespace rasm
             builder.write(renderTarget, face);
         };
 
-        graph.addAsyncComputePass(
-            prefix + (occlusion ? "Cull 1" : "Cull"),
-            [&](PassBuilder &builder)
-            {
-                writeCulling(builder);
-                if (clusters.buffers[0].isValid())
-                    builder.write(clusters.buffers);
-                if (occlusion)
-                    builder.readPrevious(sceneView.visibility);
-                if (sceneView.meshletVisibility.isValid())
-                    builder.readPrevious(sceneView.meshletVisibility);
-            },
-            [this, view](RenderContext &)
-            {
-                prepareSceneView(view);
-                recordSceneCulling(view, CULL_EARLY);
-                if (gpuScene->views[view].ready)
-                    recordLightClusters(view, getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), view));
-                recordParticleCull(view);
-            });
+        // The maps of one shadow are culled in one pass, before the first of them is drawn.
+        const bool joinsCull = shadowCull && shadowCull->pass != UINT32_MAX;
+        if (shadowCull)
+            shadowCull->views.push_back(view);
+        if (joinsCull)
+        {
+            PassBuilder builder(graph, shadowCull->pass);
+            writeCulling(builder);
+        }
+        else if (shadowCull)
+        {
+            graph.addAsyncComputePass(cullName, writeCulling, [this, shadowCull](RenderContext &)
+                                      {
+                                          for (uint32_t shadowView : shadowCull->views)
+                                              prepareSceneView(shadowView);
+                                          recordSceneCulling(shadowCull->views.data(), static_cast<uint32_t>(shadowCull->views.size()), CULL_EARLY); });
+            shadowCull->pass = static_cast<uint32_t>(graph.passes.size() - 1);
+        }
+        else
+        {
+            graph.addAsyncComputePass(
+                cullName,
+                [&](PassBuilder &builder)
+                {
+                    writeCulling(builder);
+                    if (clusters.buffers[0].isValid())
+                        builder.write(clusters.buffers);
+                    if (occlusion)
+                        builder.readPrevious(sceneView.visibility);
+                    if (sceneView.meshletVisibility.isValid())
+                        builder.readPrevious(sceneView.meshletVisibility);
+                },
+                [this, view](RenderContext &)
+                {
+                    prepareSceneView(view);
+                    recordSceneCulling(&view, 1, CULL_EARLY);
+                    if (gpuScene->views[view].ready)
+                        recordLightClusters(view, getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), view));
+                    recordParticleCull(view);
+                });
+        }
         // The sky goes behind what the view's last draw pass of the frame drew: the late pass, unless this frame has
         // none (no Hi-Z, or frozen culling).
         // With mesh shaders the draw passes cull the meshlets themselves (lib/meshletTask.slang): the early one reads the
@@ -1674,6 +1736,9 @@ namespace rasm
                         recordLabelDepth(view);
                         recordParticleDepth(view);
                     });
+            if (!targetDesc.cube)
+                graph.passes.back().isNeeded = [this, view]()
+                { return testsLabelDepth(gpuScene->views[view]) || gpuScene->views[view].drawParticles; };
             graph.addPass(
                 "Transparent",
                 [&](PassBuilder &builder)
@@ -1697,6 +1762,8 @@ namespace rasm
                 });
             // drawWeightedParticles ends the pass's rendering and begins it again, loading the depth (B43).
             graph.passes.back().restartsRendering = true;
+            graph.passes.back().isNeeded = [this, view]()
+            { return drawsTransparent(gpuScene->views[view]); };
         };
         if (!occlusion)
         {
@@ -1705,7 +1772,7 @@ namespace rasm
         }
 
         graph.addAsyncComputePass(
-            prefix + "Hi-Z",
+            "Hi-Z",
             [&](PassBuilder &builder)
             {
                 builder.readDepth(renderTarget);
@@ -1713,8 +1780,12 @@ namespace rasm
             },
             [this, view](RenderContext &)
             { recordHiz(view); });
+        // A frame without a late phase leaves out the three passes that are only its own.
+        const std::function<bool()> isLate = [this, view]()
+        { return gpuScene->views[view].late; };
+        graph.passes.back().isNeeded = isLate;
         graph.addAsyncComputePass(
-            prefix + "Cull 2",
+            "Cull 2",
             [&](PassBuilder &builder)
             {
                 builder.read(sceneView.hiz);
@@ -1724,10 +1795,8 @@ namespace rasm
                     builder.write(sceneView.meshletVisibility);
             },
             [this, view](RenderContext &)
-            {
-                if (gpuScene->views[view].late)
-                    recordSceneCulling(view, CULL_LATE);
-            });
+            { recordSceneCulling(&view, 1, CULL_LATE); });
+        graph.passes.back().isNeeded = isLate;
         graph.addPass(
             drawName + " 2",
             [&](PassBuilder &builder)
@@ -1740,14 +1809,13 @@ namespace rasm
             },
             [this, view](RenderContext &)
             {
-                if (!gpuScene->views[view].late)
-                    return;
                 drawSceneView(view, CULL_LATE);
                 drawViewGlyphs(view);
                 drawPointResolve(view);
                 drawSky(view);
                 drawWeighted(view);
             });
+        graph.passes.back().isNeeded = isLate;
         addTransparentPass();
         return true;
     }
@@ -2068,8 +2136,8 @@ namespace rasm
         }
         // The opaque runs of plain materials alone (DrawRun::plain): a shader without the rest is faster (P60). One that
         // cannot be made leaves them to the complete pipeline.
-        const bool hasPlain = std::any_of(drawList.runs.begin(), drawList.runs.end(), [](const DrawRun &run)
-                                          { return run.plain && !run.points && run.alphaMode == AlphaMode::NONE; });
+        const bool hasPlain = hasPlainRun(drawList, AlphaMode::NONE);
+        const bool hasPlainMask = hasPlainRun(drawList, AlphaMode::MASK);
         if (!view.depthOnly && hasPlain && !shaded.plainPipeline.isValid())
             shaded.plainPipeline = createScenePipeline("rasmPlain", "passes/rasm.slang", getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
         if (view.depthOnly && !gpuScene->depthPipeline.isValid())
@@ -2097,6 +2165,11 @@ namespace rasm
             if (!shaded.maskPipeline.isValid())
                 spdlog::error("Failed to create the MASK pipeline; the scene is drawn without its cut-out materials.");
         }
+        if (!view.depthOnly && hasPlainMask && !shaded.plainMaskPipeline.isValid())
+        {
+            const std::string defines = getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE) + (multisampled ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n");
+            shaded.plainMaskPipeline = createScenePipeline("rasmPlainMask", "passes/rasm.slang", defines, view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true, multisampled);
+        }
         if (!view.depthOnly && hasBlend && !shaded.blendPipeline.isValid())
         {
             shaded.blendPipeline = createScenePipeline("rasmBlend", "passes/rasm.slang", getSurfaceDefines(ctx, view) + std::string("#define RASM_ALPHA_BLEND 1\n"), view.renderTarget, "vertMain", "fragMain", BlendMode::PREMULTIPLIED_ALPHA, false);
@@ -2109,6 +2182,8 @@ namespace rasm
             if (!gpuScene->depthMaskPipeline.isValid())
                 spdlog::error("Failed to create the depth-only MASK pipeline; cut-out and see-through materials cast no shadow.");
         }
+        if (view.depthOnly && hasPlainMask && !gpuScene->depthPlainMaskPipeline.isValid())
+            gpuScene->depthPlainMaskPipeline = createScenePipeline("shadowPlainMask", "passes/shadow.slang", PLAIN_DEFINE, view.renderTarget, "vertMask", "fragMask", BlendMode::NONE, true);
         view.drawMask = view.depthOnly ? gpuScene->depthMaskPipeline.isValid() : shaded.maskPipeline.isValid();
         // A scene with decals draws its opaque and MASK runs with the RASM_DECALS pipelines; the others never run the decal
         // loop, so a scene without decals shades as fast as it did before decals. A debug view's pipelines show the
@@ -2398,7 +2473,8 @@ namespace rasm
         // Frozen culling draws what the last late pass saw, so it needs one: a view that had none stays frustum culled,
         // whatever its count does while it is frozen.
         const bool frozen = cullingFrozen && !view.depthOnly && exportFrame == nullptr;
-        const bool worthCulling = frozen ? view.occlusionCulled : cullCount >= config.occlusionMinDraws;
+        const bool paused = exportFrame == nullptr && updateOcclusionPause(*gpuScene, config, view, viewIndex, frame);
+        const bool worthCulling = frozen ? view.occlusionCulled : cullCount >= config.occlusionMinDraws && !paused;
         if (culled && worthCulling && gpuScene->hizPipeline.isValid() && depthSlot != UINT32_MAX && view.visibility.isValid())
         {
             uint32_t texelCount = 0;
@@ -2422,6 +2498,7 @@ namespace rasm
         view.late = view.hizLevelCount > 0 && !frozen;
         if (!frozen)
             view.occlusionCulled = view.late;
+        view.hiddenCounted[frame] = view.late && exportFrame == nullptr;
         if (frozen && view.hizLevelCount > 0)
             view.sortBlend = false;
 
@@ -2545,6 +2622,7 @@ namespace rasm
         sceneData.viewFlags = view.depthOnly ? gfx::VIEW_DEPTH_ONLY : 0u;
         // Culling and the light clusters count into it.
         sceneData.cullStatsPtr = ctx.getGpuReference(gpuScene->cullStats[frame]);
+        sceneData.hiddenStats = view.hiddenCounted[frame] ? COUNTER_HIDDEN + HIDDEN_WORDS * viewIndex : 0;
         if (view.hizLevelCount > 0)
         {
             sceneData.visibilityPtr = ctx.getGpuReference(view.visibility);
@@ -2552,11 +2630,12 @@ namespace rasm
             if (view.meshletVisibility.isValid())
                 sceneData.meshletVisibilityPtr = ctx.getGpuReference(view.meshletVisibility);
         }
-        sceneData.colorsPtr = ctx.getGpuReference(geometryPool->colorBuffer());
+        sceneData.colorsPtr = geometryPool->colorBuffer().isValid() ? ctx.getGpuReference(geometryPool->colorBuffer()) : 0;
         sceneData.pointsPtr = geometryPool->pointBuffer().isValid() ? ctx.getGpuReference(geometryPool->pointBuffer()) : 0;
         sceneData.animatedTransformsPtr = ctx.getGpuReference(gpuAnimation->transforms[frame]);
         sceneData.skinnedVertsPtr = ctx.getGpuReference(gpuAnimation->skinnedVertices[frame]);
         sceneData.previousSkinnedVertsPtr = ctx.getGpuReference(gpuAnimation->skinnedVertices[(frame + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT]);
+        sceneData.positionsPtr = ctx.getGpuReference(geometryPool->positionBuffer());
         if (view.sortBlend)
         {
             const uint32_t sortCapacity = getBlendSortCapacity(drawList.runs[view.blendRun].count);
@@ -2821,50 +2900,75 @@ namespace rasm
 
     // countMain, then writeMain, which reads the counts and slots countMain wrote. The early phase draws what was
     // visible last frame; the late one, after the Hi-Z, what the early one left out.
-    void Renderer::recordSceneCulling(uint32_t viewIndex, uint32_t phase)
+    // The views' culls run side by side, a step at a time: each step reads what the one before wrote for the same view.
+    void Renderer::recordSceneCulling(const uint32_t *views, uint32_t viewCount, uint32_t phase)
     {
-        const SceneView &view = gpuScene->views[viewIndex];
-        if (!view.ready || !view.culled)
-            return;
-
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
-        const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex), .argument = phase};
-        if (phase == CULL_EARLY)
+        const auto isCulled = [this](uint32_t viewIndex)
+        { return gpuScene->views[viewIndex].ready && gpuScene->views[viewIndex].culled; };
+        if (std::none_of(views, views + viewCount, isCulled))
+            return;
+        const auto getPushConstants = [&](uint32_t viewIndex)
+        { return gfx::PushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex), .argument = phase}; };
+        const auto dispatchViews = [&](PipelineHandle pipeline)
         {
-            recordPointReset(viewIndex);
-            if (view.drawGlyphs)
-                recordGlyphReset(pushConstants.scene, view.glyphChunkCapacity[frameCount] * MAX_MESH_LODS);
-        }
-        ctx.bindPipeline(commandBuffer, gpuScene->cullCountPipeline);
-        ctx.pushConstants(commandBuffer, gpuScene->cullCountPipeline, &pushConstants, sizeof(pushConstants), 0);
-        ctx.dispatch(commandBuffer, view.groupCount);
-        ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
-        ctx.bindPipeline(commandBuffer, gpuScene->cullWritePipeline);
-        ctx.pushConstants(commandBuffer, gpuScene->cullWritePipeline, &pushConstants, sizeof(pushConstants), 0);
-        ctx.dispatch(commandBuffer, view.groupCount);
-        if (view.meshletRuns != 0 && !view.meshShaders)
-            recordMeshletCulling(viewIndex, phase);
-        // The view's last cull wrote every batch of the frame: the points that take the compute path are written now.
-        if (phase == CULL_LATE || !view.late)
-        {
-            recordPointRaster(viewIndex);
-            if (view.drawGlyphs)
-                recordGlyphCull(pushConstants.scene, view.glyphAtomics[frameCount].isValid() ? view.glyphAtomics[frameCount] : view.glyphCull[frameCount], 0);
-        }
+            ctx.bindPipeline(commandBuffer, pipeline);
+            for (uint32_t i = 0; i < viewCount; ++i)
+            {
+                if (!isCulled(views[i]))
+                    continue;
+                const gfx::PushConstants pushConstants = getPushConstants(views[i]);
+                ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
+                ctx.dispatch(commandBuffer, gpuScene->views[views[i]].groupCount);
+            }
+        };
 
-        // The phase that keeps the blend run's draws: the late one, or the only one in a frame without a Hi-Z.
-        if (view.sortBlend && (phase == CULL_LATE || view.hizLevelCount == 0))
+        for (uint32_t i = 0; phase == CULL_EARLY && i < viewCount; ++i)
         {
-            ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
-            recordBlendSort(viewIndex);
+            const SceneView &view = gpuScene->views[views[i]];
+            if (!isCulled(views[i]))
+                continue;
+            recordPointReset(views[i]);
+            if (view.drawGlyphs)
+                recordGlyphReset(getPushConstants(views[i]).scene, view.glyphChunkCapacity[frameCount] * MAX_MESH_LODS);
+        }
+        dispatchViews(gpuScene->cullCountPipeline);
+        ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+        dispatchViews(gpuScene->cullWritePipeline);
+        for (uint32_t i = 0; i < viewCount; ++i)
+        {
+            const SceneView &view = gpuScene->views[views[i]];
+            if (!isCulled(views[i]))
+                continue;
+            if (view.meshletRuns != 0 && !view.meshShaders)
+                recordMeshletCulling(views[i], phase);
+            // The view's last cull wrote every batch of the frame: the points that take the compute path are written now.
+            if (phase == CULL_LATE || !view.late)
+            {
+                recordPointRaster(views[i]);
+                if (view.drawGlyphs)
+                    recordGlyphCull(getPushConstants(views[i]).scene, view.glyphAtomics[frameCount].isValid() ? view.glyphAtomics[frameCount] : view.glyphCull[frameCount], 0);
+            }
+
+            // The phase that keeps the blend run's draws: the late one, or the only one in a frame without a Hi-Z.
+            if (view.sortBlend && (phase == CULL_LATE || view.hizLevelCount == 0))
+            {
+                ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+                recordBlendSort(views[i]);
+            }
         }
         // Tier B: each draw slot's records, from the counts and the packed (and sorted) draws, which also sets the counts
         // back to zero for the next cull.
-        const auto slotCount = static_cast<uint32_t>(gpuScene->drawLists[view.scene.index].slots.size());
-        if (gpuScene->cullSlotPipeline.isValid() && slotCount > 0)
+        if (!gpuScene->cullSlotPipeline.isValid())
+            return;
+        ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+        ctx.bindPipeline(commandBuffer, gpuScene->cullSlotPipeline);
+        for (uint32_t i = 0; i < viewCount; ++i)
         {
-            ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
-            ctx.bindPipeline(commandBuffer, gpuScene->cullSlotPipeline);
+            const auto slotCount = static_cast<uint32_t>(gpuScene->drawLists[gpuScene->views[views[i]].scene.index].slots.size());
+            if (!isCulled(views[i]) || slotCount == 0)
+                continue;
+            const gfx::PushConstants pushConstants = getPushConstants(views[i]);
             ctx.pushConstants(commandBuffer, gpuScene->cullSlotPipeline, &pushConstants, sizeof(pushConstants), 0);
             ctx.dispatch(commandBuffer, (slotCount + CULL_GROUP_SIZE - 1) / CULL_GROUP_SIZE);
         }
@@ -2969,7 +3073,7 @@ namespace rasm
     void Renderer::recordLabelDepth(uint32_t viewIndex)
     {
         const SceneView &view = gpuScene->views[viewIndex];
-        if (!view.ready || view.labelDepthSlots == 0)
+        if (!testsLabelDepth(view))
             return;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         // The slots from the view's first to its last, the ones placeViewLabels wrote a probe for.
@@ -3048,6 +3152,9 @@ namespace rasm
                 pipeline = shaded.plainPipeline;
             if (run.alphaMode != AlphaMode::NONE)
                 pipeline = view.depthOnly ? gpuScene->depthMaskPipeline : (view.decals ? shaded.decals.maskPipeline : shaded.maskPipeline);
+            const PipelineHandle plainMask = view.depthOnly ? gpuScene->depthPlainMaskPipeline : shaded.plainMaskPipeline;
+            if (run.plain && run.alphaMode == AlphaMode::MASK && !view.decals && plainMask.isValid())
+                pipeline = plainMask;
             if (view.debugView != DebugView::NONE)
                 pipeline = run.alphaMode != AlphaMode::NONE ? debug.maskPipeline : debug.pipeline;
             // A debug view shows the points as they are.
@@ -3078,12 +3185,17 @@ namespace rasm
             {
                 const bool mask = run.alphaMode != AlphaMode::NONE;
                 PipelineHandle meshPipeline = mask ? shaded.meshMaskPipeline : shaded.meshPipeline;
-                if (run.plain && !mask && shaded.plainMeshPipeline.isValid())
-                    meshPipeline = shaded.plainMeshPipeline;
+                const PipelineHandle plainMesh = mask ? shaded.plainMeshMaskPipeline : shaded.plainMeshPipeline;
+                if (run.plain && plainMesh.isValid())
+                    meshPipeline = plainMesh;
                 if (view.decals)
                     meshPipeline = mask ? shaded.decals.meshMaskPipeline : shaded.decals.meshPipeline;
                 if (view.depthOnly)
+                {
                     meshPipeline = mask ? gpuScene->depthMeshMaskPipeline : gpuScene->depthMeshPipeline;
+                    if (run.plain && mask && gpuScene->depthPlainMeshMaskPipeline.isValid())
+                        meshPipeline = gpuScene->depthPlainMeshMaskPipeline;
+                }
                 else if (view.debugView != DebugView::NONE)
                     meshPipeline = mask ? debug.meshMaskPipeline : debug.meshPipeline;
                 ctx.bindPipeline(commandBuffer, meshPipeline);
@@ -3121,6 +3233,8 @@ namespace rasm
                 gpuScene->depthMeshPipeline = createMeshScenePipeline("shadowMesh", "passes/shadow.slang", "", view.renderTarget, "meshMain", "fragMain", BlendMode::NONE, true);
             if (mask && !gpuScene->depthMeshMaskPipeline.isValid())
                 gpuScene->depthMeshMaskPipeline = createMeshScenePipeline("shadowMeshMask", "passes/shadow.slang", "", view.renderTarget, "meshMask", "fragMask", BlendMode::NONE, true);
+            if (gpuScene->depthPlainMaskPipeline.isValid() && mask && !gpuScene->depthPlainMeshMaskPipeline.isValid())
+                gpuScene->depthPlainMeshMaskPipeline = createMeshScenePipeline("shadowPlainMeshMask", "passes/shadow.slang", PLAIN_DEFINE, view.renderTarget, "meshMask", "fragMask", BlendMode::NONE, true);
             return (!opaque || gpuScene->depthMeshPipeline.isValid()) && (!mask || gpuScene->depthMeshMaskPipeline.isValid());
         }
 
@@ -3154,6 +3268,12 @@ namespace rasm
         // The plain runs' (prepareSceneView made their vertex pipeline). One that cannot be made leaves them to the complete one.
         if (opaque && !debugVariant && !view.decals && shaded.plainPipeline.isValid() && !shaded.plainMeshPipeline.isValid())
             shaded.plainMeshPipeline = createMeshScenePipeline("rasmPlainMesh", "passes/rasm.slang", getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE), view.renderTarget, "meshMain", "fragMain", BlendMode::NONE, true);
+        if (mask && !debugVariant && !view.decals && shaded.plainMaskPipeline.isValid() && !shaded.plainMeshMaskPipeline.isValid())
+        {
+            const bool coverage = ctx.getRenderTarget(view.renderTarget).samples > 1;
+            const std::string defines = getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE) + (coverage ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n");
+            shaded.plainMeshMaskPipeline = createMeshScenePipeline("rasmPlainMeshMask", "passes/rasm.slang", defines, view.renderTarget, "meshMain", "fragMain", BlendMode::NONE, true, coverage);
+        }
         return (!opaque || opaquePipeline.isValid()) && (!mask || maskPipeline.isValid());
     }
 

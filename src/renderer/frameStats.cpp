@@ -169,7 +169,7 @@ namespace rasm
         gpuScene->drawTotals[frame] = {};
         gpuLights->totals[frame] = {};
         // Culling and the light clusters add to the counts in every frame.
-        const uint32_t zeros[CULL_STATS_WORDS] = {};
+        const uint32_t zeros[COUNTER_WEIGHTED_RANGES] = {};
         ctx.fillBuffer(gpuScene->cullStats[frame], zeros, sizeof(zeros));
         slot.measuring = config.showStats || frameStats->requested;
         if (!slot.measuring)

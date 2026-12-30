@@ -57,6 +57,7 @@ namespace rasm
     struct AnimationLayerState;
     struct Environments;
     struct SceneDrawList;
+    struct ShadowCullPass;
     struct FrameStatsCollector;
     struct StatsOverlay;
     struct GLTFRaw;
@@ -683,12 +684,12 @@ namespace rasm
         void                        recordAnimation();
         void                        recordSkinning();
         SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc, const RenderTargetHandle* maps);
-        bool                        addSceneViewPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly, const RenderTargetHandle* sampled, uint32_t sampledCount);
+        bool                        addSceneViewPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly, const RenderTargetHandle* sampled, uint32_t sampledCount, const std::shared_ptr<ShadowCullPass>& shadowCull);
         uint32_t                    createSceneView(SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly);
         void                        releaseSceneView(uint32_t view);
         void                        prepareSceneView(uint32_t view);
         void                        placeViewLabels(uint32_t view, const glm::mat4& projection, const glm::dmat4& worldView, uint32_t width, uint32_t height, gfx::SceneData& sceneData);
-        void                        recordSceneCulling(uint32_t view, uint32_t phase);
+        void                        recordSceneCulling(const uint32_t* views, uint32_t viewCount, uint32_t phase);
         void                        recordMeshletCulling(uint32_t view, uint32_t phase);
         bool                        createMeshletPipelines(uint32_t view, bool opaque, bool mask);
         void                        recordHiz(uint32_t view);

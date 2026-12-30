@@ -950,6 +950,8 @@ namespace rasm
                 recordAnimation();
                 recordParticleSimulation();
             });
+        graph.passes.back().isNeeded = [this]()
+        { return gpuAnimation->entityRows > 0 || gpuParticles->simulate; };
         // Once per frame, before every view: they all draw the vertices it writes.
         graph.addAsyncComputePass(
             "Skin",
@@ -961,6 +963,8 @@ namespace rasm
             },
             [this](RenderContext &)
             { recordSkinning(); });
+        graph.passes.back().isNeeded = [this]()
+        { return gpuAnimation->skinnedRanges.used() > 0; };
     }
 
     // A shader error logs and retries the next frame; until then the animated parts are not drawn right. Once an
@@ -1000,12 +1004,12 @@ namespace rasm
                                        .previousSync = animation.recordedSync,
                                        .joints = ctx.getGpuReference(animation.joints[frame]),
                                        .vertices = ctx.getGpuReference(geometryPool->vertexBuffer()),
-                                       .skins = ctx.getGpuReference(geometryPool->skinBuffer()),
+                                       .skins = geometryPool->skinBuffer().isValid() ? ctx.getGpuReference(geometryPool->skinBuffer()) : 0,
                                        .geometry = ctx.getGpuReference(geometryPool->tableBuffer()),
                                        .skinnedVertices = ctx.getGpuReference(animation.skinnedVertices[frame]),
                                        .weights = ctx.getGpuReference(animation.weights[frame]),
                                        .weightOverrides = ctx.getGpuReference(animation.weightOverrides.buffer(frame)),
-                                       .morphs = ctx.getGpuReference(geometryPool->morphBuffer()),
+                                       .morphs = geometryPool->morphBuffer().isValid() ? ctx.getGpuReference(geometryPool->morphBuffer()) : 0,
                                        .blends = animation.blendRows > 0 ? ctx.getGpuReference(animation.blends.buffer(frame)) : 0,
                                        .blendCount = animation.blendRows,
                                        .attachmentCount = attachmentCount,

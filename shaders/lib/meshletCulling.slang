@@ -90,6 +90,7 @@ groupshared GroupAtomic chunkMask[2];
 groupshared GroupAtomic chunkBits[2];
 groupshared GroupAtomic chunkTriangles;
 groupshared GroupAtomic chunkCulled;
+groupshared GroupAtomic chunkHidden;      // the triangles of its meshlets the Hi-Z hides
 
 // Tests a chunk's meshlets, a thread each, and returns the ones to draw in this phase as a 64-bit mask. Every thread of
 // the group calls it. The late phase also writes the chunk's visibility bits: each chunk holds 64 meshlets from a
@@ -112,6 +113,7 @@ uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
     {
         groupAtomicStore(chunkTriangles, 0);
         groupAtomicStore(chunkCulled, 0);
+        groupAtomicStore(chunkHidden, 0);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -154,6 +156,8 @@ uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
                 visible     = seen && !drawnEarly;
                 // A draw the early phase drew whole has none culled.
                 culled      = !seen && (entry.y & CHUNK_DRAWN_EARLY) == 0;
+                if (culled && tested)
+                    groupAtomicAdd(chunkHidden, meshlet.indexCount / 3);
             }
             if (culled)
                 groupAtomicAdd(chunkCulled, 1);
@@ -181,6 +185,8 @@ uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
         }
         if (groupAtomicLoad(chunkCulled) > 0)
             atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS_CULLED, groupAtomicLoad(chunkCulled));
+        if ((*scene).hiddenStats != 0 && groupAtomicLoad(chunkHidden) > 0)
+            atomicAdd((*scene).cullStatsPtr, (*scene).hiddenStats + 1, groupAtomicLoad(chunkHidden));
     }
     return mask;
 }

@@ -141,9 +141,10 @@ namespace rasm::rhi
         return true;
     }
 
-    // Metal keeps no layouts: the barrier at each encoder's start and before each copy or dispatch orders the uses.
+    // Metal keeps no layouts: a transition only makes the next dispatch of the encoder wait, as memoryBarrier does.
     bool MetalCommandBuffer::transitionTexture(Texture * /*texture*/, TextureUsage /*oldUsage*/, TextureUsage newUsage)
     {
+        computeWaits = true;
         return newUsage != TextureUsage::UNKNOWN;
     }
 
@@ -399,8 +400,10 @@ namespace rasm::rhi
             renderEncoder->drawMeshThreadgroups(records + uint64_t{i} * stride, renderPipeline->taskThreadgroup, renderPipeline->meshThreadgroup);
     }
 
-    // Copies and dispatches outside a pass share a compute encoder; each waits for the ones before it.
-    MTL4::ComputeCommandEncoder *MetalCommandBuffer::beginComputeWork()
+    // Copies and dispatches outside a pass share a compute encoder. A copy waits for everything before it, and what follows
+    // a copy waits for it. A dispatch waits only where RASM asked for a barrier since the last wait, so independent ones
+    // run side by side.
+    MTL4::ComputeCommandEncoder *MetalCommandBuffer::beginComputeWork(bool copy)
     {
         if (!isRecording("a copy or dispatch"))
             return nullptr;
@@ -427,13 +430,12 @@ namespace rasm::rhi
             computeEncoder->setArgumentTable(computeTable);
             if (computePipeline != nullptr)
                 computeEncoder->setComputePipelineState(computePipeline->compute);
-            computeWorked = false;
         }
-        else if (computeWorked)
+        else if (computeWaits || copy)
         {
             computeEncoder->barrierAfterEncoderStages(COMPUTE_STAGES, COMPUTE_STAGES, MTL4::VisibilityOptionDevice);
         }
-        computeWorked = true;
+        computeWaits = copy;
         return computeEncoder;
     }
 
@@ -450,7 +452,7 @@ namespace rasm::rhi
     {
         if (computePipeline == nullptr)
             return;
-        MTL4::ComputeCommandEncoder *encoder = beginComputeWork();
+        MTL4::ComputeCommandEncoder *encoder = beginComputeWork(false);
         if (encoder == nullptr)
             return;
         bindPushConstants(computeTable, computePushAddress);
@@ -462,16 +464,19 @@ namespace rasm::rhi
     {
         if (computePipeline == nullptr)
             return;
-        MTL4::ComputeCommandEncoder *encoder = beginComputeWork();
+        MTL4::ComputeCommandEncoder *encoder = beginComputeWork(false);
         if (encoder == nullptr)
             return;
         bindPushConstants(computeTable, computePushAddress);
         encoder->dispatchThreadgroups(static_cast<MetalBuffer *>(buffer)->buffer->gpuAddress() + offset, computePipeline->threadgroup);
     }
 
-    // The barriers at each encoder's start and before each copy or dispatch already order everything; narrower ones gained
-    // nothing (P48).
-    void MetalCommandBuffer::memoryBarrier(PipelineStage /*before*/, PipelineStage /*after*/) {}
+    // The barrier at each encoder's start orders it after everything before it, so only the next dispatch of the same
+    // encoder has to wait (P48).
+    void MetalCommandBuffer::memoryBarrier(PipelineStage /*before*/, PipelineStage /*after*/)
+    {
+        computeWaits = true;
+    }
 
     // Textures placed in the same memory: the next encoder's barrier also flushes what the ones there before left in the
     // caches, so the next copy or dispatch needs an encoder of its own.
@@ -490,7 +495,7 @@ namespace rasm::rhi
 
     void MetalCommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {
-        MTL4::ComputeCommandEncoder *encoder = beginComputeWork();
+        MTL4::ComputeCommandEncoder *encoder = beginComputeWork(true);
         if (encoder == nullptr)
             return;
         MTL::Buffer *source = static_cast<MetalBuffer *>(src)->buffer;
@@ -501,7 +506,7 @@ namespace rasm::rhi
     // Rows [y, y + height) of a mip, rowPitch bytes apart in the buffer (DeviceFacts::copyRowAlignment is 1: packed).
     void MetalCommandBuffer::copyToTextures(Buffer *src, const TextureCopy *copies, uint32_t copyCount)
     {
-        MTL4::ComputeCommandEncoder *encoder = beginComputeWork();
+        MTL4::ComputeCommandEncoder *encoder = beginComputeWork(true);
         if (encoder == nullptr)
             return;
         MTL::Buffer *source = static_cast<MetalBuffer *>(src)->buffer;
@@ -522,7 +527,7 @@ namespace rasm::rhi
     // A depth texture gives its depth: 4 bytes a texel, its stencil left out.
     void MetalCommandBuffer::copyFromTexture(Texture *src, TextureUsage /*state*/, uint32_t layer, uint32_t mip, Buffer *dst, uint64_t dstOffset, uint32_t width, uint32_t height)
     {
-        MTL4::ComputeCommandEncoder *encoder = beginComputeWork();
+        MTL4::ComputeCommandEncoder *encoder = beginComputeWork(true);
         if (encoder == nullptr)
             return;
         const bool depth = isDepthFormat(src->desc.format);

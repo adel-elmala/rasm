@@ -48,6 +48,17 @@ namespace rasm
         {
             return lod < raw.lodMeshletCounts.size() ? raw.lodMeshletCounts[lod] : 0u;
         }
+
+        // Makes a stream's buffer with the first sub-mesh that needs it, so a renderer without one holds no memory for it (P68).
+        bool createStream(RenderContext &ctx, BufferHandle &buffer, const char *name, uint64_t size)
+        {
+            if (buffer.isValid())
+                return true;
+            buffer = ctx.createBuffer({.name = name, .usage = BufferUsage::STORAGE, .size = size, .staged = true});
+            if (!buffer.isValid())
+                spdlog::error("Failed to create the {} of {} MiB (RendererConfig::geometryPool*).", name, size >> 20);
+            return buffer.isValid();
+        }
     }
 
     // The mega vertex buffer is written with Vertex and read in the shader as gfx::VertexFull
@@ -61,8 +72,10 @@ namespace rasm
     // Every mesh lives in these buffers, so its CPU copy can go after upload (P6). Their size is fixed for the
     // engine's lifetime, so apps size them through RendererConfig. A vertex stays one 64-byte cache line: an attribute
     // that only some meshes have (vertex colors, a skinned vertex's joints and weights, morph targets) is a stream of its
-    // own, and a sub-mesh without it costs nothing there. The sub-mesh's row says where its part of the stream starts,
-    // or -1. The morph stream is target-major: the Skin pass reads one target for 64 neighbouring vertices at once, and
+    // own, and a sub-mesh without it costs nothing there. The positions are also kept alone, for the shadow maps' draws:
+    // a vertex shader that needs no more reads 12 bytes of memory instead of 64 (P60). The sub-mesh's row says where its part of the stream starts,
+    // or -1. The streams of colors, skins, morph targets and points are made with the first sub-mesh that has one
+    // (createStream, P68). The morph stream is target-major: the Skin pass reads one target for 64 neighbouring vertices at once, and
     // a target whose weight is 0 is not read at all.
     bool GeometryPool::create(RenderContext &ctx, const RendererConfig &config)
     {
@@ -84,10 +97,8 @@ namespace rasm
         pointRanges.reset(config.geometryPoolPoints);
         subMeshRows.reset(config.geometryPoolSubMeshes);
         vertices = ctx.createBuffer({.name = "Geometry Vertex Pool", .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(config.geometryPoolVertices) * sizeof(Vertex), .staged = true});
+        positions = ctx.createBuffer({.name = "Geometry Position Pool", .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(config.geometryPoolVertices) * sizeof(glm::vec3), .staged = true});
         indices = ctx.createBuffer({.name = "Geometry Index Pool", .usage = BufferUsage::INDEX, .size = static_cast<uint64_t>(config.geometryPoolIndices) * sizeof(uint32_t), .staged = true});
-        colors = ctx.createBuffer({.name = "Geometry Color Pool", .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(config.geometryPoolColors) * sizeof(uint32_t), .staged = true});
-        skins = ctx.createBuffer({.name = "Geometry Skin Pool", .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(config.geometryPoolSkins) * sizeof(SkinVertex), .staged = true});
-        morphs = ctx.createBuffer({.name = "Geometry Morph Pool", .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(config.geometryPoolMorphs) * sizeof(MorphDelta), .staged = true});
         meshlets = ctx.createBuffer({.name = "Geometry Meshlet Pool", .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(config.geometryPoolMeshlets) * sizeof(gfx::GeometryMeshlet), .staged = true});
         if (meshletDataRanges.capacity() > 0)
         {
@@ -99,7 +110,7 @@ namespace rasm
             }
         }
         table = ctx.createBuffer({.name = "Geometry Table", .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(config.geometryPoolSubMeshes) * sizeof(gfx::GeometryData)});
-        if (!vertices.isValid() || !indices.isValid() || !colors.isValid() || !skins.isValid() || !morphs.isValid() || !meshlets.isValid() || !table.isValid())
+        if (!vertices.isValid() || !positions.isValid() || !indices.isValid() || !meshlets.isValid() || !table.isValid())
         {
             spdlog::error("Failed to create the geometry pool.");
             return false;
@@ -398,12 +409,18 @@ namespace rasm
 
         if (!raw.vertices.empty() && !ctx.fillBuffer(vertices, raw.vertices.data(), raw.vertices.size() * sizeof(Vertex), static_cast<size_t>(geometry.firstVertex) * sizeof(Vertex)))
             return false;
-        if (!raw.colors.empty() && !ctx.fillBuffer(colors, raw.colors.data(), raw.colors.size() * sizeof(uint32_t), static_cast<size_t>(geometry.firstColor) * sizeof(uint32_t)))
+        std::vector<glm::vec3> vertexPositions;
+        vertexPositions.reserve(raw.vertices.size());
+        for (const Vertex &vertex : raw.vertices)
+            vertexPositions.push_back(vertex.pos);
+        if (!vertexPositions.empty() && !ctx.fillBuffer(positions, vertexPositions.data(), vertexPositions.size() * sizeof(glm::vec3), static_cast<size_t>(geometry.firstVertex) * sizeof(glm::vec3)))
             return false;
-        if (!raw.skin.empty() && !ctx.fillBuffer(skins, raw.skin.data(), raw.skin.size() * sizeof(SkinVertex), static_cast<size_t>(geometry.firstSkin) * sizeof(SkinVertex)))
+        if (!raw.colors.empty() && (!createStream(ctx, colors, "Geometry Color Pool", colorRanges.capacity() * sizeof(uint32_t)) || !ctx.fillBuffer(colors, raw.colors.data(), raw.colors.size() * sizeof(uint32_t), static_cast<size_t>(geometry.firstColor) * sizeof(uint32_t))))
+            return false;
+        if (!raw.skin.empty() && (!createStream(ctx, skins, "Geometry Skin Pool", skinRanges.capacity() * sizeof(SkinVertex)) || !ctx.fillBuffer(skins, raw.skin.data(), raw.skin.size() * sizeof(SkinVertex), static_cast<size_t>(geometry.firstSkin) * sizeof(SkinVertex))))
             return false;
         if (!raw.morphs.empty() &&
-            !ctx.fillBuffer(morphs, raw.morphs.data(), raw.morphs.size() * sizeof(MorphDelta), static_cast<size_t>(geometry.firstMorph) * sizeof(MorphDelta)))
+            (!createStream(ctx, morphs, "Geometry Morph Pool", morphRanges.capacity() * sizeof(MorphDelta)) || !ctx.fillBuffer(morphs, raw.morphs.data(), raw.morphs.size() * sizeof(MorphDelta), static_cast<size_t>(geometry.firstMorph) * sizeof(MorphDelta))))
             return false;
         if (!raw.indices.empty() && !ctx.fillBuffer(indices, raw.indices.data(), raw.indices.size() * sizeof(uint32_t), static_cast<size_t>(geometry.firstIndex) * sizeof(uint32_t)))
             return false;
@@ -421,16 +438,8 @@ namespace rasm
     // which marks it for the shaders (lib/glyphs.slang): its glyphs draw their shape's.
     bool GeometryPool::writePoints(RenderContext &ctx, const ObjRaw &raw, const MeshGeometry &geometry)
     {
-        // The point pool is made with the first chunk, so a renderer that draws no point cloud has none.
-        if (!points.isValid())
-        {
-            points = ctx.createBuffer({.name = "Geometry Point Pool", .usage = BufferUsage::STORAGE, .size = pointRanges.capacity() * 2 * sizeof(uint32_t), .staged = true});
-            if (!points.isValid())
-            {
-                spdlog::error("Failed to create the point pool of {} MiB (RendererConfig::geometryPoolPoints).", pointRanges.capacity() * 2 * sizeof(uint32_t) >> 20);
-                return false;
-            }
-        }
+        if (!createStream(ctx, points, "Geometry Point Pool", pointRanges.capacity() * 2 * sizeof(uint32_t)))
+            return false;
         if (!pointTrianglesWritten && geometry.pointCount > 0)
         {
             std::vector<uint32_t> triangles(gfx::POINT_INDICES * static_cast<size_t>(MAX_POINT_CHUNK_POINTS));
@@ -462,6 +471,11 @@ namespace rasm
     BufferHandle GeometryPool::vertexBuffer() const
     {
         return vertices;
+    }
+
+    BufferHandle GeometryPool::positionBuffer() const
+    {
+        return positions;
     }
 
     BufferHandle GeometryPool::indexBuffer() const
