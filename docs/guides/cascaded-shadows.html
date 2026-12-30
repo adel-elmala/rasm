@@ -449,7 +449,7 @@
 
 <h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
-<p>RASM has cascaded shadows for directional lights; a shaded view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows. <code>Renderer::addShadowPasses</code> makes the cascades: one depth-only render target and one set of scene passes per cascade, all drawn from the application's camera. It returns a <code>SceneShadow</code>, which <code>addScenePasses</code> takes for the view that is shaded with it. No light camera exists: every view of the shadow fits the cascades again each frame, with the same function, so the maps are drawn and read with the same matrices. <code>examples/06_shadows</code> shows it. In a list of views, <code>View::shadows</code> fits each view's cascades to its own camera; views of different cameras draw one set of maps in turn (<a href="multiple-views.html#in-rasm">Multiple views</a>), and <code>examples/20_views</code> shows four of them.</p>
+<p>RASM has cascaded shadows for directional lights; a shaded view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows. <code>Renderer::addShadowPasses</code> makes the cascades: one depth-only render target, one scene view and one draw pass per cascade, all from the application's camera, and one culling pass for all of them. It returns a <code>SceneShadow</code>, which <code>addScenePasses</code> takes for the view that is shaded with it. No light camera exists: every view of the shadow fits the cascades again each frame, with the same function, so the maps are drawn and read with the same matrices. <code>examples/06_shadows</code> shows it. In a list of views, <code>View::shadows</code> fits each view's cascades to its own camera; views of different cameras draw one set of maps in turn (<a href="multiple-views.html#in-rasm">Multiple views</a>), and <code>examples/20_views</code> shows four of them.</p>
 
 <pre><code>const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 60.0f, .splitLambda = 0.7f});
 if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1))
@@ -480,7 +480,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
     <text x="20" y="194" class="title t-gpu">GPU · in graph order</text>
     <rect x="20"  y="204" width="200" height="50" rx="6" class="gpu"/>
     <text x="120" y="225" class="mid">Cascade 0 … 3</text>
-    <text x="120" y="242" class="mid small">cull + depth-only draws</text>
+    <text x="120" y="242" class="mid small">one cull, then a draw pass each</text>
     <line x1="220" y1="229" x2="278" y2="229" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="280" y="209" width="170" height="40" rx="6" class="mem"/>
     <text x="365" y="234" class="mid mono small">shadow_cascade_0…3</text>
@@ -505,7 +505,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
     <line x1="560" y1="326" x2="578" y2="326" class="arrow" marker-end="url(#ah)"/>
     <rect x="580" y="296" width="160" height="60" rx="30" class="shader"/>
     <text x="660" y="320" class="mid small">lit 0..1 → shadePBR</text>
-    <text x="660" y="338" class="mid small">× that light (shadows[i])</text>
+    <text x="660" y="338" class="mid small">× that light</text>
     <text x="20" y="384" class="small">Four cascades and the shaded view use 5 of the 32 scene views (MAX_SCENE_VIEWS).</text>
   </svg>
   <figcaption>Each cascade is an ordinary scene view of the application's camera, culled on the GPU with the cascade's own matrices and the planes around its casters. One pass, <samp>Cascades Cull</samp>, culls all cascades side by side, and each has its own draw pass, <samp>Cascade 0</samp> and so on: these are the names in the GPU timers and the graph dump. A cascade takes each caster's LOD from the camera and from the shaded view's target size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>

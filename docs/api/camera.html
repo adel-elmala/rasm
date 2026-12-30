@@ -127,7 +127,7 @@
       <dt>transform</dt><dd>The start pose. Only <code>position</code> and <code>rotation</code> matter for the view. Both the rendered and the target transform start here.</dd>
     </dl>
     <p>The camera starts with a <code>TRACK_BALL</code> controller: <code>radius</code> 1, <code>center</code> 1 unit in front of the camera, <code>orbitSensitivity</code> 1, <code>easingSpeed</code> 12. So the first drag does not move the camera away from its pose.</p>
-    <p><span class="tag">errors</span> An invalid projection logs an error and returns an invalid handle. Past <code>MAX_CAMERAS</code> it logs an error and returns an invalid handle. Handle indices start at 1, so 31 cameras fit, and a refused call still uses up an index (B13).</p>
+    <p><span class="tag">errors</span> An invalid projection logs an error and returns an invalid handle. Past <code>MAX_CAMERAS</code> it logs an error and returns an invalid handle. Handle indices start at 1, so 31 cameras fit.</p>
   </div>
 </div>
 
@@ -264,7 +264,7 @@ engine.addCameraToScene(scene, camera);</code></pre>
       <dt>speed</dt><dd>World units per second for W, A, S, D.</dd>
       <dt>lookSensitivity</dt><dd>Radians per NDC unit of mouse drag.</dd>
       <dt>up</dt><dd>The axis the free-fly camera yaws around, and its pitch is measured from: its horizon stays level with the plane across <code>up</code>. Zero, or +Y, is the world's +Y, exactly as without it. On a globe, the local up (the ellipsoid's normal at the place); it may change every frame, as the normal does along a flight. With its own up, <code>yaw</code> counts the turns since the rig started and <code>pitch</code> is the angle above the plane.</dd>
-      <dt>easingSpeed</dt><dd>How fast the rendered pose follows the target: each frame it moves <code>1 − exp(−easingSpeed × dt)</code> of the way. Higher is snappier. 0 or less snaps at once. Once the pose is within one millionth of a unit of the target, and turned by less than about one millionth, it snaps to it, so a camera at rest does not move. The position is a double, so this holds far from the origin too.</dd>
+      <dt>easingSpeed</dt><dd>How fast the rendered pose follows the target: each frame it moves <code>1 − exp(−easingSpeed × dt)</code> of the way. Higher is snappier. 0 or less snaps at once. Once the pose is within one millionth of a unit of the target (of the orbit's radius, when that is above 1), and turned by less than about one millionth, it snaps to it, so a camera at rest does not move. The position is a double, so this holds far from the origin too.</dd>
     </dl>
   </div>
 </div>
@@ -274,7 +274,7 @@ engine.addCameraToScene(scene, camera);</code></pre>
   <div class="body">
     <p>Replaces the controller. The camera's rig is made again with <a href="#createCameraRig"><code>createCameraRig</code></a> from the current rendered pose, so the camera does not jump. Takes effect at the next <code>updateCamera</code> (the next frame).</p>
     <dl>
-      <dt>controller</dt><dd>For <code>FREE_FLY</code>, <code>yaw</code> and <code>pitch</code> are computed from the current view direction (roll is lost); the values you pass are ignored. For <code>TRACK_BALL</code>, choose <code>center</code> and <code>radius</code> so that the camera already sits on the orbit (see the example). Otherwise the camera moves onto the orbit sphere at the next frame.</dd>
+      <dt>controller</dt><dd>For <code>FREE_FLY</code>, <code>yaw</code> and <code>pitch</code> are computed from the current view direction (roll is lost); the values you pass are ignored. For <code>TRACK_BALL</code>, choose <code>center</code> and <code>radius</code> so that the camera already sits on the orbit (see the example). Otherwise the camera moves onto the orbit sphere with the first drag or wheel step.</dd>
     </dl>
   </div>
 </div>
@@ -313,7 +313,7 @@ engine.setCameraController(camera, rasm::CameraController{
   <pre class="sig">void setCameraTransform(CameraHandle camera, Transform transform);</pre>
   <div class="body">
     <p>Moves the camera at once, with no easing: both the rendered and the target transform become <code>transform</code>. The next frame uses it. A camera you drive yourself gets its pose this way each frame (<a href="#drive">section 6</a>).</p>
-    <p>With a <code>TRACK_BALL</code> controller the orbit <code>center</code> stays where it was, and the next <code>updateCamera</code> puts the camera back on the orbit sphere around it. To move a trackball camera, call <code>setCameraController</code> after this with a new center and radius.</p>
+    <p>With a <code>TRACK_BALL</code> controller the orbit <code>center</code> stays where it was, and the next drag or wheel step puts the camera back on the orbit sphere around it. To move a trackball camera, call <code>setCameraController</code> after this with a new center and radius.</p>
   </div>
 </div>
 
@@ -892,7 +892,7 @@ struct ClipPlanes
 </div>
 
 <div class="api" id="setCameraClipPlanes">
-  <pre class="sig">bool setCameraClipPlanes(CameraHandle camera, const ClipPlanes&amp; planes);
+  <pre class="sig">bool setCameraClipPlanes(CameraHandle camera, const ClipPlanes&amp; clip);
 ClipPlanes getCameraClipPlanes(CameraHandle camera);</pre>
   <div class="body">
     <p>Cuts every shaded view of the camera, and its picks, from the next frame; <code>ClipPlanes{}</code> turns it off. An invalid camera, more than 8 planes, a value that is not finite or a normal of 0 logs an error, keeps the old planes and returns <code>false</code>.</p>
@@ -939,7 +939,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Constant</th><th>Value</th><th>What it limits</th></tr>
-  <tr><td><code>MAX_CAMERAS</code></td><td>32 (31 usable)</td><td>cameras in the whole engine, <code>rasm/engine.h</code></td></tr>
+  <tr><td><code>MAX_CAMERAS</code></td><td>32 (31 usable)</td><td>cameras in the whole engine, <code>rasm/renderer.h</code></td></tr>
   <tr><td><code>MAX_CAMERAS_PER_SCENE</code></td><td>32</td><td><code>addCameraToScene</code> per scene, <code>rasm/scene.h</code></td></tr>
   <tr><td><code>MAX_SCENE_VIEWS</code></td><td>32</td><td>scene views (scene, camera, target) held by render graphs at once (<a href="engine.html#addScenePasses"><code>addScenePasses</code></a>, <a href="engine.html#render-views"><code>render(views, count)</code></a>), so at most 32 camera views at a time, shadow maps included, <code>rasm/scene.h</code></td></tr>
 </table>

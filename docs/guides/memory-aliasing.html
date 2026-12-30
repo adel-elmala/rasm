@@ -981,42 +981,44 @@ uint64_t pack(const Request *req, uint32_t count, uint64_t *offsets)
   <figcaption>The layout is made once, and again only when a compile changes the lifetimes or a resize changes the sizes. The barrier is recorded every frame.</figcaption>
 </figure>
 
-<p><code>examples/01_render_graph</code> has two transient targets. <samp>offscreen_rt</samp> (one color and depth) lives in passes 3 to 8: <code>Scene 1</code> draws it, <code>Hi-Z</code> reads its depth, <code>Scene 2</code> and <code>Transparent</code> draw it again, and <code>Trail</code> reads it. <samp>composite_rt</samp> (two colors and depth) lives in passes 9 and 10. Their lifetimes do not overlap, so they share one heap. <samp>trail_rt</samp> has history, so it has memory of its own.</p>
+<p><code>examples/01_render_graph</code> has two transient targets. <samp>offscreen_rt</samp> (one 16-bit float color and depth) lives in passes 3 to 9: <code>Scene 1</code> draws it, <code>Hi-Z</code> reads its depth, <code>Scene 2</code> draws it again, <code>Label Depth</code> reads its depth, <code>Transparent</code> draws it, and <code>Trail</code> reads it. <samp>composite_rt</samp> (two colors and depth) lives in passes 10 and 11. Their lifetimes do not overlap, so they share one heap. <samp>trail_rt</samp> has history, so it has memory of its own. A lifetime counts every pass of the graph, also one that a frame leaves out because it has nothing to do (<a href="render-graphs.html#in-rasm">render graphs</a>), so the layout does not change from frame to frame.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 262" role="img" aria-label="Example 01 at 1920 by 1080. Passes 0 Animate, 1 Skin, 2 Cull 1, 3 Scene 1, 4 Hi-Z, 5 Cull 2, 6 Scene 2, 7 Transparent, 8 Trail, 9 Background, 10 Present, 11 UI. One heap with three slots of about 8.4 MiB. Slot 0: offscreen_rt color in passes 3 to 8, then composite_rt color 0 in passes 9 to 10. Slot 1: offscreen_rt depth, then composite_rt color 1. Slot 2: composite_rt depth only. An aliasing barrier comes before passes 3 and 9. trail_rt has its own memory.">
-    <text x="264" y="24" class="mid mono small t-hot">aliasingBarrier</text>
-    <text x="492" y="24" class="mid mono small t-hot">aliasingBarrier</text>
-    <rect x="150" y="36" width="456" height="126" class="zone"/>
-    <line x1="264" y1="30" x2="264" y2="168" class="hot"/>
-    <line x1="492" y1="30" x2="492" y2="168" class="hot"/>
+  <svg viewBox="0 0 760 250" role="img" aria-label="Example 01 at 1920 by 1080. Passes 0 Animate, 1 Skin, 2 Cull 1, 3 Scene 1, 4 Hi-Z, 5 Cull 2, 6 Scene 2, 7 Label Depth, 8 Transparent, 9 Trail, 10 Background, 11 Present, 12 UI. One heap of 23.7 MiB. From 0 to 15.8 MiB: offscreen_rt color in passes 3 to 9, then composite_rt color 0 and color 1 in passes 10 to 11. From 15.8 to 23.7 MiB: offscreen_rt depth, then composite_rt depth. An aliasing barrier comes before passes 3 and 10. trail_rt has its own memory.">
+    <text x="255" y="24" class="mid mono small t-hot">aliasingBarrier</text>
+    <text x="500" y="24" class="mid mono small t-hot">aliasingBarrier</text>
+    <rect x="150" y="36" width="455" height="126" class="zone"/>
+    <line x1="255" y1="30" x2="255" y2="168" class="hot"/>
+    <line x1="500" y1="30" x2="500" y2="168" class="hot"/>
     <text x="140" y="40" class="end small">0</text>
-    <text x="140" y="82" class="end small">8.4</text>
-    <text x="140" y="124" class="end small">16.9</text>
-    <text x="140" y="166" class="end small">25.3 MiB</text>
-    <rect x="268" y="38" width="220" height="38" rx="3" class="mem"/>
-    <text x="378" y="61" class="mid small">offscreen_rt color</text>
-    <rect x="496" y="38" width="68" height="38" rx="3" class="mem"/>
-    <text x="530" y="54" class="mid small">composite</text><text x="530" y="68" class="mid small">color 0</text>
-    <rect x="268" y="80" width="220" height="38" rx="3" class="mem"/>
-    <text x="378" y="103" class="mid small">offscreen_rt depth</text>
-    <rect x="496" y="80" width="68" height="38" rx="3" class="mem"/>
-    <text x="530" y="96" class="mid small">composite</text><text x="530" y="110" class="mid small">mask</text>
-    <rect x="496" y="122" width="68" height="38" rx="3" class="mem"/>
-    <text x="530" y="138" class="mid small">composite</text><text x="530" y="152" class="mid small">depth</text>
-    <text x="169" y="184" class="mid small">0</text>
-    <text x="207" y="184" class="mid small">1</text>
-    <text x="245" y="184" class="mid small">2</text>
-    <text x="283" y="184" class="mid small">3</text>
-    <text x="321" y="184" class="mid small">4</text>
-    <text x="359" y="184" class="mid small">5</text>
-    <text x="397" y="184" class="mid small">6</text>
-    <text x="435" y="184" class="mid small">7</text>
-    <text x="473" y="184" class="mid small">8</text>
-    <text x="511" y="184" class="mid small">9</text>
-    <text x="549" y="184" class="mid small">10</text>
-    <text x="587" y="184" class="mid small">11</text>
-    <text x="20" y="200" class="small">0 Animate · 1 Skin · 2 Cull 1 · 3 Scene 1 · 4 Hi-Z · 5 Cull 2 · 6 Scene 2 · 7 Transparent · 8 Trail · 9 Background · 10 Present · 11 UI</text>
+    <text x="140" y="82" class="end small">7.9</text>
+    <text x="140" y="124" class="end small">15.8</text>
+    <text x="140" y="166" class="end small">23.7 MiB</text>
+    <rect x="259" y="38" width="237" height="80" rx="3" class="mem"/>
+    <text x="378" y="82" class="mid small">offscreen_rt color</text>
+    <rect x="504" y="38" width="62" height="38" rx="3" class="mem"/>
+    <text x="535" y="54" class="mid small">composite</text><text x="535" y="68" class="mid small">color 0</text>
+    <rect x="504" y="80" width="62" height="38" rx="3" class="mem"/>
+    <text x="535" y="96" class="mid small">composite</text><text x="535" y="110" class="mid small">mask</text>
+    <rect x="259" y="122" width="237" height="38" rx="3" class="mem"/>
+    <text x="378" y="145" class="mid small">offscreen_rt depth</text>
+    <rect x="504" y="122" width="62" height="38" rx="3" class="mem"/>
+    <text x="535" y="138" class="mid small">composite</text><text x="535" y="152" class="mid small">depth</text>
+    <text x="168" y="184" class="mid small">0</text>
+    <text x="203" y="184" class="mid small">1</text>
+    <text x="238" y="184" class="mid small">2</text>
+    <text x="273" y="184" class="mid small">3</text>
+    <text x="308" y="184" class="mid small">4</text>
+    <text x="343" y="184" class="mid small">5</text>
+    <text x="378" y="184" class="mid small">6</text>
+    <text x="413" y="184" class="mid small">7</text>
+    <text x="448" y="184" class="mid small">8</text>
+    <text x="483" y="184" class="mid small">9</text>
+    <text x="518" y="184" class="mid small">10</text>
+    <text x="553" y="184" class="mid small">11</text>
+    <text x="588" y="184" class="mid small">12</text>
+    <text x="20" y="200" class="small">0 Animate · 1 Skin · 2 Cull 1 · 3 Scene 1 · 4 Hi-Z · 5 Cull 2 · 6 Scene 2 · 7 Label Depth · 8 Transparent · 9 Trail · 10 Background ·</text>
+    <text x="20" y="216" class="small">11 Present · 12 UI</text>
 
     <rect x="614" y="38" width="140" height="80" rx="6" class="box"/>
     <text x="684" y="58" class="mid small title">trail_rt</text>
@@ -1024,10 +1026,9 @@ uint64_t pack(const Request *req, uint32_t count, uint64_t *offsets)
     <text x="684" y="92" class="mid small">color + depth, in</text>
     <text x="684" y="108" class="mid small">memory of its own</text>
 
-    <text x="20" y="224" class="mono small">Placed 2 transient render targets in 1 heap(s): 25.3 MiB instead of 42.2 MiB.</text>
-    <text x="20" y="246" class="small">At 1920 × 1080 each of the 5 textures asks for about 8.4 MiB (more than 7.9: the driver pads it). At most 3 are alive at once.</text>
+    <text x="20" y="238" class="small">1920 × 1080: the RGBA16F color is 15.8 MiB, each of the 4 other textures 7.9 MiB. One heap of 23.7 MiB instead of 47.5 MiB.</text>
   </svg>
-  <figcaption>The log line is from one desktop GPU; sizes and memory types differ per GPU. With all five sizes equal, the stable sort keeps the order of the requests, which gives this layout.</figcaption>
+  <figcaption>The sizes are width × height × bytes per pixel. A driver may pad them. The log has the sizes that the device asks for: <samp>Placed 2 transient render targets in 1 heap(s): ... MiB instead of ... MiB.</samp> The biggest texture is placed first, and the stable sort keeps the order of the four equal ones.</figcaption>
 </figure>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
@@ -1042,7 +1043,7 @@ uint64_t pack(const Request *req, uint32_t count, uint64_t *offsets)
   <tr><td>Asking</td><td>needs from the description</td><td><code>VulkanDevice::getTextureMemoryRequirements</code>, with <code>vkGetDeviceImageMemoryRequirements</code>.</td></tr>
   <tr><td>Packing</td><td>greedy, biggest first, lowest free aligned offset</td><td>The same (<code>rhi::packAliased</code>). Equal sizes keep their order (a stable sort).</td></tr>
   <tr><td>Memory types</td><td>same mask, or a shared type</td><td>Same kind: one heap per <code>MemoryRequirements::heapKind</code>, an opaque key the backend gives (on Vulkan the exact memory type bits; on Direct3D 12 0 with resource heap tier 2, and render targets apart from other textures with tier 1).</td></tr>
-  <tr><td>Heap</td><td>one allocation</td><td><code>VulkanDevice::createHeap</code>: one dedicated VMA allocation (<code>vmaAllocateMemory</code>), device-local preferred, with the largest alignment. Textures are placed with <code>vmaCreateAliasingImage2</code>.</td></tr>
+  <tr><td>Heap</td><td>one allocation</td><td><code>VulkanDevice::createHeap</code>: one dedicated VMA allocation (<code>vmaAllocateMemory</code>), device-local preferred, with the largest alignment. Textures are placed with <code>vmaCreateAliasingImage2</code>. WebGPU has no placed textures (<code>DeviceFacts::placedTextures</code>): there each target has memory of its own, and nothing is shared.</td></tr>
   <tr><td>When</td><td>once, or every frame</td><td>Once per compile that changes the lifetimes. A resize places a layout again if one of its targets is sized from the window (<code>RenderTargetDesc::swapchainScale</code>), or when <code>Renderer::resizeRenderTarget</code> gives one of its targets a new size; the textures keep their handles.</td></tr>
   <tr><td>First use</td><td>a full write</td><td>The first pass on a target draws it and clears it (<code>RenderGraph::assignAttachmentOps</code>). <code>compile</code> fails if a pass reads a transient target first: <samp>Pass '...' reads a transient render target that no pass before it draws.</samp></td></tr>
   <tr><td>Barrier</td><td>global, before the first use</td><td><code>RenderContext::aliasingBarrier</code>: one <code>VkMemoryBarrier2</code> before each pass where a transient target starts, one per pass even if two start there.</td></tr>
@@ -1072,7 +1073,7 @@ uint64_t pack(const Request *req, uint32_t count, uint64_t *offsets)
 
 <h3>Lifetime of the memory</h3>
 
-<p>The graph owns its transient targets. <code>RenderGraph::~RenderGraph</code> calls <code>RenderContext::destroyRenderTargets</code>, which waits for the GPU, destroys the textures, and frees a group's heaps once none of its targets is left. A <code>RenderGraph</code> is move-only, so two graphs never free the same targets. Placing a layout again first waits for the GPU to be idle, then builds the new heaps and textures, then frees the old heaps.</p>
+<p>The graph owns its transient targets. <code>RenderGraph::~RenderGraph</code> calls <code>RenderContext::destroyRenderTargets</code>, which waits for nothing: the textures go to the <a href="resource-lifetime.html">release queue</a>, and so do a group's heaps once none of its targets is left. They are freed when the GPU is done with the frames that may use them. A <code>RenderGraph</code> is move-only, so two graphs never free the same targets. Placing a layout again first waits for the GPU to be idle, then builds the new heaps and textures, then frees the old heaps.</p>
 
 <h3>Where it lives in code</h3>
 

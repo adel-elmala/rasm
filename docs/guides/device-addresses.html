@@ -523,7 +523,7 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 430" role="img" aria-label="The push constant holds scene, firstDraw and argument. scene points to one SceneData in the Scene Data Buffer of this frame slot, at slot address plus view index times 2816. SceneData holds 52 pointers; the twelve that culling and drawing follow are drawn: vertsPtr to the geometry vertex pool, drawInfoPtr to the visible draw buffer, instancesPtr and materialsPtr to this slot's tables, geometryPtr to the geometry table, allDrawsPtr to the draw info buffer, drawCountsPtr, cullSlotsPtr and groupCountsPtr into the visible draw buffer after the draws, cullStatsPtr, visibilityPtr and hizPtr. 40 more point at the vertex colors, the blend sort, the lights, the clusters, the Animate and Skin outputs, the meshlets, the labels, the points, the glyphs, the weighted range, the decals and WebGPU's draw slots.">
+  <svg viewBox="0 0 760 430" role="img" aria-label="The push constant holds scene, firstDraw and argument. scene points to one SceneData in the Scene Data Buffer of this frame slot, at slot address plus view index times 2816. SceneData holds 53 pointers; the twelve that culling and drawing follow are drawn: vertsPtr to the geometry vertex pool, drawInfoPtr to the visible draw buffer, instancesPtr and materialsPtr to this slot's tables, geometryPtr to the geometry table, allDrawsPtr to the draw info buffer, drawCountsPtr, cullSlotsPtr and groupCountsPtr into the visible draw buffer after the draws, cullStatsPtr, visibilityPtr and hizPtr. 41 more point at the vertex positions and colors, the blend sort, the lights, the clusters, the Animate and Skin outputs, the meshlets, the labels, the points, the glyphs, the weighted range, the decals, and the draw slots of WebGPU and Metal.">
     <rect x="20" y="160" width="150" height="76" rx="6" class="box"/>
     <text x="95" y="182" class="mid title">PushConstants</text>
     <text x="95" y="199" class="mid mono small">scene</text>
@@ -548,7 +548,7 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
     <text x="226" y="326" class="mono small">cullStatsPtr</text>
     <text x="226" y="348" class="mono small">visibilityPtr</text>
     <text x="226" y="370" class="mono small">hizPtr</text>
-    <text x="226" y="394" class="small t-faint">+ 40 more: colors, sort, lights,</text>
+    <text x="226" y="394" class="small t-faint">+ 41 more: colors, sort, lights,</text>
     <text x="226" y="410" class="small t-faint">animation, meshlets, points, ...</text>
 
     <line x1="340" y1="124" x2="508" y2="124" class="arrow" marker-end="url(#ah)"/>

@@ -641,7 +641,7 @@
 <ul>
   <li><b>A drawable entity joins.</b> <code>addEntityToScene</code> adds an entity that has its rows and textures, or an entity in the scene becomes drawable.</li>
   <li><b>An entity leaves.</b> It is removed from the scene or destroyed, or it starts to wait for a texture again.</li>
-  <li><b>A row changes its run.</b> Its cull mode, alpha mode or blend method changes.</li>
+  <li><b>A row changes its run.</b> Its cull mode, alpha mode or blend method changes. So does a material that becomes <a href="uber-shaders.html#plain">plain</a> or stops being it, which picks its run's shader.</li>
 </ul>
 <p>Only the scenes that hold the entity rebuild (its <code>scenes</code> bits, in <code>markDrawListsDirty</code>). A move by itself rebuilds nothing. On WebGPU, a material that gets other textures rebuilds the lists of all scenes, because a list there also says which textures its draws use.</p>
 

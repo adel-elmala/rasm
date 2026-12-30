@@ -707,7 +707,7 @@
     <text x="20" y="230" class="small">The shadow maps stay at 1 sample,</text>
     <text x="20" y="246" class="small">with discard for MASK.</text>
   </svg>
-  <figcaption>The shaded view's pipelines are made per sample count (<code>ShadedPipelines</code>, one set each for 1, 2, 4 and 8, its debug view pipelines included, and one more for a single-sample target with a motion color, <code>MOTION_VARIANT</code>), so views with and without MSAA can share a frame.</figcaption>
+  <figcaption>The shaded view's pipelines are made per sample count (<code>ShadedPipelines</code>, one set each for 1, 2, 4 and 8, its debug view pipelines included, one more for a single-sample target with a motion color, <code>MOTION_VARIANT</code>, and one per count for an <a href="tiled-export.html">export</a>, <code>EXPORT_VARIANTS</code>; a view with <a href="clipping-planes.html">clip planes</a> has the same sets again), so views with and without MSAA can share a frame.</figcaption>
 </figure>
 
 <h3>Where RASM follows this page, and where it differs</h3>

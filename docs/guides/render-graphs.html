@@ -889,14 +889,14 @@ if order has fewer passes than the graph: there is a cycle</code></pre>
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>RASM's render graph is a small one. It sorts passes with Kahn's algorithm, records the texture transitions and buffer barriers that their declarations need, picks each pass's load ops, and places transient render targets in shared memory. It does not cull passes. A pass added with <code>RenderGraph::addAsyncComputePass</code> runs on a compute queue when the engine has one (<a href="#rasm-queues">across queues</a>, below). The graph is <b>retained</b>: you add the passes once, and <code>RenderGraph::execute</code> runs them every frame. The scene is graph passes too: <code>Renderer::addScenePasses</code> adds them to any graph, and <code>Renderer::render</code> runs a graph that holds only them (<code>ViewGraph::render</code>).</p>
+<p>RASM's render graph is a small one. It sorts passes with Kahn's algorithm, records the texture transitions and buffer barriers that their declarations need, picks each pass's load ops, and places transient render targets in shared memory. It does not cull passes that nobody reads, but it leaves out a pass of the renderer that has nothing to do in this frame (<code>Pass::isNeeded</code>). A pass added with <code>RenderGraph::addAsyncComputePass</code> runs on a compute queue when the engine has one (<a href="#rasm-queues">across queues</a>, below). The graph is <b>retained</b>: you add the passes once, and <code>RenderGraph::execute</code> runs them every frame. The scene is graph passes too: <code>Renderer::addScenePasses</code> adds them to any graph, and <code>Renderer::render</code> runs a graph of its own: the scene passes, the shadows, the post effects and the UI (<code>ViewGraph::render</code>).</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="Example 01: the scene passes draw the scene into offscreen_rt. Trail reads it and last frame's copy of trail_rt, and draws this frame's copy. Background reads trail_rt and draws composite_rt. Present samples composite_rt and draws to the swapchain. offscreen_rt and composite_rt are transient and share memory. Example 04: Animate is a compute pass that writes Particle Positions, Draw reads them and draws to the swapchain, with a barrier before Animate and one before Draw.">
     <text x="15" y="22" class="title">examples/01_render_graph</text>
     <rect x="15" y="34" width="84" height="44" rx="6" class="gpu"/>
     <text x="57" y="53" class="mid title">scene</text>
-    <text x="57" y="69" class="mid small">5 passes</text>
+    <text x="57" y="69" class="mid small">9 passes</text>
     <line x1="99" y1="56" x2="112" y2="56" class="arrow" marker-end="url(#ah)"/>
     <rect x="114" y="40" width="92" height="32" rx="16" class="mem"/>
     <text x="160" y="60" class="mid small">offscreen_rt</text>
@@ -944,16 +944,15 @@ if order has fewer passes than the graph: there is a cycle</code></pre>
     <text x="690" y="202" class="mid small">swapchain</text>
     <text x="15" y="244" class="small t-hot">COMPUTE | GRAPHICS → COMPUTE before Animate (the previous frame's passes) · COMPUTE → GRAPHICS before Draw</text>
   </svg>
-  <figcaption>The two examples that build their own graph. In 01, <code>addScenePasses</code> adds the scene's five passes (next diagrams) into <code>offscreen_rt</code>. Every graphics pass declares its one target: <code>write(rt)</code> or <code>writeSwapchain()</code>.</figcaption>
+  <figcaption>The two examples that build their own graph. In 01, <code>addScenePasses</code> adds the scene's nine passes into <code>offscreen_rt</code>: <code>Animate</code>, <code>Skin</code>, <code>Cull 1</code>, <code>Scene 1</code>, <code>Hi-Z</code>, <code>Cull 2</code>, <code>Scene 2</code>, <code>Label Depth</code> and <code>Transparent</code>. One duck needs only <code>Cull 1</code> and <code>Scene 1</code>, so the frame leaves out the others. The example also adds the UI pass, not shown. Every graphics pass declares its one target: <code>write(rt)</code> or <code>writeSwapchain()</code>.</figcaption>
 </figure>
 
 <pre><code>rasm::RenderGraph graph = engine.createRenderGraph();
-const rasm::Format colorFormat = engine.getRenderContext().getSwapchainImageFormat();
 
 const rasm::RenderTargetHandle rtHandle = graph.createRenderTarget({
     .name = "offscreen_rt",
     .swapchainScale = 1.0f,
-    .colorFormats = {colorFormat},
+    .colorFormats = {rasm::SCENE_COLOR_FORMAT},
     .depthFormat = rasm::Format::D32_SFLOAT,
     .clearColor = glm::vec4(0.0f), // alpha 0 marks the background
 });
@@ -1011,7 +1010,7 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
     <text x="600" y="264" class="mid title">endFrame()</text>
     <text x="600" y="280" class="mid small">overlay, → PRESENT, submit batches</text>
   </svg>
-  <figcaption>Each pass records into the open batch of its queue (<code>Renderer::useQueue</code>): an async compute pass into the compute batch when there is a compute queue, every other pass into the graphics batch. Without a compute queue the frame is one command buffer (see <a href="frame-loop.html">the frame loop</a>). Each pass gets a <a href="gpu-timing.html">GPU timer</a> named after it; compute passes in a row with one <code>Pass::timerName</code> share one, as the 11 passes of <a href="bloom.html">bloom</a> share <code>Bloom</code>.</figcaption>
+  <figcaption>When a pass's turn comes, the graph first asks its <code>Pass::isNeeded</code>, if it has one: <code>false</code> leaves the pass out of this frame, with its barriers and its timer. The order, the load ops and the memory layout stay as compiled. RASM's own passes use it, for example <code>Skin</code> while no mesh is skinned. Each pass records into the open batch of its queue (<code>Renderer::useQueue</code>): an async compute pass into the compute batch when there is a compute queue, every other pass into the graphics batch. Without a compute queue the frame is one command buffer (see <a href="frame-loop.html">the frame loop</a>). Each pass gets a <a href="gpu-timing.html">GPU timer</a> named after it; compute passes in a row with one <code>Pass::timerName</code> share one, as the 11 passes of <a href="bloom.html">bloom</a> share <code>Bloom</code>.</figcaption>
 </figure>
 
 <h3>Barriers in RASM</h3>
@@ -1082,7 +1081,7 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
 
 <h3>The scene passes: one resource, written twice</h3>
 
-<p><code>addScenePasses</code> adds five passes that share resources: the visible-draw list is written by both culling passes, and the target's depth is drawn by both scene passes. The graph orders them by these rules, in the order the passes were added:</p>
+<p>Five of the passes that <code>addScenePasses</code> adds share these resources: the visible-draw list is written by both culling passes, and the target's depth is drawn by both scene passes. The graph orders them by these rules, in the order the passes were added:</p>
 
 <div class="table-wrap">
 <table>
@@ -1141,7 +1140,7 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
     <path d="M530,306 V318 H80 V308" class="arrow dashed" marker-end="url(#ah)"/>
     <text x="305" y="332" class="mid small">read by the next frame's Cull 1</text>
   </svg>
-  <figcaption>Each arrow is an edge of the sort. A read between two writes runs after the first and before the second, so <code>Scene 1</code> draws before <code>Cull 2</code> rewrites the list. <code>Hi-Z</code> samples the target's depth (<code>readDepth</code>), so the graph makes <code>Scene 1</code> store it, moves it to <code>SAMPLED</code>, and <code>Scene 2</code> loads it. C = <code>COMPUTE</code>, G = <code>GRAPHICS</code>. Without occlusion culling there are only <code>Cull</code> and <code>Scene</code>.</figcaption>
+  <figcaption>Each arrow is an edge of the sort. A read between two writes runs after the first and before the second, so <code>Scene 1</code> draws before <code>Cull 2</code> rewrites the list. <code>Hi-Z</code> samples the target's depth (<code>readDepth</code>), so the graph makes <code>Scene 1</code> store it, moves it to <code>SAMPLED</code>, and <code>Scene 2</code> loads it. C = <code>COMPUTE</code>, G = <code>GRAPHICS</code>. Without <code>occlusionCulling</code> there are only <code>Cull</code> and <code>Scene</code>. With it, a frame where a view has too few draws for it, or where it hid next to nothing lately, leaves out <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code>.</figcaption>
 </figure>
 
 <p>A scene view's buffers grow while the application runs. They grow in place (<code>RenderContext::resizeBuffer</code> keeps the handle), so what the passes declared stays valid. The visible draws and the Hi-Z have one buffer per frame slot, and the passes declare them with the array forms of <code>PassBuilder::read</code> and <code>PassBuilder::write</code> (<code>FrameBuffers</code>). A graph's declarations are fixed when the passes are added, so every slot's buffer orders the passes. But barriers and waits cover only the buffer of the slot being recorded: <code>Cull 1</code> does not wait for the previous frame's draws, which use the other slot. How the passes cull is in <a href="occlusion-culling.html#in-rasm">occlusion culling</a>.</p>
@@ -1228,13 +1227,13 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
   </div>
 </div>
 
-<p>A render target from <code>PassBuilder::createRenderTarget</code> without history and not <code>readable</code> is <b>transient</b>. Its handle exists at once; its textures are created after the compile, when the graph knows the order. <code>RenderGraph::transientLifetimes</code> finds the first and last position in the order of a pass that uses each one, and <code>RenderContext::placeTransientRenderTargets</code> asks the device for each texture's size and alignment and packs them with <code>rhi::packAliased</code>: biggest first, each at the lowest offset that no texture with an overlapping lifetime uses. Then it creates one heap per set of memory types and the textures inside it. In <code>examples/01_render_graph</code> that saves 40%: <samp>25.3 MiB instead of 42.2 MiB</samp> at 1920 × 1080. The algorithm step by step: <a href="memory-aliasing.html#in-rasm">Transient memory and aliasing</a>.</p>
+<p>A render target from <code>PassBuilder::createRenderTarget</code> without history and not <code>readable</code> is <b>transient</b>. Its handle exists at once; its textures are created after the compile, when the graph knows the order. <code>RenderGraph::transientLifetimes</code> finds the first and last position in the order of a pass that uses each one, and <code>RenderContext::placeTransientRenderTargets</code> asks the device for each texture's size and alignment and packs them with <code>rhi::packAliased</code>: biggest first, each at the lowest offset that no texture with an overlapping lifetime uses. Then it creates one heap per set of memory types and the textures inside it. In <code>examples/01_render_graph</code> that saves half: 23.7 MiB instead of 47.5 MiB at 1920 × 1080, before the padding that a driver adds. WebGPU cannot place textures in a heap (<code>DeviceFacts::placedTextures</code>), so there each target has memory of its own. The algorithm step by step: <a href="memory-aliasing.html#in-rasm">Transient memory and aliasing</a>.</p>
 
 <p>A transient's first use each frame is <code>beginPass</code>, which moves its attachments from <code>UNKNOWN</code>. That image barrier only orders writes to the same image, not the writes of the target that used the memory before. So <code>RenderGraph::execute</code> records <code>RenderContext::aliasingBarrier</code>, a global memory barrier, before the first pass of each transient target: the new writes wait for every attachment write and shader read before, last frame's included. And the first use must be a draw: <code>compile</code> fails when it is a read.</p>
 
 <div class="callout">
   <strong>When the layout changes, fails, and ends</strong>
-  <p>The layout is made again only when a compile changes the lifetimes. If a heap cannot be made, the frames draw no passes and the graph tries again each frame. The graph owns its transient targets and the history and readable targets it made: its destructor waits for the GPU and frees them with <code>RenderContext::destroyRenderTargets</code>.</p>
+  <p>The layout is made again only when a compile changes the lifetimes. If a heap cannot be made, the frames draw no passes and the graph tries again each frame. The graph owns its transient targets and the history and readable targets it made: its destructor gives them to <code>RenderContext::destroyRenderTargets</code>, which frees them once the GPU is done with the frames that may use them. Nothing waits.</p>
 </div>
 
 <p>A render target has up to <code>MAX_COLOR_ATTACHMENTS</code> color textures, which one pass draws together (<a href="multiple-render-targets.html">Multiple render targets</a>), and one depth texture. It has <b>one</b> set of attachments that every frame draws. That is safe with <a href="frames-in-flight.html">frames in flight</a>: on one queue, frame N+1's passes run after frame N's, and the first use in frame N+1 is a barrier that waits for frame N's reads. A use on the other queue waits for frame N's use instead, since the state carries over between frames.</p>
@@ -1256,14 +1255,14 @@ auto previous = ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(t
   <tr><td>Sort</td><td>Kahn's algorithm</td><td>Kahn's algorithm with a FIFO queue that starts in the order passes were added, so independent passes keep that order. A cycle logs <samp>Frame Graph contains a cycle!</samp> and the frames draw no passes.</td></tr>
   <tr><td>Inspect pass</td><td>–</td><td>The RASM window's Buffers section adds one compute pass for the resource it shows (<code>RenderGraph::inspectPass</code>); after the sort, <code>compile</code> moves it right after the last pass it depends on, so it copies the resource before a later pass writes it again. It is taken out again (<code>RenderGraph::removePass</code>) when nothing is picked. See <a href="inspecting-gpu-resources.html">Inspecting GPU resources</a>.</td></tr>
   <tr><td>Checks</td><td>–</td><td><code>compile</code> also fails for a pass that reads the render target it draws to (its color or its depth), for a compute pass that declares no write (of a buffer, a storage target or a texture), for a graphics pass that draws into a storage target, and for a graphics pass that does not write exactly one render target or the swapchain. An async compute pass writes no render target.</td></tr>
-  <tr><td>Pass culling</td><td>walk back from the outputs</td><td>None: every pass runs.</td></tr>
+  <tr><td>Pass culling</td><td>walk back from the outputs</td><td>None: the graph does not look for readers. But a pass of the renderer that has nothing to do is left out of the frame (<code>Pass::isNeeded</code>).</td></tr>
   <tr><td>Texture barriers</td><td>from each resource's state</td><td>The same idea, with a remembered state per texture. Only reads are declared; attachments are moved by <code>beginPass</code> and <code>endPass</code>.</td></tr>
   <tr><td>Buffer barriers</td><td>per resource</td><td>One global <code>memoryBarrier</code> per pass, from the declared buffers' last write and reads on the same queue. The state carries across frames.</td></tr>
   <tr><td>Transient memory, aliasing</td><td>one heap, lifetimes</td><td>The same, for render targets only, laid out again only when a compile changes the lifetimes, not every frame. A global barrier starts each target's first pass. One heap per set of memory types; greedy first fit, biggest first.</td></tr>
   <tr><td>Size</td><td>often relative to the screen</td><td><code>RenderTargetDesc::swapchainScale</code>; a resize rebuilds the target, or places its group again, with the device idle.</td></tr>
   <tr><td>Load and store</td><td>per pass</td><td>Per pass, but inferred: passes on one target run in add order, the first clears it, later ones load color and depth (unless the pass has <code>Pass::clearsOutput</code>, which RASM's shadow views set: <a href="multiple-views.html#in-rasm">shadows per view</a>), and the one before a load or a depth read stores its depth (<code>RenderGraph::assignAttachmentOps</code>). There is no way to ask for a load on the first pass, or for <samp>DONT_CARE</samp>.</td></tr>
   <tr><td>Async compute</td><td>a second queue, a semaphore on each edge between queues</td><td>Opt-in (<code>EngineConfig::asyncCompute</code>), and only for passes added with <code>addAsyncComputePass</code>. An edge between queues is a wait at the start of a batch. Resources are shared by both queues, with no ownership transfers. The loads' copies run on a third queue, outside the graph (<a href="transfer-queue.html">transfer queues</a>).</td></tr>
-  <tr><td>Everything in the graph</td><td>the whole frame</td><td>Almost: the scene's culling and draws are graph passes (<code>addScenePasses</code>), and <code>Renderer::render</code> runs a graph. Only <code>endFrame</code> records outside it: the empty <samp>Clear</samp> pass, the stats overlay and the barrier to <code>PRESENT</code>.</td></tr>
+  <tr><td>Everything in the graph</td><td>the whole frame</td><td>Almost: the scene's culling and draws are graph passes (<code>addScenePasses</code>), and <code>Renderer::render</code> runs a graph. Only <code>beginFrame</code> and <code>endFrame</code> record outside it: the first clears of history targets and the environment bakes before the passes; the empty <samp>Clear</samp> pass, the stats overlay, the copies for picks and readbacks and the barrier to <code>PRESENT</code> after them.</td></tr>
 </table>
 </div>
 
@@ -1281,7 +1280,7 @@ auto previous = ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(t
   <tr><td>Pass begin and end, frame end</td><td><code>Renderer::beginPass</code>, <code>Renderer::endPass</code>, <code>Renderer::endFrame</code> in <code>src/renderer/renderer.cpp</code></td></tr>
   <tr><td>Transient layout</td><td><code>RenderGraph::transientLifetimes</code> in <code>src/renderer/renderGraph.cpp</code>; <code>RenderContext::placeTransientRenderTargets</code>, <code>RenderContext::destroyRenderTargets</code>, <code>RenderContext::aliasingBarrier</code> in <code>src/rhi/renderContext.cpp</code>; <code>rhi::packAliased</code> in <code>src/rhi/memoryAliasing.cpp</code>; <code>VulkanDevice::createPlacedTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Render targets and history</td><td><code>RenderContext::createRenderTarget</code>, <code>RenderContext::getRenderTargetTexture</code>, <code>RenderContext::getPreviousRenderTargetTexture</code>, <code>RenderContext::getRenderTargetDepthTexture</code>, <code>RenderContext::clearNewHistory</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Debugging</td><td><code>RenderGraph::dump</code> in <code>src/renderer/renderGraph.cpp</code>: the passes in run order and a lifetime table. <kbd>F3</kbd> logs it for the graph of <code>Renderer::render</code> (<code>Renderer::pollEvents</code> sets <code>graphDumpRequested</code>, <code>Renderer::render</code> hands it to <code>ViewGraph::render</code>)</td></tr>
+  <tr><td>Debugging</td><td><code>RenderGraph::dump</code> in <code>src/renderer/renderGraph.cpp</code>: the passes in run order and a lifetime table. <kbd>F3</kbd> logs it for the next graph that runs (<code>Renderer::pollEvents</code> sets <code>graphDumpRequested</code>, <code>RenderGraph::execute</code> reads it). It lists every pass, also one that the frame left out</td></tr>
   <tr><td>Tests</td><td><code>tests/renderGraphTests.cpp</code> (sort, checks, buffer barriers, per-frame buffers, lifetimes, the dump), <code>tests/memoryAliasingTests.cpp</code>, <code>tests/textureStatesTests.cpp</code></td></tr>
   <tr><td>From C</td><td><code>rasm_render_graph_add_pass</code> and the <code>rasm_cmd_</code> functions in <code>src/c/cGraph.cpp</code>: a pass's resources as a list in place of the setup lambda, and a C callback in place of the execute lambda (<a href="../api/c-api.html#graph">C API</a>, <a href="stable-c-abi.html#callbacks">callbacks</a>)</td></tr>
   <tr><td>Examples</td><td><code>examples/01_render_graph/main.cpp</code>, <code>examples/04_compute/main.cpp</code>, <code>examples/20_views/main.cpp</code> (the graph of a list of views), <code>examples/33_c_render_graph/main.c</code> (a graph built from C)</td></tr>

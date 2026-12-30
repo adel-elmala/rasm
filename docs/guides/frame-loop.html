@@ -279,7 +279,7 @@
       <li><b>Label Depth, Transparent</b>: hide covered labels, then draw see-through things (<a href="transparency.html#in-rasm">transparency</a>).</li>
       <li><b>Tone Map</b>: turn the 16-bit float image into the colors of the swapchain image (<a href="tone-mapping.html#in-rasm">tone mapping</a>). With <code>EngineConfig::ui</code>, a <code>UI</code> pass draws over it.</li>
     </ul>
-    <p>A pass with nothing to do is still there, because the graph is fixed and the scene is not. Shadows, anti-aliasing and bloom add passes of their own. <a href="gpu-sync.html#in-rasm">GPU synchronization</a> draws every barrier of this frame.</p>
+    <p>The picture is a frame that needs every pass. The graph is fixed and the scene is not, so a pass with nothing to do is left out of the frame when its turn comes: <code>Animate</code> and <code>Skin</code> while nothing moves this way, <code>Transparent</code> while nothing is see-through, and <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code> in a view with too few draws for occlusion culling, or where it hid next to nothing lately. Shadows, anti-aliasing and bloom add passes of their own. <a href="gpu-sync.html#in-rasm">GPU synchronization</a> draws every barrier of this frame.</p>
   </div>
 
   <div class="step">
@@ -539,7 +539,7 @@
 </table>
 </div>
 
-<p>The slot remembers g + 2 and c + 2, and step 3 waits for both. If a command buffer cannot be made or begun, the whole frame is dropped, and no batch is submitted. How the graph finds the waits is in <a href="render-graphs.html#rasm-queues">render graphs</a>. Today the scene passes gain nothing from the second queue, so async compute is off by default (<b>P11</b>, <a href="async-compute.html#in-rasm">async compute</a>).</p>
+<p>The slot remembers g + 2 and c + 2, and step 3 waits for both. A frame that leaves occlusion culling out has only two batches, one per queue. If a command buffer cannot be made or begun, the whole frame is dropped, and no batch is submitted. How the graph finds the waits is in <a href="render-graphs.html#rasm-queues">render graphs</a>. Today the scene passes gain nothing from the second queue, so async compute is off by default (<b>P11</b>, <a href="async-compute.html#in-rasm">async compute</a>).</p>
 
 <h2 id="results"><span class="n">6</span>Skipped frames, failed frames and resize</h2>
 

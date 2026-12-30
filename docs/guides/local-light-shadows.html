@@ -670,7 +670,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 460" role="img" aria-label="The application creates a spot and a point light, calls addShadowPasses for each and passes the SceneShadows to addScenePasses. On the GPU, the spot light's passes, Spot Cull and Spot, draw one view into shadow_spot plus the light's index. The point light's passes, Face 0 Cull, Face 0 up to Face 5, draw six mirrored views into the six layers of shadow_cube plus the light's index. The Scene passes read both maps through readDepth. In fragMain, sampleShadow runs per light: sampleShadowMap for a spot light, sampleShadowCube with getCubeFace for a point light. Both move the lookup with offsetLookup and filter with four gathers and getPcfWeights. The result goes to PBRInfo shadows, which shadePBR multiplies into each light with the cone.">
+  <svg viewBox="0 0 760 460" role="img" aria-label="The application creates a spot and a point light, calls addShadowPasses for each and passes the SceneShadows to addScenePasses. On the GPU, the spot light's passes, Spot Cull and Spot, draw one view into shadow_spot plus the light's index. The point light's passes, Cube Cull and Face 0 up to Face 5, draw six mirrored views into the six layers of shadow_cube plus the light's index. The Scene passes read both maps through readDepth. In fragMain, sampleShadow runs per light: sampleShadowMap for a spot light, sampleShadowCube with getCubeFace for a point light. Both move the lookup with offsetLookup and filter with four gathers and getPcfWeights. shadePBR multiplies the result into the light with the cone.">
     <text x="20" y="22" class="title t-cpu">application · once, when building the graph</text>
     <rect x="20" y="32" width="230" height="66" rx="6" class="cpu"/>
     <text x="135" y="52" class="mid mono">createLight(SPOT, ...,</text>
@@ -700,7 +700,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
     <text x="360" y="200" class="mid small">size × size</text>
 
     <rect x="20" y="226" width="210" height="84" rx="6" class="gpu"/>
-    <text x="125" y="248" class="mid mono">Cube i Face 0 Cull,</text>
+    <text x="125" y="248" class="mid mono">Cube i Cull,</text>
     <text x="125" y="264" class="mid mono">Cube i Face 0, … Face 5</text>
     <text x="125" y="282" class="mid small">six mirrored views</text>
     <text x="125" y="298" class="mid small">frustum culling only</text>
@@ -742,7 +742,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
     <text x="470" y="414" class="mid small">getPcfWeights</text>
     <line x1="560" y1="402" x2="578" y2="402" class="arrow" marker-end="url(#ah)"/>
     <rect x="580" y="380" width="160" height="44" rx="22" class="shader"/>
-    <text x="660" y="398" class="mid small">shadows[i] → shadePBR:</text>
+    <text x="660" y="398" class="mid small">shadePBR:</text>
     <text x="660" y="414" class="mid small">light × cone² × shadow</text>
   </svg>
   <figcaption>The spot light's passes are <samp>Spot 2 Cull</samp> and <samp>Spot 2</samp> for light 2: the passes, like the targets, name the light, so two spot or point lights can be told apart. A cube has one culling pass for its six faces, <samp>Cube 3 Cull</samp>, and a draw pass per face, <samp>Cube 3 Face 0</samp> up to face 5. Every map is only frustum culled: finding its hidden objects would <a href="occlusion-culling.html#other-views">cost more than drawing them</a>. The render graph clears each face in its first pass. The barrier of a cube covers all six layers, so only the cube's first pass of the frame may drop its old contents (<code>AttachmentOps::firstWrite</code>); the later face passes keep the faces already drawn.</figcaption>
@@ -753,7 +753,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Cone</td><td>glTF's inner and outer angles, cone²</td><td>The same. <code>setSpotCone</code> computes <code>spotScale</code> and <code>spotOffset</code> on the CPU every frame; <code>shadePBR</code> multiplies the light by cone², after the inverse square and the range window.</td></tr>
+  <tr><td>Cone</td><td>glTF's inner and outer angles, cone²</td><td>The same. <code>setSpotCone</code> computes <code>spotScale</code> and <code>spotOffset</code> on the CPU when the light is created or updated; <code>shadePBR</code> multiplies the light by cone², after the inverse square and the range window.</td></tr>
   <tr><td>Spot map</td><td>one perspective map, fov 2 × outer</td><td>One depth-only render target <samp>shadow_spot_&lt;light index&gt;</samp>, <code>ShadowDesc::size</code> squared. <code>getSpotShadowView</code> (a world-space <code>glm::dmat4</code>, from the light's double position; each view moves it into its render space) and <code>getSpotShadowProjection</code> build its matrices; the field of view is clamped to at most 160° (<code>MAX_SPOT_HALF_ANGLE</code>), so light more than 80° off the axis is not shadowed.</td></tr>
   <tr><td>Near plane</td><td>small, behind every caster</td><td>distance / 200 (<code>NEAR_PART</code>), with reversed-Z, like every RASM projection.</td></tr>
   <tr><td>Cube</td><td>6 faces in the API's order</td><td>One cube render target <samp>shadow_cube_&lt;light index&gt;</samp>, made with <code>RenderTargetDesc::cube</code>. Its depth texture has <code>TextureDesc::cube</code>: <code>CUBE_FACES</code> (6) layers, a cube view for sampling and one 2D view per face for drawing. Each face's pass draws one face with <code>PassBuilder::write</code>(target, face).</td></tr>
@@ -777,7 +777,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
   <tr><td>Cube targets and textures</td><td><code>CUBE_FACES</code>, <code>TextureDesc</code>, <code>RenderTargetDesc</code>, <code>AttachmentOps</code> in <code>include/rasm/render/resource.h</code>; the image and its views in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Drawing one face, keeping the others</td><td><code>PassBuilder::write</code> in <code>include/rasm/render/renderGraph.h</code>; <code>RenderGraph::assignAttachmentOps</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
   <tr><td>GPU fields</td><td><code>gfx::ShadowMap</code>, <code>gfx::Light</code>, <code>SceneData::shadowMaps</code> in <code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
-  <tr><td>The lookup</td><td><code>sampleShadow</code>, <code>sampleShadowMap</code>, <code>sampleShadowCube</code>, <code>offsetLookup</code>, <code>getPcfWeights</code> in <code>shaders/lib/shadow.slang</code>; <code>getCubeFace</code> and the cube tables in <code>shaders/lib/cubeMap.slang</code>, which the environment bake shares; <code>gCubeTextures</code> and <code>fragMain</code> in <code>shaders/passes/rasm.slang</code></td></tr>
+  <tr><td>The lookup</td><td><code>sampleShadow</code>, <code>sampleShadowMap</code>, <code>sampleShadowCube</code>, <code>offsetLookup</code>, <code>getPcfWeights</code> in <code>shaders/lib/shadow.slang</code>; <code>getCubeFace</code> and the cube tables in <code>shaders/lib/cubeMap.slang</code>, which the environment bake shares; <code>gCubeTextures</code>, <code>getCubeTexture</code> in <code>shaders/lib/gpuPtr.slang</code></td></tr>
   <tr><td>The cone, applying the shadow</td><td><code>shadeLight</code> and <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code></td></tr>
   <tr><td>Tests</td><td><code>tests/localShadowsTests.cpp</code></td></tr>
   <tr><td>An example</td><td><code>examples/07_lights/main.cpp</code></td></tr>

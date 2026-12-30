@@ -650,7 +650,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
 </div>
 <h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
-<p>RASM uses vertex pulling for every graphics pipeline: no pipeline has a vertex input layout. All meshes live in one <b>geometry pool</b>: one vertex buffer, one index buffer, one color buffer for the meshes with vertex colors, one skin buffer for the skinned meshes' joints and weights, one morph buffer for the morph targets' deltas, and one table of sub-mesh rows, sized by <code>EngineConfig</code>. They are created at startup, but for the color, skin and morph buffers, which are made with the first mesh that needs them.</p>
+<p>RASM uses vertex pulling for every graphics pipeline: no pipeline has a vertex input layout. All meshes live in one <b>geometry pool</b>: one vertex buffer, one buffer with a copy of the positions alone, one index buffer, one color buffer for the meshes with vertex colors, one skin buffer for the skinned meshes' joints and weights, one morph buffer for the morph targets' deltas, and one table of sub-mesh rows, sized by <code>EngineConfig</code>. They are created at startup, but for the color, skin and morph buffers, which are made with the first mesh that needs them.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 604" role="img" aria-label="GeometryPool holds five buffers and a table. The vertex pool holds Vertex records of 64 bytes, read by vertMain through SceneData's vertsPtr. The index pool holds 32-bit indices: each sub-mesh's LOD 0 indices, then its coarser LODs. It is bound once with bindIndexBuffer. The color pool holds packed vertex colors of the sub-meshes that have them. The skin pool holds a skinned vertex's 4 joints and 4 weights, 16 bytes, which the Skin pass reads. The morph pool holds a 24-byte MorphDelta per vertex and morph target, target by target, which the Skin pass reads too. The geometry table holds one GeometryData row of 200 bytes per sub-mesh: vertexOffset, bounding sphere, lodCount, 8 LOD ranges with their meshlet ranges, colorOffset, skinOffset, morphOffset and morphTargetCount. vertMain reads vertsPtr at SV_VertexID plus the draw's vertexOffset, or a skinned or morphed sub-mesh's posed vertex.">
@@ -721,7 +721,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
     <text x="380" y="573" class="mid mono small">color: colorsPtr[colorOffset + input.vertexID], or white for -1</text>
     <text x="380" y="588" class="mid small">SV_VertexID is the raw index value here, so the shader adds the draw's offsets back</text>
   </svg>
-  <figcaption>Sizes are the <code>EngineConfig</code> defaults. The pool never frees anything: each upload appends after the last one.</figcaption>
+  <figcaption>Sizes are the <code>EngineConfig</code> defaults. A destroyed mesh gives its ranges back, and the next mesh that fits takes them.</figcaption>
 </figure>
 
 <h3 id="optional-streams">One cache line per vertex, and optional streams</h3>
@@ -763,13 +763,13 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Vertex input layout</td><td>empty</td><td>Empty for every graphics pipeline (<code>VulkanDevice::createGraphicsPipeline</code>). Core Vulkan, so it also runs where dynamic vertex input is missing, such as MoltenVK.</td></tr>
   <tr><td>How the shader reaches the buffer</td><td>a descriptor or an address</td><td>A raw address: <code>SceneData::vertsPtr</code>, a <code>GpuPtr</code> to <code>VertexFull</code> (a pointer on Vulkan, see <a href="portable-gpu-references.html">portable GPU references</a>). No descriptor. See <a href="device-addresses.html#in-rasm">buffer device addresses</a>.</td></tr>
-  <tr><td>The vertex index</td><td>depends on the API and language</td><td>Slang lowers <code>SV_VertexID</code> to <code>VertexIndex</code> − <code>BaseVertex</code>, as in Direct3D. So <code>vertMain</code> gets the local index and adds the draw's <code>vertexOffset</code> itself. The hardware adds the offset, Slang removes it, the shader adds it back.</td></tr>
+  <tr><td>The vertex index</td><td>depends on the API and language</td><td>Slang lowers <code>SV_VertexID</code> to <code>VertexIndex</code> − <code>BaseVertex</code>, as in Direct3D. So <code>vertMain</code> gets the local index and adds the draw's <code>vertexOffset</code> itself. The hardware adds the offset, Slang removes it, the shader adds it back. On WebGPU and Metal the built-in keeps the offset, and <code>getIndexValue</code> removes it.</td></tr>
   <tr><td>Index buffer</td><td>kept</td><td>Kept. One index buffer for all meshes, bound once per scene pass (<code>Renderer::drawSceneView</code>) with <code>bindIndexBuffer</code>, format <code>U32_UINT</code>. The UI pass pulls too, from buffers of its own: Dear ImGui's 20-byte vertices through <code>UiPushConstants::vertices</code>, with <code>U16_UINT</code> indices (<code>shaders/passes/ui.slang</code>).</td></tr>
   <tr><td>Indices</td><td>local + <var>vertexOffset</var></td><td>Local to the sub-mesh. <code>vertexOffset</code> = <code>firstVertex</code>, set in <code>rebuildDrawList</code>. Always 32-bit, even for small meshes.</td></tr>
   <tr><td>Sub-allocation</td><td>bump, free list, buddy…</td><td>A free list per stream: <code>GeometryPool::allocate</code> takes the first free range that fits (<code>RangeAllocator</code>), <code>destroyMesh</code> gives the ranges back after the frames in flight (<a href="resource-lifetime.html">deferred destruction</a>). A mesh that does not fit is not uploaded, and the error names the largest free ranges.</td></tr>
   <tr><td>Layout</td><td>interleaved or streams</td><td>One interleaved 64-byte struct: <code>pos</code>, <code>normal</code>, <code>uv</code>[3], <code>tangent</code>. The same bytes as the public <code>Vertex</code>, checked by <code>static_assert</code>s. Vertex colors, skin joints and weights, and morph target deltas are optional streams next to it (above). The positions are also kept alone, 12 bytes each: a shadow map's vertex shader needs nothing else, and reading them from the 64-byte vertices would load five times the memory.</td></tr>
   <tr><td>Compression</td><td>16-bit, octahedral…</td><td>None on the GPU. Full 32-bit floats, and all 3 UV sets are always stored (unused ones are zero). A quantized glTF (<code>KHR_mesh_quantization</code>: positions, normals, tangents and UVs in 8- or 16-bit integers) is decoded to floats on import; the node transform and the texture transform undo the quantization's scale, as the extension intends.</td></tr>
-  <tr><td>Index and vertex order</td><td>optimize both</td><td>Only the coarser LODs go through <code>meshopt_optimizeVertexCache</code>. LOD 0 keeps the order of the import. No vertex fetch reordering.</td></tr>
+  <tr><td>Index and vertex order</td><td>optimize both</td><td>The coarser LODs go through <code>meshopt_optimizeVertexCache</code>. In a sub-mesh with <a href="meshlets.html#in-rasm">meshlets</a>, the indices of every LOD are then put in meshlet order. Without meshlets, LOD 0 keeps the order of the import. No vertex fetch reordering.</td></tr>
   <tr><td>LODs</td><td>—</td><td>All LODs of a sub-mesh share its vertices and cost only their indices, placed right after LOD 0's. Culling writes the chosen LOD's range into the draw. See <a href="mesh-simplification.html#in-rasm">mesh simplification</a> and <a href="lod-selection.html#in-rasm">LOD selection</a>.</td></tr>
   <tr><td>Upload</td><td>—</td><td>Once, when the mesh finishes loading, with <code>fillBuffer</code> at the range's offset. The CPU copy is dropped afterwards (<code>P6</code>). See <a href="gpu-memory.html#in-rasm">GPU memory and uploads</a>.</td></tr>
 </table>
@@ -810,7 +810,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
   <strong>Not done yet</strong>
   <ul>
     <li>A pool fragments, and nothing moves live ranges to close the holes.</li>
-    <li>No vertex compression and no position-only stream.</li>
+    <li>No vertex compression.</li>
   </ul>
 </div>
 

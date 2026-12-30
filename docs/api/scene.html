@@ -500,7 +500,7 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
 <div class="api" id="getMeshByteSize">
   <pre class="sig">MeshSize getMeshByteSize(const MeshHandle&amp; handle) const;</pre>
   <div class="body">
-    <p>The bytes the mesh uses in the geometry pool: vertices × 64, plus 4 per vertex color, and indices × 4, LOD indices included, over all sub-meshes. While the mesh loads it returns zeros. Invalid handle: logs an error and returns zeros.</p>
+    <p>The bytes the mesh uses in the geometry pool: vertices × 64, plus 4 per vertex color, 16 per skinned vertex and 24 per morph delta, and indices × 4, LOD indices included, over all sub-meshes. While the mesh loads it returns zeros. Invalid handle: logs an error and returns zeros.</p>
   </div>
 </div>
 
@@ -569,6 +569,7 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
     std::vector&lt;SubMesh&gt;       subMeshes;
     std::vector&lt;AnimationClip&gt; animations;
     std::vector&lt;std::string&gt;   morphTargetNames;
+    std::vector&lt;std::string&gt;   animationNodeNames;
     std::vector&lt;MaterialHandle&gt; ownedMaterials;
     std::vector&lt;TextureHandle&gt;  ownedTextures;
     std::vector&lt;MeshLabel&gt;      labels;
@@ -577,7 +578,7 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
     uint32_t                   glyphChunks = 0;
     uint32_t                   users = 0;
 };</pre>
-  <div class="body"><p>A mesh: its load state, its sub-meshes, its clips (<a href="#getAnimations"><code>getAnimations</code></a>) and the name of each morph weight of its entities (<a href="#getMorphTargetNames"><code>getMorphTargetNames</code></a>). <code>ownedMaterials</code> and <code>ownedTextures</code> are what its glTF import made, which <a href="#destroyMesh"><code>destroyMesh</code></a> destroys with it; <code>users</code> counts the entities made with it, so destroying a mesh no entity uses searches nothing. <code>labels</code> are a vector mesh's (<a href="#addVectorLabels"><code>addVectorLabels</code></a>); <code>pointOrder</code> is a point cloud chunk's: for each point in drawn order, its index in the <a href="#PointCloudChunkDesc"><code>PointCloudChunkDesc</code></a> (2 B a point), which picks report. <code>glyphShape</code> is a glyph chunk's shape (<a href="#GlyphChunkDesc"><code>GlyphChunkDesc::shape</code></a>), and <code>glyphChunks</code> counts the chunks that name this mesh as theirs: destroying a shape stops their entities from drawing.</p></div>
+  <div class="body"><p>A mesh: its load state, its sub-meshes, its clips (<a href="#getAnimations"><code>getAnimations</code></a>) and the name of each morph weight of its entities (<a href="#getMorphTargetNames"><code>getMorphTargetNames</code></a>). <code>animationNodeNames</code> has one name per node a clip can move (<a href="#findAnimationNode"><code>findAnimationNode</code></a>). <code>ownedMaterials</code> and <code>ownedTextures</code> are what its glTF import made, which <a href="#destroyMesh"><code>destroyMesh</code></a> destroys with it; <code>users</code> counts the entities made with it, so destroying a mesh no entity uses searches nothing. <code>labels</code> are a vector mesh's (<a href="#addVectorLabels"><code>addVectorLabels</code></a>); <code>pointOrder</code> is a point cloud chunk's: for each point in drawn order, its index in the <a href="#PointCloudChunkDesc"><code>PointCloudChunkDesc</code></a> (2 B a point), which picks report. <code>glyphShape</code> is a glyph chunk's shape (<a href="#GlyphChunkDesc"><code>GlyphChunkDesc::shape</code></a>), and <code>glyphChunks</code> counts the chunks that name this mesh as theirs: destroying a shape stops their entities from drawing.</p></div>
 </div>
 
 <div class="api" id="MeshState">
@@ -611,9 +612,9 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
     uint32_t  pointCount       = 0;
     uint32_t  glyphCount       = 0;
     uint32_t  geometryIndex    = 0;
+    bool      allocated        = false;
     glm::vec3 boundsCenter     = glm::vec3(0.0f);
     float     boundsRadius     = 0.0f;
-    bool      allocated        = false;
 };</pre>
   <div class="body">
     <p>Where a sub-mesh sits in the geometry pool, its row in the geometry table (<code>geometryIndex</code>), and its bounding sphere in mesh space, which frustum and occlusion culling test. <code>allocated</code> is true while it holds ranges of the pool, which <a href="#destroyMesh"><code>destroyMesh</code></a> gives back.</p>
@@ -1909,7 +1910,7 @@ engine.setSceneEnvironment(scene, {});</code></pre>
 <div class="api" id="destroyEnvironment">
   <pre class="sig">void destroyEnvironment(EnvironmentHandle environment);</pre>
   <div class="body">
-    <p>Destroys the environment. Scenes that use it have none from the next frame on (a small constant ambient). Its image, its three cubes (about 17 MiB for a 2k image) and their four bindless slots are freed once the GPU is done with them. A load or a bake that has not finished is dropped.</p>
+    <p>Destroys the environment. Scenes that use it have none from the next frame on (a small constant ambient). Its image, its three cubes (about 20 MiB for a 2k image) and their four bindless slots are freed once the GPU is done with them. A load or a bake that has not finished is dropped.</p>
   </div>
 </div>
 
@@ -1978,7 +1979,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
   <tr><td><samp>animationTime</samp></td><td>the animation clock at the save (<a href="#getAnimationTime"><code>getAnimationTime</code></a>)</td></tr>
   <tr><td><samp>environment</samp></td><td>the <samp>.hdr</samp> path and the <a href="#SceneEnvironment"><code>SceneEnvironment</code></a> values</td></tr>
   <tr><td><samp>meshes</samp>, <samp>textures</samp></td><td>a path each (a texture with its <code>Format</code>), listed once; entities and materials hold their index</td></tr>
-  <tr><td><samp>materials</samp></td><td><code>PBR</code> and <code>UNLIT</code> materials whole: albedo, metallic, roughness, normal scale, occlusion, emissive, double sided, alpha and blend modes, and per texture slot its texture index, texture coordinate and transform</td></tr>
+  <tr><td><samp>materials</samp></td><td><code>PBR</code> and <code>UNLIT</code> materials whole: albedo, metallic, roughness, normal scale, occlusion, emissive, double sided, alpha and blend modes, clipped, and per texture slot its texture index, texture coordinate and transform</td></tr>
   <tr><td><samp>entities</samp></td><td>name, mesh, material, position (doubles), rotation <samp>[x, y, z, w]</samp>, scale, the tracks (each <a href="#AnimationPlay"><code>AnimationPlay</code></a> with its clip's name and its fade) and the layers (with their mask node's name), morph weights</td></tr>
   <tr><td><samp>cameras</samp>, <samp>lights</samp></td><td>projection, transform, controller, exposure, bloom, grid and clip planes; every field of <a href="#Light"><code>Light</code></a></td></tr>
 </table>

@@ -499,7 +499,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Link or load</td><td>Load, with volk (vcpkg port <samp>volk</samp>). No executable imports <samp>vulkan-1.dll</samp> or <samp>libvulkan</samp>; CI checks the executables and DLLs of the tests and the examples with <samp>llvm-objdump</samp> and <samp>otool</samp>.</td></tr>
+  <tr><td>Link or load</td><td>Load, with volk (vcpkg port <samp>volk</samp>). No executable imports <samp>vulkan-1.dll</samp> or <samp>libvulkan</samp>; CI checks the executables and DLLs of the tests and the examples with <samp>llvm-objdump</samp>, <samp>readelf</samp> and <samp>otool</samp>.</td></tr>
   <tr><td>Which loader</td><td><code>volkInitialize</code>, with a window or headless; on macOS it tries <samp>/usr/local/lib/libvulkan.dylib</samp> too. The surface comes from the window's <code>NativeWindow</code> through that loader (<code>createVulkanSurface</code>), so no windowing library opens a second copy.</td></tr>
   <tr><td>Versions</td><td>The loader must be 1.3 or newer and the GPU 1.4. Each check logs the version it found. A 1.3 loader runs RASM, as the image tests show on CI's runner.</td></tr>
   <tr><td>Global and instance functions</td><td>volk's globals, one set per process, loaded with <code>volkLoadInstanceOnly</code>. They are trampolines, so a second instance does not break them.</td></tr>

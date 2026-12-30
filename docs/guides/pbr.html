@@ -1156,7 +1156,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
 
 <h2 id="in-rasm"><span class="n">14</span>In RASM</h2>
 
-<p>RASM shades every non-unlit material with one function, <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code>. The uber shader's <code>fragMain</code> (in <code>shaders/passes/rasm.slang</code>) fills a <code>PBRInfo</code> with the fragment's position, normal, tangent, UVs, the scene's lights and the material row, and calls it. The BRDF is the textbook one from sections 4 to 8, in the form Filament uses.</p>
+<p>RASM shades every lit material with one function, <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code>. The uber shader's <code>fragMain</code> (in <code>shaders/passes/rasm.slang</code>) fills a <code>PBRInfo</code> with the fragment's position, normal, tangent, UVs, the scene's lights and the material row, and calls it. The BRDF is the textbook one from sections 4 to 8, in the form Filament uses.</p>
 
 <div class="legend">
   <span><i class="mem"></i>GPU tables</span>
@@ -1227,7 +1227,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
   <tr><td>Decals</td><td>—</td><td>In a view whose scene has decals, the opaque and MASK pipelines (<code>RASM_DECALS</code>) paint the base color, roughness, metallic, occlusion and normal with the pixel's decals after step 2, so step 3 and the lights see the painted surface (<a href="decals.html#in-rasm">Decals</a>).</td></tr>
   <tr><td>Emission</td><td>added as it is</td><td><code>emissiveFactor</code> × <code>EMISSIVE_STRENGTH</code> (glTF <samp>KHR_materials_emissive_strength</samp>, multiplied in when the row is written) × the emissive texture, added after the lights.</td></tr>
   <tr><td>Tone mapping</td><td>a separate step on the HDR image</td><td>The same: <code>shadePBR</code> writes unbounded light into a <code>SCENE_COLOR_FORMAT</code> target, and the <code>Tone Map</code> pass applies the camera's <code>exposure</code> and AgX.</td></tr>
-  <tr><td>Texture reads</td><td>one plain sample each</td><td>Every material texture goes through <code>sampleMaterial</code>, which adds <code>SceneData::textureLodBias</code> to the mip level: −1 in a view that TAA jitters, so the textures stay sharp after the frames are blended (<a href="taa.html">TAA</a>), 0 otherwise. A pipeline with <code>RASM_DEBUG_VIEW</code> skips <code>shadePBR</code> and shows a value of the fragment instead (<a href="debug-views.html">Debug views</a>).</td></tr>
+  <tr><td>Texture reads</td><td>one plain sample each</td><td>Every material texture goes through <code>sampleMaterial</code>, which adds <code>SceneData::textureLodBias</code> to the mip level: −1 in a view that TAA jitters, so the textures stay sharp after the frames are blended (<a href="taa.html">TAA</a>), and in an <a href="tiled-export.html">export</a> with several samples, 0 otherwise. A pipeline with <code>RASM_DEBUG_VIEW</code> skips <code>shadePBR</code> and shows a value of the fragment instead (<a href="debug-views.html">Debug views</a>).</td></tr>
   <tr><td>Shadows</td><td>needed for real direct light</td><td>Up to <code>MAX_VIEW_SHADOWS</code> lights per view have a shadow, each named by <code>ShadowDesc::light</code> (<a href="shadow-mapping.html#in-rasm">Shadow mapping</a>, <a href="cascaded-shadows.html">Cascaded shadow maps</a>). Every other light reaches every surface that faces it.</td></tr>
 </table>
 </div>
@@ -1260,7 +1260,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
   <tr><td>GPU light and material structs</td><td><code>Light</code>, <code>LightType</code>, <code>Material</code>, <code>MaterialData</code> in <code>shaders/lib/core.slang</code> and <code>src/renderer/uberMaterialTypes.h</code></td></tr>
   <tr><td>Public light type</td><td><code>Light</code>, <code>LightType</code>, <code>MAX_CLUSTER_LIGHTS</code> in <code>include/rasm/light.h</code>; <code>Renderer::createLight</code> and <code>updateLight</code> in <code>src/scene/light.cpp</code></td></tr>
   <tr><td>Lights into the light table and the scene data</td><td><code>writeLightRow</code> and <code>writeSceneLights</code> in <code>src/renderer/lightClusters.cpp</code></td></tr>
-  <tr><td>Material factors and defaults</td><td><code>Renderer::createMaterial</code> and <code>loadMaterial</code> in <code>src/assets/material.cpp</code></td></tr>
+  <tr><td>Material factors and defaults</td><td><code>Renderer::createMaterial</code> in <code>src/assets/material.cpp</code>, <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/materialImport.cpp</code></td></tr>
 </table>
 </div>
 
@@ -1268,7 +1268,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
   <strong>Keep these true</strong>
   <ul>
     <li><code>Light</code>, <code>Material</code> and <code>SceneData</code> are CPU↔GPU structs: a change to them follows <a href="struct-layout.html#in-rasm">the struct layout rules</a>, on both sides.</li>
-    <li>Color and emissive textures are <code>R8G8B8A8_SRGB</code>; metallic-roughness, normal and occlusion textures are <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image. The shader expects linear values from all of them.</li>
+    <li>Color and emissive textures are <code>R8G8B8A8_SRGB</code>; metallic-roughness, normal and occlusion textures are <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image. A KTX2 file gets an sRGB or a UNORM format by the same rule. The shader expects linear values from all of them.</li>
     <li><code>shadePBR</code> outputs linear color with no upper limit. Do not tone map or apply the sRGB curve in the shader: the tone-map pass and the swapchain do.</li>
     <li>A light's <code>direction</code> points from the light toward the surface; for a spot light it is the cone's axis.</li>
   </ul>

@@ -824,8 +824,8 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
     <line x1="700" y1="94" x2="700" y2="126" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <text x="250" y="116" class="title t-gpu">GPU · every frame, in graph order</text>
     <rect x="20"  y="128" width="200" height="66" rx="6" class="gpu"/>
-    <text x="120" y="150" class="mid mono">Cascade 0 … 3:</text>
-    <text x="120" y="166" class="mid mono small">Cull, draw (shadow.slang)</text>
+    <text x="120" y="150" class="mid mono">Cascades Cull,</text>
+    <text x="120" y="166" class="mid mono small">Cascade 0 … 3</text>
     <text x="120" y="183" class="mid small">one view per cascade</text>
     <line x1="220" y1="161" x2="268" y2="161" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="270" y="128" width="150" height="66" rx="6" class="mem"/>
@@ -864,7 +864,7 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
     <text x="20" y="350" class="small">Both offsets use the texel size 2 · w / (|row 0 of the matrix| · size); w is 1 in a cascade's orthographic box.</text>
     <text x="20" y="370" class="small">The graph stores each cascade's depth after its passes and moves it to SAMPLED before the Scene passes.</text>
   </svg>
-  <figcaption>Each cascade is a normal scene view, culled on the GPU with the cascade's box and by <a href="cascaded-shadows.html#casters">whose shadow can reach its slice</a>. There is no occlusion culling in a shadow map: it would <a href="occlusion-culling.html#other-views">cost more than it saves</a>. Pass names start with <code>Cascade</code> and the cascade's number, so the GPU timers and the graph dump tell the views apart. A cascade's view picks each caster's LOD from the shaded view's camera and size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
+  <figcaption>Each cascade is a normal scene view, culled on the GPU with the cascade's box and by <a href="cascaded-shadows.html#casters">whose shadow can reach its slice</a>. There is no occlusion culling in a shadow map: it would <a href="occlusion-culling.html#other-views">cost more than it saves</a>. One pass, <samp>Cascades Cull</samp>, culls all cascades, and each has its own draw pass, <samp>Cascade 0</samp> and so on, so the GPU timers and the graph dump tell the maps apart. A cascade's view picks each caster's LOD from the shaded view's camera and size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>
@@ -876,7 +876,7 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
   <tr><td>Acne</td><td><code>offsetLookup</code> moves the lookup 1 to 3 texels along the normal (more where the light grazes) and 1 texel toward the light. There is no rasterizer depth bias.</td></tr>
   <tr><td>Soft edges</td><td>The 3x3 PCF with bilinear weights of section 6, read as four 2x2 <code>Gather</code>s. No comparison sampler.</td></tr>
   <tr><td>The light's box</td><td><code>fitShadowCascade</code> fits it to a slice of the camera's view every frame, in whole texels (<a href="cascaded-shadows.html">Cascaded shadow maps</a>).</td></tr>
-  <tr><td>What casts</td><td>The same draws as the main view, with an empty <code>fragMain</code>, so animated meshes cast the shadow of this frame's pose. Cut-out and see-through draws use <code>vertMask</code> and <code>fragMask</code> (<a href="transparency.html#shadows">transparency</a>).</td></tr>
+  <tr><td>What casts</td><td>The main view's mesh draws, but no vector features, point clouds, glyphs or additive surfaces, with an empty <code>fragMain</code>, so animated meshes cast the shadow of this frame's pose. Cut-out and see-through draws use <code>vertMask</code> and <code>fragMask</code> (<a href="transparency.html#shadows">transparency</a>).</td></tr>
 </table>
 </div>
 

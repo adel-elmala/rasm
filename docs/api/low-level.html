@@ -160,7 +160,7 @@ ctx.draw(commandBuffer, 3);</code></pre>
                  float width, float height,
                  float minDepth = 0.0f, float maxDepth = 1.0f);</pre>
   <div class="body">
-    <p>Sets the viewport, in pixels, with <code>x</code>, <code>y</code> at the top-left corner. RASM flips it (negative height) so that clip space is Y-up. <code>beginPass</code> already sets it to the whole target; change it to draw into a part of it, as <code>examples/01_render_graph</code> does to keep the image's shape.</p>
+    <p>Sets the viewport, in pixels, with <code>x</code>, <code>y</code> at the top-left corner. RASM flips it (negative height) so that clip space is Y-up. <code>beginPass</code> already sets it to the whole target; change it to draw into a part of it, as the tone-map pass does for a view that covers a part of the window.</p>
     <p>The <a href="engine.html#addScenePasses">scene passes</a> set no viewport: they draw with the one <code>beginPass</code> sets, over the whole target, and their Hi-Z covers the whole target too (<a href="../guides/occlusion-culling.html">occlusion culling</a>).</p>
   </div>
 </div>
@@ -334,7 +334,7 @@ void beginSwapchainFrame();</pre>
                     const AttachmentOps&amp; ops = {},
                     uint32_t face = 0);</pre>
   <div class="body">
-    <p>Starts a render pass into <code>colorCount</code> color textures (1 to <code>MAX_COLOR_ATTACHMENTS</code>) and one depth texture. By default every color is cleared to <code>clearColor</code> and depth to 0; one load op serves all colors. Color is kept (stored) at the end of the pass; depth only with <code>ops.storeDepth</code>. Pass an invalid <code>depthAttachment</code> for a pass without depth; its pipelines must then have <code>Format::UNKNOWN</code> as their depth format.</p>
+    <p>Starts a render pass into <code>colorCount</code> color textures (up to <code>MAX_COLOR_ATTACHMENTS</code>, and 0 for a depth-only pass) and one depth texture. By default every color is cleared to <code>clearColor</code> and depth to 0; one load op serves all colors. Color is kept (stored) at the end of the pass; depth only with <code>ops.storeDepth</code>. Pass an invalid <code>depthAttachment</code> for a pass without depth; its pipelines must then have <code>Format::UNKNOWN</code> as their depth format.</p>
     <dl>
       <dt>ops</dt><dd>See <a href="engine.html#AttachmentOps">AttachmentOps</a>. <code>loadColor</code> / <code>loadDepth</code> keep what an attachment holds instead of clearing it. Use them to draw on top of an earlier pass, as the scene's <code>Scene 2</code> pass does after <code>Scene 1</code> and the Hi-Z build. Before a load, transition the attachment to <code>COLOR_ATTACHMENT</code> or <code>DEPTH_STENCIL_ATTACHMENT</code> without <code>discard</code>, even when it is already in that layout: the barrier orders the earlier writes before the load. <code>storeDepth</code> keeps depth for a later load or a read; without it depth may be thrown away, which saves memory bandwidth.</dd>
       <dt>face</dt><dd>Of a cube depth (<a href="#TextureDesc"><code>TextureDesc::cube</code></a>): the face to draw into, 0 to <code>CUBE_FACES</code> − 1. Must be 0 for any other depth.</dd>
@@ -920,7 +920,7 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
 };</pre>
   <div class="body">
     <dl>
-      <dt>type</dt><dd><code>VERTEX</code>, <code>FRAGMENT</code> or <code>COMPUTE</code>, see <a href="types.html#ShaderType">ShaderType</a>.</dd>
+      <dt>type</dt><dd><code>VERTEX</code>, <code>FRAGMENT</code>, <code>COMPUTE</code>, <code>TASK</code> or <code>MESH</code>, see <a href="types.html#ShaderType">ShaderType</a>.</dd>
       <dt>entryPoint</dt><dd>The function name inside <code>code</code>, e.g. <code>vertMain</code>.</dd>
       <dt>code</dt><dd>The compiled bytes.</dd>
     </dl>
@@ -930,7 +930,7 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
 <div class="api" id="RenderContext-createPipeline">
   <pre class="sig">PipelineHandle createPipeline(const PipelineDesc&amp; desc);</pre>
   <div class="body">
-    <p>Creates a graphics pipeline (vertex + fragment shader) or a compute pipeline (compute shader). An equal <code>PipelineDesc</code> gives back the existing handle. Every pipeline can read all bindless textures (<a href="#bindTextures"><code>bindTextures</code></a>) and has a 16-byte push constant range. A graphics pipeline has no vertex input, no blending, depth test and write with <code>GREATER_OR_EQUAL</code>, counter-clockwise front faces, and dynamic viewport, scissor and cull mode.</p>
+    <p>Creates a graphics pipeline (vertex + fragment shader), a mesh pipeline (task + mesh + fragment shader) or a compute pipeline (compute shader). An equal <code>PipelineDesc</code> gives back the existing handle. Every pipeline can read all bindless textures (<a href="#bindTextures"><code>bindTextures</code></a>) and has a 16-byte push constant range. A graphics pipeline has no vertex input, counter-clockwise front faces, and dynamic viewport, scissor and cull mode; its desc picks the blending and the depth test and write (<code>GREATER_OR_EQUAL</code>).</p>
     <p><span class="tag">errors</span> A desc with both a compute shader and a vertex or fragment shader is refused, as are shaders of the wrong <code>type</code>. An unknown shader returns an invalid handle.</p>
   </div>
 </div>
@@ -957,7 +957,7 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
 };</pre>
   <div class="body">
     <dl>
-      <dt>computeShader</dt><dd>Valid for a compute pipeline; then leave the vertex and fragment shaders invalid.</dd>
+      <dt>computeShader</dt><dd>Valid for a compute pipeline; then leave the other shaders invalid.</dd>
       <dt>taskShader, meshShader</dt><dd>Both valid, with <code>fragmentShader</code> and no <code>vertexShader</code>, for a mesh pipeline (<code>ShaderType::TASK</code>, <code>ShaderType::MESH</code>), drawn with <a href="#drawMeshTasksIndirect"><code>drawMeshTasksIndirect</code></a>. It has no vertex input and no topology: the mesh shader writes the triangles. Only where <a href="#hasMeshShaders"><code>hasMeshShaders</code></a> is true.</dd>
       <dt>topology</dt><dd>See <a href="types.html#PrimitiveTopology">PrimitiveTopology</a>.</dd>
       <dt>colorAttachmentFormats</dt><dd>One per color attachment, ending at the first <code>UNKNOWN</code> (count them with <code>colorAttachmentCount</code>). Must equal the color formats of the pass the pipeline is used in, in order, or <code>bindPipeline</code> rejects it. Every attachment gets the same blend state, from <code>blendMode</code>.</dd>
@@ -999,16 +999,16 @@ struct PipelineDescHash
 <div class="api" id="RenderContext-createRenderTarget">
   <pre class="sig">RenderTargetHandle createRenderTarget(const RenderTargetDesc&amp; desc);</pre>
   <div class="body">
-    <p>What <a href="render-graph.html#createRenderTarget">Renderer::createRenderTarget</a> calls: a color and a depth texture, or one pair per frame slot with <code>history</code>, the colors made bindless with <code>LINEAR_CLAMP</code>. See <a href="render-graph.html#RenderTargetDesc">RenderTargetDesc</a>. The copies of a history target are cleared to <code>clearColor</code> by <a href="#clearNewHistory">clearNewHistory</a> at the start of the next frame.</p>
-    <p><span class="tag">errors</span> These stop in the debugger in a debug build and return an invalid handle: a gap in <code>colorFormats</code> (<code>a render target's color formats can't have a gap.</code>), or no depth format (<code>a render target needs a depth format.</code>). <code>createTransientRenderTarget</code> checks the same.</p>
+    <p>What <a href="render-graph.html#createRenderTarget">Renderer::createRenderTarget</a> calls: a color and a depth texture, or one pair per frame slot with <code>history</code>, the colors made bindless with <code>LINEAR_CLAMP</code>. See <a href="render-graph.html#RenderTargetDesc">RenderTargetDesc</a>. Its colors, each history copy's too, are cleared to <code>clearColor</code> (a storage target's are not) by <a href="#clearNewHistory">clearNewHistory</a> at the start of the next frame.</p>
+    <p><span class="tag">errors</span> These stop in the debugger in a debug build and return an invalid handle: a gap in <code>colorFormats</code> (<code>a render target's color formats can't have a gap.</code>), neither a color nor a depth format (<code>a render target needs a color or a depth format.</code>), or a mix that <a href="render-graph.html#RenderTargetDesc"><code>RenderTargetDesc</code></a> rules out. <code>createTransientRenderTarget</code> checks the same.</p>
   </div>
 </div>
 
 <div class="api" id="createTransientRenderTarget">
   <pre class="sig">RenderTargetHandle createTransientRenderTarget(const RenderTargetDesc&amp; desc);</pre>
   <div class="body">
-    <p>What <a href="render-graph.html#PassBuilder-createTexture">PassBuilder::createRenderTarget</a> calls for a target without <code>history</code>. The handle and the target's size and formats exist at once; the textures only after <code>placeTransientRenderTargets</code>. You rarely call it yourself: the render graph does.</p>
-    <p><span class="tag">errors</span> A desc with <code>history</code> stops in the debugger in a debug build and returns an invalid handle: <code>a history render target lives across frames, so it can't be transient.</code></p>
+    <p>What <a href="render-graph.html#PassBuilder-createTexture">PassBuilder::createRenderTarget</a> calls for a target without <code>history</code> or <code>readable</code>. The handle and the target's size and formats exist at once; the textures only after <code>placeTransientRenderTargets</code>. You rarely call it yourself: the render graph does.</p>
+    <p><span class="tag">errors</span> A desc with <code>history</code> stops in the debugger in a debug build and returns an invalid handle: <code>a history render target lives across frames, so it can't be transient.</code> A <code>readable</code> one does the same.</p>
   </div>
 </div>
 
@@ -1018,7 +1018,7 @@ struct PipelineDescHash
                                  const uint32_t* lastPasses,
                                  uint32_t count);</pre>
   <div class="body">
-    <p>Creates the textures of <code>count</code> transient targets in shared heaps. Target <code>i</code> is in use from pass position <code>firstPasses[i]</code> to <code>lastPasses[i]</code>, both included. Targets whose ranges do not overlap may get the same memory (see <a href="render-graph.html#transient">Transient render targets</a>). The textures keep their bindless slots, and the call logs the heap size against the size without sharing.</p>
+    <p>Creates the textures of <code>count</code> transient targets in shared heaps. Target <code>i</code> is in use from pass position <code>firstPasses[i]</code> to <code>lastPasses[i]</code>, both included. Targets whose ranges do not overlap may get the same memory (see <a href="render-graph.html#transient">Transient render targets</a>). The textures keep their bindless slots, and the call logs the heap size against the size without sharing. WebGPU has no such heaps: there each target gets memory of its own, and nothing is shared.</p>
     <p>If one of the targets was placed before, its old group is replaced: the call first waits for the device to be idle, then frees the old heaps. <code>RenderGraph::execute</code> calls this after a compile that changed the targets' lifetimes. Returns <code>false</code> and logs an error if a heap or texture cannot be created; those targets then have no textures, and the graph tries again the next frame.</p>
   </div>
 </div>
@@ -1034,28 +1034,30 @@ void destroyRenderTarget(const RenderTargetHandle&amp; renderTarget);</pre>
 <div class="api" id="clearNewHistory">
   <pre class="sig">void clearNewHistory(const CommandBufferHandle&amp; commandBuffer);</pre>
   <div class="body">
-    <p>Records a clear to <code>clearColor</code> of every history copy made since the last call, and leaves the colors in the sampled layout. So the previous frame's copy can be read on the first frame, and after a resize. <code>Renderer::beginFrame</code> calls it, before any pass. If the frame is not submitted, <code>discardRecording</code> keeps the clears for the next call.</p>
+    <p>Records a clear to <code>clearColor</code> of the colors of every target made since the last call, each history copy's too, but not of a transient or a storage target, and leaves the colors in the sampled layout. So the previous frame's copy can be read on the first frame, and after a resize. <code>Renderer::beginFrame</code> calls it, before any pass. If the frame is not submitted, <code>discardRecording</code> keeps the clears for the next call.</p>
   </div>
 </div>
 
 <div class="api" id="resizeRenderTargets">
-  <pre class="sig">void resizeRenderTargets();</pre>
+  <pre class="sig">void resizeRenderTargets();
+bool resizeRenderTarget(const RenderTargetHandle&amp; renderTarget, uint32_t width, uint32_t height);</pre>
   <div class="body">
-    <p>Rebuilds every render target with a <code>swapchainScale</code> at the swapchain's current size, and places each transient group that holds one again. The handles and bindless slots stay the same. The engine calls it after the swapchain is created again, with the device idle. Do not call it while the GPU may use the targets.</p>
+    <p><code>resizeRenderTargets</code> rebuilds every render target with a <code>swapchainScale</code> at the swapchain's current size, and places each transient group that holds one again. The handles and bindless slots stay the same. The engine calls it after the swapchain is created again, with the device idle. Do not call it while the GPU may use the targets.</p>
+    <p><code>resizeRenderTarget</code> gives one fixed-size target a new size, with the same handles and slots. It does not wait for the GPU: call <a href="engine.html#resizeRenderTarget"><code>Renderer::resizeRenderTarget</code></a>, which waits for the frames in flight first.</p>
   </div>
 </div>
 
 <div class="api" id="getRenderTarget">
   <pre class="sig">const RenderTarget&amp; getRenderTarget(const RenderTargetHandle&amp; handle);</pre>
   <div class="body">
-    <p>The target's textures (<code>attachments[slot].color[i]</code> for each of its <code>colorCount</code> color attachments, and <code>.depth</code>, per frame slot; without history every slot holds the same textures), size, formats, clear color and <code>history</code>. See <a href="types.html#RenderTarget">RenderTarget</a>. An unknown handle logs <code>Render target handle not found.</code> and returns an empty target with invalid handles.</p>
+    <p>The target's textures (<code>attachments[slot].color[i]</code> for each of its <code>colorCount</code> color attachments, and <code>.depth</code>, per frame slot; without history every slot holds the same textures), size, formats, clear color and <code>history</code>. See <a href="types.html#RenderTarget">RenderTarget</a>. An unknown handle logs <code>Render target handle {…} is invalid or was destroyed.</code> and returns an empty target with invalid handles.</p>
   </div>
 </div>
 
 <div class="api" id="getRenderTargetDesc">
   <pre class="sig">RenderTargetDesc getRenderTargetDesc(const RenderTargetHandle&amp; handle);</pre>
   <div class="body">
-    <p>The <a href="render-graph.html#RenderTargetDesc">RenderTargetDesc</a> the target was made with, including its <code>name</code> and <code>swapchainScale</code>. An unknown handle logs <code>Render target handle not found.</code> and returns an empty desc.</p>
+    <p>The <a href="render-graph.html#RenderTargetDesc">RenderTargetDesc</a> the target was made with, including its <code>name</code> and <code>swapchainScale</code>. An unknown handle logs <code>Render target handle {…} is invalid or was destroyed.</code> and returns an empty desc.</p>
   </div>
 </div>
 
@@ -1121,7 +1123,7 @@ void destroyRenderTarget(const RenderTargetHandle&amp; renderTarget);</pre>
     <dl>
       <dt>queue</dt><dd>The queue that runs the command buffers. <code>COMPUTE</code> without a compute queue goes to the graphics queue.</dd>
       <dt>commandBuffers</dt><dd><code>commandBufferCount</code> command buffers, at most 8, made for <code>queue</code>. They run in array order, as one submission.</dd>
-      <dt>waits</dt><dd><code>waitCount</code> fence values, at most 3. The command buffers start only when each fence has reached its value. The wait blocks all commands, barriers included. Use it to wait for work on the other queue.</dd>
+      <dt>waits</dt><dd><code>waitCount</code> fence values, at most 4, less the ones the uploads take (<a href="#submit"><code>submit</code></a>). The command buffers start only when each fence has reached its value. The wait blocks all commands, barriers included. Use it to wait for work on the other queue.</dd>
       <dt>signal</dt><dd>The fence is set to <code>signal.value</code> when the work is done. An invalid fence signals nothing.</dd>
       <dt>waitsForSwapchainImage</dt><dd><code>true</code> for a submit that may use the acquired swapchain images: it waits for the image of every window that has one acquired. Only the first such submit after an acquire really waits for that image.</dd>
       <dt>presentsSwapchainImage</dt><dd><code>true</code> only for the frame's last submit that uses the swapchain images: it signals the present of every window that has one acquired. Then call <code>present</code> for each window.</dd>
@@ -1147,14 +1149,14 @@ void destroyRenderTarget(const RenderTargetHandle&amp; renderTarget);</pre>
       </svg>
       <figcaption>Each queue has its own timeline fence. A submit signals its fence; a submit on the other queue lists that value in <code>waits</code>. The engine's frame does this for its async compute passes.</figcaption>
     </figure>
-    <p>On success the texture states the commands recorded are kept (see <a href="#transitionTexture"><code>transitionTexture</code></a>). On failure it returns <code>false</code>: call <code>discardRecording</code>. More than 8 command buffers, or more than 4 waits (3 on the compute queue, which keeps one for the uploads), log an error and submit nothing.</p>
+    <p>On success the texture states the commands recorded are kept (see <a href="#transitionTexture"><code>transitionTexture</code></a>). On failure it returns <code>false</code>: call <code>discardRecording</code>. More than 8 command buffers, or more than 4 waits, log an error and submit nothing. The uploads' own waits count too: one in each compute submit, and one in the first submit of each queue after a load's copies are done on the transfer queue. So 2 waits always fit.</p>
   </div>
 </div>
 
 <div class="api" id="hasAsyncCompute">
   <pre class="sig">bool hasAsyncCompute() const;</pre>
   <div class="body">
-    <p><code>true</code> when the device has a compute queue of its own, next to the graphics queue. That needs <code>EngineConfig::asyncCompute</code> and, on Vulkan, a GPU with a compute queue family without graphics, whose timestamps have as many valid bits as the graphics queue's; every D3D12 device has a compute queue. Then every buffer and texture is shared by both queues, so either queue can use it with no ownership transfer. A <code>COMPUTE</code> command buffer moves no texture out of a depth or color attachment state: D3D12's compute queue has no such layouts.</p>
+    <p><code>true</code> when the device has a compute queue of its own, next to the graphics queue. That needs <code>EngineConfig::asyncCompute</code> and, on Vulkan, a GPU with a compute queue family without graphics, whose timestamps have as many valid bits as the graphics queue's; every D3D12 device has a compute queue. It is <code>false</code> on Metal and WebGPU, which record everything on one queue. Then every buffer and texture is shared by both queues, so either queue can use it with no ownership transfer. A <code>COMPUTE</code> command buffer moves no texture out of a depth or color attachment state: D3D12's compute queue has no such layouts.</p>
   </div>
 </div>
 
@@ -1213,7 +1215,7 @@ void destroySwapchain(const WindowHandle&amp; window);</pre>
 <div class="api" id="getSwapchainEncodedFormat">
   <pre class="sig">Format getSwapchainEncodedFormat(const WindowHandle&amp; window = {});</pre>
   <div class="body">
-    <p>The format of the swapchain's second view, <code>B8G8R8A8_UNORM</code>, or <code>UNKNOWN</code> when it has none. The view sees the same image, but stores and blends the sRGB numbers as they are, without encoding: what Dear ImGui's colors are made for. A pass draws through it with <a href="engine.html#AttachmentOps"><code>AttachmentOps::encodedColor</code></a>, and a pipeline for it uses this format. The swapchain has it when the device has <code>VK_KHR_swapchain_mutable_format</code> and the swapchain is <code>B8G8R8A8_SRGB</code>. How it works: <a href="../guides/color-spaces.html">Color spaces</a>.</p>
+    <p>The format of the swapchain's second view, <code>B8G8R8A8_UNORM</code> (<code>R8G8B8A8_UNORM</code> for an <code>R8G8B8A8_SRGB</code> one, as a headless engine's), or <code>UNKNOWN</code> when it has none. The view sees the same image, but stores and blends the sRGB numbers as they are, without encoding: what Dear ImGui's colors are made for. A pass draws through it with <a href="engine.html#AttachmentOps"><code>AttachmentOps::encodedColor</code></a>, and a pipeline for it uses this format. On Vulkan a window's swapchain has it when the device has <code>VK_KHR_swapchain_mutable_format</code> and the swapchain is <code>B8G8R8A8_SRGB</code>. How it works: <a href="../guides/color-spaces.html">Color spaces</a>.</p>
   </div>
 </div>
 
@@ -1289,11 +1291,12 @@ struct RenderContextDesc
     bool          transferQueue           = true;
     bool          hostImageCopy           = true;
     bool          sampledDepth            = true;
+    uint32_t      bindlessTextures        = 1u &lt;&lt; 14;
     std::string   cacheDir                = {};
     PresentMode   presentMode             = PresentMode::FIFO;
 };</pre>
   <div class="body">
-    <p>The <code>Renderer</code> owns its <code>RenderContext</code>, initializes it in its constructor and cleans it up in its destructor. Do not create another one or call these. The context knows no renderer: <code>initialize</code> gets everything from the <code>RenderContextDesc</code>, the main <code>window</code> (whose <code>NativeWindow</code> makes the device's surface), <code>headless</code> (no surface; every window gets an offscreen swapchain) and <code>sampledDepth</code> (render target depths are <code>SAMPLED</code> and bindless, for Hi-Z culling: <code>RendererConfig::occlusionCulling</code>). It creates the device for the backend (only <code>VULKAN</code> exists), the main window's swapchain, the six samplers and the bindless textures (<a href="#bindTextures"><code>bindTextures</code></a>), which it fills itself for render targets. <code>cleanup</code> waits until the GPU is idle and destroys every object it still holds.</p>
+    <p>The <code>Renderer</code> owns its <code>RenderContext</code>, initializes it in its constructor and cleans it up in its destructor. Do not create another one or call these. The context knows no renderer: <code>initialize</code> gets everything from the <code>RenderContextDesc</code>, the main <code>window</code> (whose <code>NativeWindow</code> makes the device's surface), <code>headless</code> (no surface; every window gets an offscreen swapchain) <code>sampledDepth</code> (render target depths are <code>SAMPLED</code> and bindless, for Hi-Z culling: <code>RendererConfig::occlusionCulling</code>) and <code>bindlessTextures</code> (the slots of the bindless set: <code>RendererConfig::maxBindlessTextures</code>). It creates the device for the backend, the main window's swapchain, the 18 samplers and the bindless textures (<a href="#bindTextures"><code>bindTextures</code></a>), which it fills itself for render targets. <code>cleanup</code> waits until the GPU is idle and destroys every object it still holds.</p>
   </div>
 </div>
 
@@ -1320,16 +1323,17 @@ uint64_t getTextureMemoryBytes(const TextureHandle&amp; texture) const;</pre>
 
 <div class="api" id="isAlive">
   <pre class="sig">bool isAlive(const TextureHandle&amp; texture) const;
-bool isAlive(const BufferHandle&amp; buffer) const;</pre>
+bool isAlive(const BufferHandle&amp; buffer) const;
+bool isAlive(const RenderTargetHandle&amp; renderTarget) const;</pre>
   <div class="body">
-    <p>True while the texture or buffer exists: false once it is destroyed, also when a new object took its index, and for an invalid handle. Logs nothing.</p>
+    <p>True while the texture, buffer or render target exists: false once it is destroyed, also when a new object took its index, and for an invalid handle. Logs nothing.</p>
   </div>
 </div>
 
 <div class="callout warn">
   <strong>Known limits</strong>
   <ul>
-    <li>Buffers, textures and render targets can be destroyed. Shaders and pipelines are shared through the dedup caches, so they live as long as the device. Graph teardown and re-placing transient targets still wait for the GPU (<code>D35</code>).</li>
+    <li>Buffers, textures and render targets can be destroyed. Shaders and pipelines are shared through the dedup caches, so they live as long as the device. Resizing a render target, freeing a scene view and re-placing transient targets still wait for the GPU (<code>D35</code>).</li>
     <li>There is a graphics queue, with <code>EngineConfig::asyncCompute</code> a compute queue, and with <code>EngineConfig::transferQueue</code> a transfer queue for the loads' copies. Uploads are still recorded on the main thread (<code>D13</code>).</li>
     <li>Async compute does not make the scene passes faster yet, so it is off by default (<code>P11</code>).</li>
   </ul>

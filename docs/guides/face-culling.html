@@ -693,7 +693,7 @@
     <text x="230" y="175" class="mid mono small">FRONT</text>
     <rect x="290" y="150" width="300" height="40" rx="4" class="box"/>
     <text x="440" y="175" class="mid mono small">BACK (most draws)</text>
-    <text x="610" y="166" class="small">MASK and BLEND runs follow;</text>
+    <text x="610" y="166" class="small">then MASK, points, BLEND;</text>
     <text x="610" y="182" class="small">empty runs are left out</text>
 
     <text x="20" y="222" class="title t-gpu">GPU · each scene pass</text>
@@ -708,9 +708,9 @@
     <rect x="510" y="232" width="230" height="56" rx="28" class="shader"/>
     <text x="625" y="254" class="mid mono">fragMain</text>
     <text x="625" y="272" class="mid small">backFace → normal reversed</text>
-    <text x="20" y="316" class="small">Cull mode is dynamic pipeline state, so one pipeline per alpha mode serves all its cull modes.</text>
+    <text x="20" y="316" class="small">Cull mode is dynamic pipeline state, so a pipeline serves all cull modes of its alpha mode.</text>
   </svg>
-  <figcaption>Within an alpha mode the runs are in the order of <code>CullMode</code>: <code>NONE</code>, <code>FRONT</code>, <code>BACK</code>. The one <code>BLEND</code> run is always <code>NONE</code>. GPU culling keeps each run's visible draws at the start of its range (<a href="gpu-driven.html">GPU-driven rendering</a>).</figcaption>
+  <figcaption>Within an alpha mode the runs are in the order of <code>CullMode</code>: <code>NONE</code>, <code>FRONT</code>, <code>BACK</code>. The <code>BLEND</code> runs (weighted, additive and sorted) are always <code>NONE</code>. GPU culling keeps each run's visible draws at the start of its range (<a href="gpu-driven.html">GPU-driven rendering</a>).</figcaption>
 </figure>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
@@ -721,13 +721,13 @@
   <tr><td>Front face</td><td>a convention</td><td>Counter-clockwise (<code>VK_FRONT_FACE_COUNTER_CLOCKWISE</code> in <code>createGraphicsPipeline</code>), like glTF. Imported data is not mirrored (<code>D8</code>).</td></tr>
   <tr><td>Y flip</td><td>keeps the winding if done right</td><td>A negative viewport height in <code>VulkanCommandBuffer::setViewport</code>, so Y-up counter-clockwise stays counter-clockwise on screen.</td></tr>
   <tr><td>Cull mode</td><td>a pipeline setting</td><td>Dynamic state (<code>VK_DYNAMIC_STATE_CULL_MODE</code>, core since Vulkan 1.3). Pipelines are created with <code>VK_CULL_MODE_NONE</code>; <code>RenderContext::setCullMode</code> sets it while recording.</td></tr>
-  <tr><td>Mirrors</td><td>cull front, or swap the front face</td><td>Cull front: <code>getCullMode</code> returns <code>FRONT</code> when <code class="lang-text">scale.x * scale.y * scale.z * det(mat3(subMesh.transform)) &lt; 0</code>. The front-face setting never changes. This is the full determinant of the instance's world matrix, because the entity's rotation has determinant 1. A sub-mesh that a glTF clip can mirror (a scale that reaches 0 or less on its node, a node above it or one of its joints) gets <code>NONE</code>, because its determinant can change sign on the GPU from frame to frame (<code>animationCanMirror</code>); the shader's <code>handedness</code> comes from the posed matrix, so its lighting stays right.</td></tr>
+  <tr><td>Mirrors</td><td>cull front, or swap the front face</td><td>Cull front: <code>getCullMode</code> returns <code>FRONT</code> when <code class="lang-text">scale.x * scale.y * scale.z * det(mat3(subMesh.transform)) &lt; 0</code>. The front-face setting never changes. This is the full determinant of the instance's world matrix, because the entity's rotation has determinant 1. A sub-mesh that a glTF clip can mirror (a scale that reaches 0 or less on its node, a node above it or one of its joints) gets <code>NONE</code>, because its determinant can change sign on the GPU from frame to frame (<code>animationCanMirror</code>); the shader's <code>handedness</code> comes from the posed matrix, so its lighting stays right. A view that mirrors the world itself (a cube shadow map's face, <code>SceneView::mirrored</code>) swaps <code>FRONT</code> and <code>BACK</code> in <code>drawSceneView</code>.</td></tr>
   <tr><td>Double-sided</td><td>no culling, reversed normal on the back</td><td><code>NONE</code> when the material's <code>doubleSided</code> is set (glTF <code>doubleSided</code>, or <code>createMaterial</code>'s last argument). <code>fragMain</code> sets <code class="lang-text">backFace = isFrontFace == (handedness &lt; 0)</code>, and the PBR shader then uses −<var>n</var>.</td></tr>
   <tr><td>Mirror + front-facing flag</td><td>combine with the determinant</td><td>Done: <code>vertMain</code> passes <code>handedness</code>, the sign of <code class="lang-text">determinant(modelMat3)</code>, to the fragment shader.</td></tr>
   <tr><td>Granularity</td><td>per object</td><td>Per instance row (one sub-mesh of one entity). <code>updateDrawModes</code> recomputes it, with the material's alpha mode, after <code>updateTransform</code> and after a material change; a changed mode rebuilds the draw lists of the entity's scenes. A see-through (<code>BLEND</code>) material always gets <code>NONE</code>, so its draws stay in one sorted run; it drops its back faces in the shader instead (<a href="transparency.html#in-rasm">transparency</a>).</td></tr>
-  <tr><td>Draw calls</td><td>one state per draw</td><td>Draws are sorted into at most seven runs (three cull modes for opaque and for cut-out draws, one see-through run), one indirect draw per run, instead of one draw per object.</td></tr>
+  <tr><td>Draw calls</td><td>one state per draw</td><td>Draws are sorted into at most ten runs (three cull modes for opaque and for cut-out draws, one run of point clouds and glyphs, three see-through runs), one indirect draw per run, instead of one draw per object. A run with <a href="meshlets.html">meshlets</a> has a second one for them. WebGPU and Metal have no draw count, so there a run is drawn by draw slots (<code>drawRunSlots</code>).</td></tr>
   <tr><td>Other passes</td><td>—</td><td><code>beginPass</code> sets <code>NONE</code>, <code>drawSceneView</code> restores <code>NONE</code> after its runs, and the stats overlay draws with <code>NONE</code>.</td></tr>
-  <tr><td>Cluster cone culling</td><td>section 7</td><td>Not done. Culling on the GPU works per draw (frustum, occlusion), not per cluster of triangles.</td></tr>
+  <tr><td>Cluster cone culling</td><td>section 7</td><td>Per <a href="meshlets.html#cone">meshlet</a>, on top of the culling per draw: <code>isMeshletBackFacing</code> in <code>shaders/lib/meshletCulling.slang</code>, only in runs with cull mode <code>BACK</code> or <code>FRONT</code> (<code>SceneData::coneRuns</code>). A mesh without meshlets is culled per draw only.</td></tr>
 </table>
 </div>
 
@@ -742,7 +742,7 @@
   <tr><td>Drawing the runs</td><td><code>Renderer::drawSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Front face, dynamic cull mode</td><td><code>VulkanDevice::createGraphicsPipeline</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Setting the mode, the Y flip</td><td><code>VulkanCommandBuffer::setCullMode</code>, <code>VulkanCommandBuffer::setViewport</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
-  <tr><td>Double-sided flag</td><td><code>Material</code> in <code>include/rasm/material.h</code>; read from glTF in <code>src/assets/material.cpp</code></td></tr>
+  <tr><td>Double-sided flag</td><td><code>Material</code> in <code>include/rasm/material.h</code>; read from glTF in <code>src/assets/materialImport.cpp</code></td></tr>
   <tr><td>Back-face lighting</td><td><code>vertMain</code>, <code>fragMain</code> in <code>shaders/passes/rasm.slang</code>; the normal flip in <code>shaders/lib/pbr.slang</code></td></tr>
 </table>
 </div>
@@ -754,7 +754,7 @@
     <li><code>getCullMode</code> and the shader's <code>handedness</code> must agree: both come from the sign of the world matrix's determinant.</li>
     <li>Every pipeline takes its cull mode from the command buffer. A pass that draws must set it (<code>beginPass</code> sets <code>NONE</code>); code that changes it puts <code>NONE</code> back.</li>
     <li>Anything that changes a transform or a material's <code>doubleSided</code> or <code>alphaMode</code> must go through <code>updateDrawModes</code>, or a draw stays in the wrong run.</li>
-    <li>The draw list has one run per alpha mode and cull mode: adding a mode means changing <code>MAX_DRAW_RUNS</code> on both the C++ and the Slang side (<a href="struct-layout.html">Struct layout</a>).</li>
+    <li>The draw list has one run per cull mode for opaque and for MASK draws, one point run and one run per <code>BlendMethod</code>: adding a mode means changing <code>MAX_DRAW_RUNS</code> on both the C++ and the Slang side (<a href="struct-layout.html">Struct layout</a>).</li>
   </ul>
 </div>
 

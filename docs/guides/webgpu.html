@@ -624,7 +624,7 @@
 <p>Pool <var>k</var> holds at least 128 MiB × 2<sup>k</sup>, but never more than the adapter can bind at once. A buffer goes into the first pool with room (<code>WebGPUBindings::allocate</code>), at a multiple of 256 bytes. The first 256 bytes of pool 0 are never used, so a reference of 0 still means "nothing".</p>
 
 <figure class="lab" data-lab="webgpu-pools" data-title="Place the buffers in pools">
-  <figcaption>The mesh buffers of a RASM renderer with default settings, in the order in which it makes them. Add a buffer of your own, and see where it lands on each adapter.</figcaption>
+  <figcaption>The mesh buffers that a RASM renderer with default settings makes at its start, in their order. Add a buffer of your own, and see where it lands on each adapter.</figcaption>
 </figure>
 
 <h3>Textures in slots</h3>

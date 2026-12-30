@@ -57,7 +57,7 @@
     <text x="26" y="90"  class="mono">type</text><text x="204" y="90" class="end small">PBR / UNLIT</text>
     <text x="26" y="114" class="mono">textures[6]</text><text x="204" y="114" class="end small">handles</text>
     <text x="26" y="138" class="mono">texCoords[6]</text><text x="204" y="138" class="end small">UV set</text>
-    <text x="26" y="162" class="mono">params[10]</text><text x="204" y="162" class="end small">floats</text>
+    <text x="26" y="162" class="mono">params[12]</text><text x="204" y="162" class="end small">floats</text>
     <text x="26" y="186" class="mono">doubleSided</text><text x="204" y="186" class="end small">bool</text>
 
     <rect x="300" y="40" width="150" height="170" rx="8" class="mem"/>
@@ -66,7 +66,7 @@
     <rect x="316" y="100" width="118" height="22" rx="3" class="box"/><text x="375" y="115" class="mid small">slot 1</text>
     <rect x="316" y="126" width="118" height="22" rx="3" class="box"/><text x="375" y="141" class="mid small">slot 2</text>
     <text x="375" y="166" class="mid">…</text>
-    <rect x="316" y="178" width="118" height="22" rx="3" class="box"/><text x="375" y="193" class="mid small">slot 1023</text>
+    <rect x="316" y="178" width="118" height="22" rx="3" class="box"/><text x="375" y="193" class="mid small">slot 16383</text>
 
     <line x1="220" y1="114" x2="313" y2="111" class="arrow" marker-end="url(#ah)"/>
     <text x="260" y="134" class="mid small">a slot each</text>
@@ -114,7 +114,7 @@
   <div class="body">
     <p>Creates a material with the default values below and writes its row. Each valid texture without a bindless slot gets one; a texture that already has a slot keeps it, so materials can share textures. Entities that use the material can be drawn from the next frame on.</p>
     <dl>
-      <dt>type</dt><dd><code>PBR</code>, <code>UNLIT</code> or <code>TERRAIN</code> (whose heights you then set in <code>terrain</code> with <code>updateMaterial</code>, or let <code>createTerrainTile</code> do it all).</dd>
+      <dt>type</dt><dd>One of the types above. The style of a <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> or <code>GLYPHS</code> material starts at its defaults: set it with <code>updateMaterial</code> (<code>createTerrainTile</code> does it all for a terrain tile).</dd>
       <dt>textures</dt><dd>In <code>PbrSlot</code> order: albedo, metallic, roughness, normal, occlusion, emissive. Leave the end out, or pass <code>{}</code> for an empty slot. Entries after the sixth are ignored. Textures that still load are fine.</dd>
       <dt>doubleSided</dt><dd>True: back faces are drawn too (no culling) and lit with the flipped normal.</dd>
     </dl>
@@ -176,10 +176,10 @@ rasm::MaterialHandle brick = engine.createMaterial(rasm::MaterialType::PBR, text
     TextureTransform textureTransforms[MAX_TEXTURE_SLOTS];
     float            params[MAX_PARAM_SLOTS];
     bool             doubleSided{};
-    bool             clipped      = true;
     AlphaMode        alphaMode{};
     float            alphaCutoff  = 0.5f;
     BlendMethod      blendMethod  = BlendMethod::SORTED;
+    bool             clipped      = true;
     TerrainMaterial  terrain      = {};
     VectorMaterial   vector       = {};
     PointMaterial    points       = {};
@@ -189,7 +189,7 @@ rasm::MaterialHandle brick = engine.createMaterial(rasm::MaterialType::PBR, text
     <dl>
       <dt>name</dt><dd>A label: "pbr", "unlit", or "default". The engine keeps only the pointer, so point it at a string that lives as long as the engine (a string literal).</dd>
       <dt>handle</dt><dd>The material's own handle. <code>updateMaterial</code> keeps the right one, whatever you put here.</dd>
-      <dt>type</dt><dd><code>PBR</code> or <code>UNLIT</code>.</dd>
+      <dt>type</dt><dd>What the material shades (<code>MaterialType</code>, above).</dd>
       <dt>textures</dt><dd>One texture per <code>PbrSlot</code>; an invalid handle means none.</dd>
       <dt>texCoords</dt><dd>Which UV set (0, 1 or 2) each texture uses. Default 0. A value of 3 or more uses set 0.</dd>
       <dt>textureTransforms</dt><dd>An offset, rotation and scale of each texture's UVs (<a href="#TextureTransform"><code>TextureTransform</code></a>). <code>METALLIC</code>'s is the metallic-roughness texture's; <code>ROUGHNESS</code>'s is not read.</dd>
@@ -356,7 +356,7 @@ struct PointMaterial
       <dt>colorMode</dt><dd><code>PointColorMode</code> also colors <a href="#GlyphMaterial">glyphs</a> and <a href="#VectorMaterial">data lines</a>. <code>COLOR</code>: the chunk's own colors (white without them). <code>SCALAR</code>: each point's value through <code>range</code> and <code>colormap</code> (<code>color</code> alone without either).</dd>
       <dt>colormap, range</dt><dd>A colormap from <a href="scene.html#createColormap"><code>createColormap</code></a>, and the values it spans (<a href="scene.html#ScalarRange"><code>ScalarRange</code></a>).</dd>
       <dt>density</dt><dd>Level of detail: a chunk draws the first <code>density</code> × <var>D</var>² / <var>a</var> points of its order (<var>D</var> its sphere's diameter on screen, <var>a</var> a point's area in pixels, π/4 of the square for a round point). 1 leaves about 0.3 % of a flat surface empty, 2 none; 0 draws every point.</dd>
-      <dt>sizeMode, maxSize</dt><dd><code>FIXED</code>: every point is <code>size</code>. <code>ADAPTIVE</code>: a point grows, up to <code>maxSize</code> pixels, where its chunk's points no longer cover the ground <code>density</code> times at <code>size</code>: from that spacing on screen on, and faster, so near the camera they cover it about 4 times and a sparse sample still closes. The spacing is the chunk's (<a href="scene.html#PointCloudChunkDesc"><code>PointCloudChunkDesc::spacing</code></a>); a finer chunk over a point takes it back to <code>size</code> (<a href="scene.html#PointChunkLod"><code>PointChunkLod</code></a>). Points that already cover keep <code>size</code>, so far chunks stay on the compute path; a near chunk whose points grow past 2 pixels is drawn by triangles (<a href="../guides/point-octree.html#adaptive">Adaptive point size</a>).</dd>
+      <dt>sizeMode, maxSize</dt><dd><code>FIXED</code>: every point is <code>size</code>. <code>ADAPTIVE</code>: a point grows, up to <code>maxSize</code> pixels, where its chunk's points no longer cover the ground <code>density</code> times at <code>size</code>: from that spacing on screen on, and faster, so near the camera they cover it about 4 times and a sparse sample still closes. The spacing is the chunk's (<a href="scene.html#PointCloudChunkDesc"><code>PointCloudChunkDesc::spacing</code></a>); a finer chunk over a point takes it back to <code>size</code> (<a href="scene.html#PointChunkLod"><code>PointChunkLod</code></a>). Points that already cover keep <code>size</code>, so far chunks stay on the compute path; a near chunk whose points grow past the compute path's limits (6 pixels at its centre or 8 at its nearest point; 4 in an orthographic view, 2 with MSAA) is drawn by triangles (<a href="../guides/point-octree.html#adaptive">Adaptive point size</a>).</dd>
       <dt>scalar</dt><dd><code>SCALAR</code>: which of the points' scalars, from 0, when a chunk has more than one (<a href="scene.html#PointCloudChunkDesc"><code>PointCloudChunkDesc::scalarCount</code></a>). A chunk without that one draws in <code>color</code> alone. Set it with a colormap and range that fit, and a cloud changes from height to class with one <code>updateMaterial</code>.</dd>
     </dl>
     <pre><code>const rasm::MaterialHandle material = engine.createMaterial(rasm::MaterialType::POINTS);
@@ -557,10 +557,10 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
 <div class="table-wrap">
 <table>
   <tr><th>Who adds textures</th><th>Sampler</th></tr>
-  <tr><td><code>createMaterial</code>, <code>updateMaterial</code></td><td><code>LINEAR_REPEAT</code></td></tr>
+  <tr><td><code>createMaterial</code>, <code>updateMaterial</code></td><td><code>LINEAR_REPEAT</code>; <code>NEAREST_CLAMP</code> for a terrain tile's heights</td></tr>
   <tr><td>glTF import</td><td>from the glTF sampler (see below)</td></tr>
   <tr><td><code>createRenderTarget</code> (one slot per color texture)</td><td><code>LINEAR_CLAMP</code></td></tr>
-  <tr><td>the engine, for each <code>D32_SFLOAT</code> depth texture of a render target or the window, with <code>EngineConfig::occlusionCulling</code>; always for a depth-only target and a target with a <code>MOTION_FORMAT</code> color</td><td><code>NEAREST_CLAMP</code></td></tr>
+  <tr><td>the engine, for each <code>D32_SFLOAT</code> depth texture of a render target, with <code>EngineConfig::occlusionCulling</code>; always for a depth-only target and a target with a <code>MOTION_FORMAT</code> color</td><td><code>NEAREST_CLAMP</code></td></tr>
   <tr><td><a href="engine.html#getUiTexture"><code>getUiTexture</code></a>, for a loaded texture that has no slot yet</td><td><code>LINEAR_REPEAT</code></td></tr>
   <tr><td>the UI, with <code>EngineConfig::ui</code>, for ImGui's own textures (its font atlas); it reuses the slot of a UI texture it destroys</td><td><code>LINEAR_CLAMP</code></td></tr>
   <tr><td>you, with <a href="low-level.html#addBindlessTexture"><code>RenderContext::addBindlessTexture</code></a></td><td>your choice</td></tr>
@@ -623,7 +623,7 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
 
 <div class="callout warn">
   <strong>Every import uses up limits</strong>
-  <p>Each glTF material takes one of the 254 free materials and each image one or more bindless slots, and they belong to the mesh: <code>destroyMesh</code> destroys them with it. Two files that share a material or image create it twice. A primitive without a material uses the entity's material.</p>
+  <p>Each glTF material takes one of the <code>EngineConfig::maxMaterials</code> materials and each image one or more bindless slots, and they belong to the mesh: <code>destroyMesh</code> destroys them with it. Two files that share a material or image create it twice. A primitive without a material uses the entity's material.</p>
 </div>
 
 <h2 id="limits"><span class="n">7</span>Limits</h2>
