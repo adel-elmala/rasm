@@ -37,6 +37,7 @@ namespace rasm
         RenderTargetHandle                  outputRenderTarget;
         uint32_t                            outputFace          = 0;    // of a cube target
         std::function<void(RenderContext&)> execute;
+        std::function<bool()>               isNeeded;                   // asked when its turn comes: false leaves the pass out of this frame, its attachments and barriers too; empty: always needed
         std::string                         timerName;                  // compute passes next to each other with one name share a GPU timer
         AttachmentOps                       attachmentOps;
         bool                                compute             = false;

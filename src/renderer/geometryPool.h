@@ -37,6 +37,7 @@ namespace rasm
         void                    free(const MeshGeometry& geometry);
         void                    logFull(size_t subMeshCount) const;
         BufferHandle            vertexBuffer() const;
+        BufferHandle            positionBuffer() const;
         BufferHandle            indexBuffer() const;
         BufferHandle            colorBuffer() const;
         BufferHandle            skinBuffer() const;
@@ -52,6 +53,7 @@ namespace rasm
         bool                    allocateGlyphs(const ObjRaw& raw, MeshGeometry& geometry);
         bool                    writePoints(RenderContext& ctx, const ObjRaw& raw, const MeshGeometry& geometry);
         BufferHandle            vertices                = {};
+        BufferHandle            positions               = {};
         BufferHandle            indices                 = {};
         BufferHandle            colors                  = {};
         BufferHandle            skins                   = {};

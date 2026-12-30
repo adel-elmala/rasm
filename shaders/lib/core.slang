@@ -439,7 +439,7 @@ struct SceneData
     uint32_t                   meshletRuns;                       // a bit per run whose big draws are drawn by meshlets
     uint32_t                   coneRuns;                          // a bit per run culled by face, where the cone test holds
     uint32_t                   viewFlags;                         // VIEW_*
-    uint32_t                   padding;                           // keeps meshletDataPtr 8-byte aligned
+    uint32_t                   hiddenStats;                       // the word at cullStatsPtr of what the Hi-Z hides in this view: draws, triangles, then the draws it does not; 0: not counted
     GpuPtr<uint32_t>           meshletDataPtr;                    // the meshlets' vertices and triangles, for the mesh shaders; null without them
     float3                     originLow;                         // the origin is originHigh + originLow
     uint32_t                   zero;                              // 0, which the shader compiler cannot know (renderSpace.slang)
@@ -455,7 +455,7 @@ struct SceneData
     GpuPtr<uint2>              pointBatchesPtr;                   // per batch: the instance row, first point | count << 16
     GpuPtr<uint64_t>           pointPixelsPtr;                    // per pixel: depth << 32 | instance row << 16 | point, 0 where no point
     uint32_t                   pointBatchCapacity;
-    uint32_t                   pointRasterPadding;
+    uint32_t                   decalCount;                        // rows at sceneDecalsPtr; 0: no pixel looks for a decal
     GpuPtr<GlyphCullHeader>    glyphCullPtr;                      // the view's glyph buffer; null: no glyph is drawn (passes/glyphCull.slang)
     GpuPtr<GlyphChunkSlot>     glyphChunksPtr;                    // per glyph chunk the cull kept
     GpuPtr<uint32_t>           glyphBatchesPtr;                   // per batch: chunk slot << 8 | its batch in the chunk
@@ -475,8 +475,7 @@ struct SceneData
     GpuPtr<Decal>              decalsPtr;                         // the decal table
     GpuPtr<uint32_t>           sceneDecalsPtr;                    // the scene's decal rows, the topmost first
     GpuPtr<uint32_t>           decalClustersPtr;                  // the view's decal clusters (lib/lightClusters.slang); null: every pixel tests every decal
-    uint32_t                   decalCount;                        // rows at sceneDecalsPtr; 0: no pixel looks for a decal
-    uint32_t                   decalPadding;
+    GpuPtr<float3>             positionsPtr;                      // the geometry pool's positions alone, one per vertex of vertsPtr: what a depth-only draw reads (passes/shadow.slang)
     GpuPtr<uint32_t>           drawSlotsPtr;                      // tier B (no draw count): per draw of the list, its draw slot (cull.slang); null elsewhere
     GpuPtr<uint4>              slotRangesPtr;                     // tier B: per draw slot: its first draw, draw count, first record and record count
     GpuPtr<DrawInfo>           slotRecordsPtr;                    // tier B: the view's indirect records, each draw slot's from its first record
@@ -799,7 +798,11 @@ float getBaseAlpha(GpuPtr<MaterialData> material, float2 uv0, float2 uv1, float2
     uint texture = (*material).material.metallicRoughness.baseColorTextureIndex;
     if (hasTexture(texture))
     {
+#if defined(RASM_PLAIN)
+        float2 uv = uv0;    // the draws of plain materials (isPlain in gpuScene.cpp): one UV set, no texture transform (P60)
+#else
         float2 uv = getTextureUV(material, TRANSFORM_BASE_COLOR, (*material).material.metallicRoughness.baseColorTextureCoordinate, uv0, uv1, uv2);
+#endif
         alpha *= sampleMaterial(getMaterialTexture(texture, SLOT_ALBEDO), uv).a;
     }
     return alpha;

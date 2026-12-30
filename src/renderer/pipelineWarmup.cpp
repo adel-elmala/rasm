@@ -63,6 +63,7 @@ namespace rasm
                 addMesh(requests, "rasmPlainMesh", getShaderVariant(defines + PLAIN_DEFINE, rasm), "meshMain", "fragMain");
             }
             addGraphics(requests, "rasmMask", getShaderVariant(maskDefines, rasm), "vertMain", "fragMain");
+            addGraphics(requests, "rasmPlainMask", getShaderVariant(defines + PLAIN_DEFINE + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE), rasm), "vertMain", "fragMain");
             addGraphics(requests, "rasmBlend", getShaderVariant(defines + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
             addGraphics(requests, "glyphs", getShaderVariant(defines + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
             // Weighted and additive see-through materials (weightedBlend.cpp), where the device can blend their targets apart.
@@ -73,7 +74,10 @@ namespace rasm
                 addGraphics(requests, "rasmAdditive", getShaderVariant(defines + WEIGHTED_ADDITIVE_DEFINES, rasm), "vertMain", "fragMain");
             }
             if (caps.meshShaders)
+            {
                 addMesh(requests, "rasmMeshMask", getShaderVariant(maskDefines, rasm), "meshMain", "fragMain");
+                addMesh(requests, "rasmPlainMeshMask", getShaderVariant(defines + PLAIN_DEFINE + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE), rasm), "meshMain", "fragMain");
+            }
             // A scene with decals draws its opaque and MASK runs with these (decals.cpp).
             const std::string decalDefines = defines + DECALS_DEFINE;
             const std::string decalMaskDefines = decalDefines + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
@@ -165,11 +169,13 @@ namespace rasm
         const std::string shadow = readShaderFile(config, "passes/shadow.slang");
         addGraphics(requests, "shadow", shadow, "vertMain", "fragMain");
         addGraphics(requests, "shadowMask", shadow, "vertMask", "fragMask");
+        addGraphics(requests, "shadowPlainMask", getShaderVariant(PLAIN_DEFINE, shadow), "vertMask", "fragMask");
         // Whatever the configured meshlet path: setMeshletPath can choose another one at any frame.
         if (caps.meshShaders)
         {
             addMesh(requests, "shadowMesh", shadow, "meshMain", "fragMain");
             addMesh(requests, "shadowMeshMask", shadow, "meshMask", "fragMask");
+            addMesh(requests, "shadowPlainMeshMask", getShaderVariant(PLAIN_DEFINE, shadow), "meshMask", "fragMask");
         }
         addCompute(requests, "meshletCount", cull, "meshletCountMain");
         addCompute(requests, "meshletWrite", cull, "meshletWriteMain");

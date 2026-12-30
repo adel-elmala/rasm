@@ -41,6 +41,9 @@
 // every seen meshlet the early one left out. A run's meshlets past runMeshletBudget are not split: the draw goes in
 // one chunk flagged CHUNK_WHOLE, drawn whole among the meshlet draws.
 //
+// The late phase also counts, per view, what the Hi-Z hides (SceneData::hiddenStats): a view where that is little leaves
+// the Hi-Z and the late phase out for a while (updateOcclusionPause in gpuScene.cpp).
+//
 // Draw slots (WGSL and MSL: WebGPU and Metal have no draw count). The CPU draws every record itself, so a run's draws
 // are sorted into draw slots of one texture set and one geometry (Renderer's buildDrawSlots), and culling writes each
 // slot's records. countMain counts a slot's visible draws per LOD in slotCountsPtr (the atomic pool) and keeps each
@@ -214,6 +217,17 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             bool seen       = inFrustum && ((vector & VECTOR_OVERLAY) != 0 || !isOccluded(scene, sphere));
             (*scene).visibilityPtr[draw.firstInstance] = seen ? 1 : 0;
             candidate       = seen;
+            if (inFrustum && !seen && (*scene).hiddenStats != 0)
+            {
+                uint hidden = draw.indexCount / 3;
+                if (!points)
+                {
+                    GpuPtr<GeometryData> geometry = getDrawGeometry(scene, draw);
+                    hidden  = loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, selectLod(scene, geometry, sphere), GeometryLod).indexCount / 3;
+                }
+                atomicAdd((*scene).cullStatsPtr, (*scene).hiddenStats, 1);
+                atomicAdd((*scene).cullStatsPtr, (*scene).hiddenStats + 1, hidden);
+            }
         }
         bool glyphs     = false;
         if (candidate && points)
@@ -368,6 +382,8 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         if (draws > 0)
         {
             atomicAdd((*scene).cullStatsPtr, STATS_DRAWS, draws);
+            if ((*scene).hiddenStats != 0)
+                atomicAdd((*scene).cullStatsPtr, (*scene).hiddenStats + 2, draws);
             addCount64((*scene).cullStatsPtr + STATS_TRIANGLES, trianglesLow, trianglesHigh);
             addCount64((*scene).cullStatsPtr + STATS_LOD0_TRIANGLES, lod0Low, lod0High);
             addCount64((*scene).cullStatsPtr + STATS_LOD_TRIANGLES, lodLow, lodHigh);

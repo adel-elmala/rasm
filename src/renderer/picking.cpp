@@ -522,6 +522,7 @@ namespace rasm
             sceneData.projection = view.projection;
             sceneData.jitter = glm::vec2(0.0f);
             sceneData.textureLodBias = 0.0f;
+            sceneData.hiddenStats = 0;
             const glm::dmat4 clip = getPickClipMatrix(request.rect, target.width, target.height);
             getFrustumPlanes(glm::mat4(clip * glm::dmat4(view.projection) * glm::dmat4(sceneData.view)), sceneData.frustumPlanes);
             if (view.culled)

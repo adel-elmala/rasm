@@ -189,7 +189,7 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
 
 **Done when:** one command repeats every number, the report is public, and each scene RASM loses has a known cause.
 
-**Done (2026-12-29).** The report is public. `run.py` repeats every number in its tables, and `why.py` those behind the causes. The shader tests behind `P60` and the other Vulkan scenes of `P65` were run by hand. Every loss has a cause, two of them only likely (`P67`, `P69`), and a part of Bistro's gap to Godot is not explained (`P60`).
+**Done (2026-12-29).** The report is public. `run.py` repeats every number in its tables, and `why.py` those behind the causes. The shader tests behind `P60` and the other Vulkan scenes of `P65` were run by hand. What the report found was then worked on (`P13`, `P60`, `P67`, `P68`, `P69`, 2026-12-30): run again beside the other engines, RASM takes 0.5 to 14 % less time in the 12 mesh scenes, and is now the fastest in 7 of them (before, 5). The report still has the numbers from before. Every loss has a cause, two of them only likely (`P67`, `P69`), and a part of Bistro's gap to Godot is not explained (`P60`).
 
 ## Phase 11: Better images, for games
 

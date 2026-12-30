@@ -55,7 +55,7 @@ namespace rasm::rhi
         void                          bindPushConstants(MTL4::ArgumentTable* table, uint64_t& boundAddress);
         void                          setDrawIndex(uint32_t drawIndex);
         bool                          beginDraw();
-        MTL4::ComputeCommandEncoder*  beginComputeWork();
+        MTL4::ComputeCommandEncoder*  beginComputeWork(bool copy);
         void                          endCompute();
         MTL4::VisibilityOptions       takeQueueVisibility();
         bool                          isRecording(const char* what) const;
@@ -69,7 +69,7 @@ namespace rasm::rhi
         MTL4::RenderCommandEncoder*   renderEncoder       = nullptr;
         MTL4::ComputeCommandEncoder*  computeEncoder      = nullptr;
         bool                          recording           = false;
-        bool                          computeWorked       = false;    // the compute encoder has a copy or dispatch the next one waits for
+        bool                          computeWaits        = false;    // the next dispatch of the compute encoder waits for the work before it
         MetalPipeline*                renderPipeline      = nullptr;
         MetalPipeline*                encoderPipeline     = nullptr;  // the render encoder's
         MetalPipeline*                computePipeline     = nullptr;

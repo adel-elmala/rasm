@@ -597,6 +597,8 @@ namespace rasm
         for (uint32_t position = 0; position < passCount; ++position)
         {
             auto &pass = passes[executionOrder[position]];
+            if (pass.isNeeded && !pass.isNeeded())
+                continue;
 
             // An async pass records into the compute queue's batch, every other pass into the graphics one. Without
             // a compute queue both are the graphics batch, and nothing waits across queues. A batch that can't be

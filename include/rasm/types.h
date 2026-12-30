@@ -259,10 +259,10 @@ namespace rasm
         bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
         std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
-        uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB
-        uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB
-        uint32_t     geometryPoolSkins       = 1u << 20; // a skinned vertex's joints and weights, 16 B each: 16 MiB
-        uint32_t     geometryPoolMorphs      = 1u << 20; // a morph target's change to a vertex, 24 B each: 24 MiB
+        uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB, and 12 B for a copy of the position alone, which shadow maps read: 24 MiB
+        uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB, made with the first mesh that has some
+        uint32_t     geometryPoolSkins       = 1u << 20; // a skinned vertex's joints and weights, 16 B each: 16 MiB, made with the first skinned mesh
+        uint32_t     geometryPoolMorphs      = 1u << 20; // a morph target's change to a vertex, 24 B each: 24 MiB, made with the first mesh that has some
         uint32_t     geometryPoolIndices     = 1u << 24; // 4 B each: 64 MiB
         uint32_t     geometryPoolSubMeshes   = 1u << 14; // 200 B each
         uint32_t     geometryPoolMeshlets    = 1u << 17; // a meshlet's bounds and index range, 48 B each: 6 MiB
@@ -279,7 +279,7 @@ namespace rasm
         bool         showStats               = false;
         float        fixedDeltaTime          = 0.0f;     // seconds per frame for the cameras, the UI and the stats' refresh; 0: the measured frame time
         bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the shaded views' scene passes; false keeps frustum culling only
-        uint32_t     occlusionMinDraws       = 1024;     // a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling: it would cost more than it saves
+        uint32_t     occlusionMinDraws       = 1024;     // a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling: it would cost more than it saves. So does one where it hides next to nothing, for 32 frames at a time; 0: never skipped
         bool         meshLods                = true;
         float        lodErrorPixels          = 1.0f;
         int32_t      forcedLod               = -1;
@@ -316,10 +316,10 @@ namespace rasm
         bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
         std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
-        uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB
-        uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB
-        uint32_t     geometryPoolSkins       = 1u << 20; // a skinned vertex's joints and weights, 16 B each: 16 MiB
-        uint32_t     geometryPoolMorphs      = 1u << 20; // a morph target's change to a vertex, 24 B each: 24 MiB
+        uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB, and 12 B for a copy of the position alone, which shadow maps read: 24 MiB
+        uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB, made with the first mesh that has some
+        uint32_t     geometryPoolSkins       = 1u << 20; // a skinned vertex's joints and weights, 16 B each: 16 MiB, made with the first skinned mesh
+        uint32_t     geometryPoolMorphs      = 1u << 20; // a morph target's change to a vertex, 24 B each: 24 MiB, made with the first mesh that has some
         uint32_t     geometryPoolIndices     = 1u << 24; // 4 B each: 64 MiB
         uint32_t     geometryPoolSubMeshes   = 1u << 14; // 200 B each
         uint32_t     geometryPoolMeshlets    = 1u << 17; // a meshlet's bounds and index range, 48 B each: 6 MiB
@@ -340,7 +340,7 @@ namespace rasm
         bool         showStats               = false;
         float        fixedDeltaTime          = 0.0f;     // seconds per frame for the cameras, the UI and the stats' refresh; 0: the measured frame time
         bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the shaded views' scene passes; false keeps frustum culling only
-        uint32_t     occlusionMinDraws       = 1024;     // a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling: it would cost more than it saves
+        uint32_t     occlusionMinDraws       = 1024;     // a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling: it would cost more than it saves. So does one where it hides next to nothing, for 32 frames at a time; 0: never skipped
         bool         meshLods                = true;
         float        lodErrorPixels          = 1.0f;
         int32_t      forcedLod               = -1;

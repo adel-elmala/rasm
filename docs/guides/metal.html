@@ -631,7 +631,7 @@
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Device</td><td><code>MetalDevice</code> needs the Metal 4 GPU family, and says so with one error. RASM's Vulkan backend does not run on those Macs either (<code>D89</code>).</td></tr>
-  <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage. In a compute encoder, each copy or dispatch waits for the one before (<code>beginComputeWork</code>). <code>memoryBarrier</code> and <code>transitionTexture</code> record nothing. This is safe, and nothing overlaps.</td></tr>
+  <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage. In a compute encoder, a dispatch waits for the work before it only after <code>memoryBarrier</code> or <code>transitionTexture</code>, so independent dispatches, such as the culling of four shadow cascades, overlap. A copy always waits, and what follows it waits for the copy (<code>beginComputeWork</code>).</td></tr>
   <tr><td>Residency</td><td>One set for the device. Every buffer, heap and texture with memory of its own joins it when it is made (<code>makeResident</code>). <code>commitResidency</code> runs before each submit.</td></tr>
   <tr><td>Memory</td><td>Shared for buffers that the CPU writes or reads, private for the rest. Transient targets share a placement heap (<a href="memory-aliasing.html">memory aliasing</a>).</td></tr>
   <tr><td>Pipelines</td><td>Set at a pass's first draw (<code>beginDraw</code>), because Metal checks a pipeline against the pass that it is set in. Shaders compile with relaxed math. World positions keep their order of operations through <code>keepOrder</code> (<a href="large-world-precision.html">large worlds</a>).</td></tr>

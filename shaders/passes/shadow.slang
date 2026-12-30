@@ -22,7 +22,8 @@ struct CasterVertex
     float4             clipPosition;
 };
 
-// Loads the position alone: the rest of the vertex is read only by who needs it, as a terrain does (P60).
+// Loads the position alone, from the pool's own stream of them: the rest of the vertex is read only by who needs it, as a
+// terrain does (P60). A skinned vertex has no such stream.
 CasterVertex getCasterVertex(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
 {
     int skinned                = getSkinnedVertex(pc.scene, instance);
@@ -30,7 +31,7 @@ CasterVertex getCasterVertex(GpuPtr<InstanceData> instance, int vertexOffset, ui
     output.vert                = (*pc.scene).vertsPtr + (vertexID + vertexOffset);
     if (skinned >= 0)
         output.vert            = (*pc.scene).skinnedVertsPtr + (uint(skinned) + vertexID);
-    output.position            = (*output.vert).pos;
+    output.position            = skinned >= 0 ? (*output.vert).pos : (*pc.scene).positionsPtr[vertexID + vertexOffset];
     float4x4 world             = getWorldMatrix(pc.scene, instance);
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
     if ((*model).materialId == MaterialId.TERRAIN)
@@ -91,11 +92,13 @@ void fragMain()
 struct MaskOutput
 {
     float4 clipPosition     : SV_POSITION;
-    float3 objectPosition   : POSITION;     // the hashed alpha test's noise lives on the object, so it does not crawl
     float  vertexAlpha      : COLOR;
     float2 uv0              : TEXCOORD0;
+#if !defined(RASM_PLAIN)
+    float3 objectPosition   : POSITION;     // the hashed alpha test's noise lives on the object, so it does not crawl
     float2 uv1              : TEXCOORD1;
     float2 uv2              : TEXCOORD2;
+#endif
     nointerpolation uint materialIndex : MATERIAL;
 };
 
@@ -104,11 +107,13 @@ MaskOutput getMaskOutput(GpuPtr<InstanceData> instance, int vertexOffset, uint v
     CasterVertex caster     = getCasterVertex(instance, vertexOffset, vertexID);
     MaskOutput output       = {};
     output.clipPosition     = caster.clipPosition;
-    output.objectPosition   = caster.position;
     output.vertexAlpha      = getVertexColor(pc.scene, (*instance).geometryIndex, vertexID).a;
     output.uv0              = (*caster.vert).uv[0];
+#if !defined(RASM_PLAIN)
+    output.objectPosition   = caster.position;
     output.uv1              = (*caster.vert).uv[1];
     output.uv2              = (*caster.vert).uv[2];
+#endif
     output.materialIndex    = (*instance).materialIndex;
     return output;
 }
@@ -177,8 +182,14 @@ float getHashedAlphaThreshold(float3 objectPosition)
 void fragMask(MaskOutput input)
 {
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
+#if defined(RASM_PLAIN)
+    // The MASK draws of plain materials (isPlain in gpuScene.cpp), which read one UV set and are never BLEND (P60).
+    float alpha                = getBaseAlpha(model, input.uv0, input.uv0, input.uv0, input.vertexAlpha);
+    float threshold            = (*model).alphaCutoff;
+#else
     float alpha                = getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.vertexAlpha);
     float threshold            = (*model).alphaMode == AlphaMode.BLEND ? getHashedAlphaThreshold(input.objectPosition) : (*model).alphaCutoff;
+#endif
     if (alpha < threshold)
         discard;
 }
