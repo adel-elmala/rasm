@@ -45,7 +45,7 @@ namespace rasm
     {
         LightHandle                 light;
         uint32_t                    cascadeCount                        = 4;        // directional lights
-        uint32_t                    size                                = 2048;
+        uint32_t                    size                                = 2048;     // texels of a cascade, a spot light's map or a cube's face; cascades lie two in a row in one texture
         float                       distance                            = 50.0f;    // from the camera (directional), or from the light
         float                       splitLambda                         = 0.7f;     // directional lights
 
@@ -55,8 +55,8 @@ namespace rasm
     struct SceneShadow
     {
         LightHandle                 light;
-        RenderTargetHandle          maps[MAX_SHADOW_CASCADES]           = {};       // the cascades, a spot light's map, or a point light's cube
-        uint32_t                    mapCount                            = 0;
+        RenderTargetHandle          map;                                            // the cascades side by side, a spot light's map, or a point light's cube
+        uint32_t                    cascadeCount                        = 0;        // the cascades in it; 1 for a spot or a point light, 0 without a shadow
         float                       distance                            = 0.0f;
         float                       splitLambda                         = 0.0f;
 

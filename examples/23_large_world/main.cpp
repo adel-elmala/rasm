@@ -233,7 +233,7 @@ namespace
         };
         for (const rasm::SceneShadow &shadow : shadows)
         {
-            if (shadow.mapCount == 0)
+            if (!shadow.map.isValid())
                 return false;
         }
         if (!engine.addScenePasses(graph, content.scene, content.camera, target, shadows, 3))

@@ -475,7 +475,7 @@ try
     if (g == nullptr || !c::checkHandle(scene.id, __func__, "scene") || !c::checkHandle(camera.id, __func__, "camera") || !c::readShadowDesc(desc, maps, __func__, "desc"))
         return {};
     const SceneShadow added = g->owner->renderer->addShadowPasses(*g->graph, c::toCpp(scene), c::toCpp(camera), maps);
-    if (added.mapCount == 0)
+    if (!added.map.isValid())
         return {};
     g->shadows.push_back(added);
     return {g->serial << 32 | static_cast<uint64_t>(g->shadows.size())};

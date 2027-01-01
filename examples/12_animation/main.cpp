@@ -177,7 +177,7 @@ int main(int argc, char **argv)
         .depthFormat = rasm::Format::D32_SFLOAT,
     });
     const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 30.0f});
-    if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
+    if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
         return 1;
     const rasm::RenderTargetHandle resolved = taa ? engine.addTaaPass(graph, sceneTarget, camera) : sceneTarget;
     if (!resolved.isValid() || !engine.addToneMapPass(graph, resolved, camera))

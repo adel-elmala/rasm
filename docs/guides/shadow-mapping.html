@@ -809,12 +809,12 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 400" role="img" aria-label="The application calls addShadowPasses with the camera and a ShadowDesc, which returns a SceneShadow, then addScenePasses with the camera, a color target and that SceneShadow. addShadowPasses adds Cascade passes, one set per cascade, that draw depth with shadow.slang into shadow_cascade_0 to 3. The Cull and Scene passes of the shaded view read the cascades through readDepth. In fragMain, sampleShadow picks the cascade by view depth, then sampleShadowMap offsets the position along the normal and toward the light, multiplies by the cascade's matrix, reads 16 texels as four 2x2 gathers with bilinear weights and returns a lit factor that shadePBR applies to that light.">
+  <svg viewBox="0 0 760 400" role="img" aria-label="The application calls addShadowPasses with the camera and a ShadowDesc, which returns a SceneShadow, then addScenePasses with the camera, a color target and that SceneShadow. addShadowPasses adds the passes Cascades Cull and Cascades, which draw each cascade's depth with shadow.slang into its tile of shadow_cascades. The Cull and Scene passes of the shaded view read the cascades through readDepth. In fragMain, sampleShadow picks the cascade by view depth, then sampleShadowMap offsets the position along the normal and toward the light, multiplies by the cascade's matrix, reads 16 texels as four 2x2 gathers with bilinear weights and returns a lit factor that shadePBR applies to that light.">
     <text x="20" y="22" class="title t-cpu">application · once, when building the graph</text>
     <rect x="20"  y="32" width="340" height="62" rx="6" class="cpu"/>
     <text x="190" y="52" class="mid mono small">shadow = addShadowPasses(graph, scene,</text>
     <text x="190" y="68" class="mid mono small">camera, {sun, 4 cascades, ...})</text>
-    <text x="190" y="85" class="mid small">makes the cascades' depth-only targets</text>
+    <text x="190" y="85" class="mid small">makes the cascades' depth-only target</text>
     <rect x="400" y="32" width="340" height="62" rx="6" class="cpu"/>
     <text x="570" y="52" class="mid mono small">addScenePasses(graph, scene, camera,</text>
     <text x="570" y="68" class="mid mono small">target, &amp;shadow, 1)</text>
@@ -825,13 +825,12 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
     <text x="250" y="116" class="title t-gpu">GPU · every frame, in graph order</text>
     <rect x="20"  y="128" width="200" height="66" rx="6" class="gpu"/>
     <text x="120" y="150" class="mid mono">Cascades Cull,</text>
-    <text x="120" y="166" class="mid mono small">Cascade 0 … 3</text>
+    <text x="120" y="166" class="mid mono">Cascades</text>
     <text x="120" y="183" class="mid small">one view per cascade</text>
     <line x1="220" y1="161" x2="268" y2="161" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="270" y="128" width="150" height="66" rx="6" class="mem"/>
-    <text x="345" y="150" class="mid mono small">shadow_cascade_0</text>
-    <text x="345" y="166" class="mid small">…</text>
-    <text x="345" y="183" class="mid mono small">shadow_cascade_3</text>
+    <text x="345" y="158" class="mid mono small">shadow_cascades</text>
+    <text x="345" y="176" class="mid small">a tile per cascade</text>
     <line x1="420" y1="161" x2="488" y2="161" class="arrow mem" marker-end="url(#ah-mem)"/>
     <text x="454" y="152" class="mid small">readDepth</text>
     <rect x="490" y="128" width="250" height="66" rx="6" class="gpu"/>
@@ -862,9 +861,9 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
 
     <text x="20" y="330" class="small">Lit when its depth ≥ the map's (reversed-Z). Off a cascade's edge: the next cascade. Past the last split: lit, faded in.</text>
     <text x="20" y="350" class="small">Both offsets use the texel size 2 · w / (|row 0 of the matrix| · size); w is 1 in a cascade's orthographic box.</text>
-    <text x="20" y="370" class="small">The graph stores each cascade's depth after its passes and moves it to SAMPLED before the Scene passes.</text>
+    <text x="20" y="370" class="small">The graph stores the cascades' depth after their pass and moves it to SAMPLED before the Scene passes.</text>
   </svg>
-  <figcaption>Each cascade is a normal scene view, culled on the GPU with the cascade's box and by <a href="cascaded-shadows.html#casters">whose shadow can reach its slice</a>. There is no occlusion culling in a shadow map: it would <a href="occlusion-culling.html#other-views">cost more than it saves</a>. One pass, <samp>Cascades Cull</samp>, culls all cascades, and each has its own draw pass, <samp>Cascade 0</samp> and so on, so the GPU timers and the graph dump tell the maps apart. A cascade's view picks each caster's LOD from the shaded view's camera and size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
+  <figcaption>Each cascade is a normal scene view, culled on the GPU with the cascade's box and by <a href="cascaded-shadows.html#casters">whose shadow can reach its slice</a>. There is no occlusion culling in a shadow map: it would <a href="occlusion-culling.html#other-views">cost more than it saves</a>. One pass, <samp>Cascades Cull</samp>, culls all cascades, and one, <samp>Cascades</samp>, draws them into <a href="cascaded-shadows.html#one-map">one texture</a>: these are their names in the GPU timers and the graph dump. A cascade's view picks each caster's LOD from the shaded view's camera and size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>

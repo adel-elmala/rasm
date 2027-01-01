@@ -264,17 +264,17 @@ namespace rasm
             const float nearZ = getNearZ(camera);
             if (!(shadow.distance > nearZ))
                 return false;
-            getShadowSplits(nearZ, shadow.distance, shadow.splitLambda, shadow.mapCount, splits);
+            getShadowSplits(nearZ, shadow.distance, shadow.splitLambda, shadow.cascadeCount, splits);
             const glm::dmat4 world = glm::inverse(view);
-            for (uint32_t i = 0; i < shadow.mapCount; ++i)
+            for (uint32_t i = 0; i < shadow.cascadeCount; ++i)
                 maps[i] = fitShadowCascade(projection, world, light.direction, i == 0 ? nearZ : splits[i - 1], splits[i], mapSize, shadow.distance);
             return true;
         }
 
-        // The same light and maps: a scene view of such a shadow is kept when only its distance or split changes.
+        // The same light and map: a scene view of such a shadow is kept when only its distance or split changes.
         bool sameShadowMaps(const SceneShadow &a, const SceneShadow &b)
         {
-            return a.light == b.light && a.mapCount == b.mapCount && std::equal(a.maps, a.maps + MAX_SHADOW_CASCADES, b.maps);
+            return a.light == b.light && a.cascadeCount == b.cascadeCount && a.map == b.map;
         }
 
         bool holdsShadow(const SceneView &view, const SceneShadow &shadow)
@@ -1388,14 +1388,14 @@ namespace rasm
         for (uint32_t s = 0; s < shadowCount; ++s)
         {
             const SceneShadow &shadow = shadows[s];
-            bool drawn = shadow.mapCount > 0 && shadow.mapCount <= MAX_SHADOW_CASCADES;
-            for (uint32_t i = 0; drawn && i < shadow.mapCount; ++i)
+            bool drawn = shadow.cascadeCount > 0 && shadow.cascadeCount <= MAX_SHADOW_CASCADES;
+            for (uint32_t i = 0; drawn && i < shadow.cascadeCount; ++i)
             {
                 drawn = false;
                 for (uint32_t heldView : graph.sceneViews)
                 {
                     const SceneView &held = gpuScene->views[heldView];
-                    drawn = drawn || (held.scene == scene && held.camera == camera && held.renderTarget == shadow.maps[i] && held.depthOnly && held.shadows[0] == shadow);
+                    drawn = drawn || (held.scene == scene && held.camera == camera && held.renderTarget == shadow.map && held.face == i && held.depthOnly && held.shadows[0] == shadow);
                 }
             }
             if (!drawn)
@@ -1449,12 +1449,20 @@ namespace rasm
     // cube is drawn by a view per face. The view that reads the shadow gets it from addScenePasses.
     SceneShadow Renderer::addShadowPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const ShadowDesc &desc)
     {
-        return addShadowPasses(graph, scene, camera, desc, nullptr);
+        return addShadowPasses(graph, scene, camera, desc, RenderTargetHandle{});
     }
 
-    // maps: the shadow's maps, made by the caller for this light, size and count (the ViewGraph's, which views of other
-    // cameras draw too); null: new ones in the graph.
-    SceneShadow Renderer::addShadowPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const ShadowDesc &desc, const RenderTargetHandle *maps)
+    RenderTargetDesc Renderer::getShadowMapDesc(LightType type, const ShadowDesc &desc)
+    {
+        const bool directional = type == LightType::DIRECTIONAL;
+        const glm::uvec2 cells = directional ? getCascadeGrid(desc.cascadeCount) : glm::uvec2(1);
+        const std::string light = std::to_string(desc.light.index);
+        return {.name = directional ? "shadow_cascades" : (type == LightType::POINT ? "shadow_cube_" : "shadow_spot_") + light, .width = desc.size * cells.x, .height = desc.size * cells.y, .depthFormat = DEPTH_FORMAT, .cube = type == LightType::POINT};
+    }
+
+    // map: the shadow's map, made by the caller for this light, size and count (the ViewGraph's, which views of other
+    // cameras draw too); invalid: a new one in the graph.
+    SceneShadow Renderer::addShadowPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const ShadowDesc &desc, const RenderTargetHandle &map)
     {
         if (!isLive(camera))
         {
@@ -1486,20 +1494,17 @@ namespace rasm
             return {};
         }
 
-        SceneShadow shadow = {.light = desc.light, .mapCount = directional ? desc.cascadeCount : 1, .distance = desc.distance, .splitLambda = directional ? desc.splitLambda : 0.0f};
-        if (maps != nullptr)
-            std::copy(maps, maps + shadow.mapCount, shadow.maps);
+        SceneShadow shadow = {.light = desc.light, .map = map, .cascadeCount = directional ? desc.cascadeCount : 1, .distance = desc.distance, .splitLambda = directional ? desc.splitLambda : 0.0f};
 
-        // Each map, and each face of a cube, is a view, so check for room before adding any, and leave no map without a
+        // Each cascade, and each face of a cube, is a view, so check for room before adding any, and leave no map without a
         // reader. A view another graph holds already (the same maps) needs none.
         const uint32_t viewCount = directional ? desc.cascadeCount : (type == LightType::POINT ? CUBE_FACES : 1);
         uint32_t neededViews = viewCount;
-        for (uint32_t i = 0; maps != nullptr && i < viewCount; ++i)
+        for (uint32_t i = 0; map.isValid() && i < viewCount; ++i)
         {
-            const bool cube = type == LightType::POINT;
             for (const SceneView &view : gpuScene->views)
             {
-                if (view.graphs > 0 && view.depthOnly && view.scene == scene && view.camera == camera && view.renderTarget == shadow.maps[cube ? 0 : i] && view.face == (cube ? i : 0) && sameShadowMaps(view.shadows[0], shadow))
+                if (view.graphs > 0 && view.depthOnly && view.scene == scene && view.camera == camera && view.renderTarget == map && view.face == i && sameShadowMaps(view.shadows[0], shadow))
                 {
                     --neededViews;
                     break;
@@ -1515,30 +1520,26 @@ namespace rasm
             return {};
         }
 
-        for (uint32_t i = 0; maps == nullptr && i < shadow.mapCount; ++i)
+        if (!map.isValid())
         {
-            std::string name = "shadow_cascade_" + std::to_string(i);
-            if (!directional)
-                name = (type == LightType::POINT ? "shadow_cube_" : "shadow_spot_") + std::to_string(desc.light.index);
-            shadow.maps[i] = graph.createRenderTarget({.name = name, .width = desc.size, .height = desc.size, .depthFormat = DEPTH_FORMAT, .cube = type == LightType::POINT});
-            if (!shadow.maps[i].isValid())
+            shadow.map = graph.createRenderTarget(getShadowMapDesc(type, desc));
+            if (!shadow.map.isValid())
             {
-                spdlog::error("addShadowPasses could not create the shadow's render targets.");
+                spdlog::error("addShadowPasses could not create the shadow's map.");
                 return {};
             }
         }
-        const auto shadowCull = std::make_shared<ShadowCullPass>();
+        const auto shared = std::make_shared<ShadowPasses>();
         for (uint32_t i = 0; i < viewCount; ++i)
         {
-            const bool cube = type == LightType::POINT;
             const size_t firstPass = graph.passes.size();
-            if (!addSceneViewPasses(graph, scene, camera, shadow.maps[cube ? 0 : i], cube ? i : 0, &shadow, 1, true, nullptr, 0, shadowCull))
+            if (!addSceneViewPasses(graph, scene, camera, shadow.map, i, &shadow, 1, true, nullptr, 0, shared))
                 return {};
-            // The caller's maps may hold another view's depth from earlier in the frame (the ViewGraph's shadow sets):
-            // the first pass that draws each one clears it.
-            for (size_t p = firstPass; maps != nullptr && p < graph.passes.size(); ++p)
+            // The caller's map may hold another view's depth from earlier in the frame (the ViewGraph's shadow sets):
+            // the first pass that draws it, or a cube's face, clears it.
+            for (size_t p = firstPass; map.isValid() && p < graph.passes.size(); ++p)
             {
-                if (!graph.passes[p].compute && graph.passes[p].outputRenderTarget == shadow.maps[cube ? 0 : i])
+                if (!graph.passes[p].compute && graph.passes[p].outputRenderTarget == map)
                 {
                     graph.passes[p].clearsOutput = true;
                     break;
@@ -1549,7 +1550,7 @@ namespace rasm
     }
 
     bool Renderer::addSceneViewPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget, uint32_t face, const SceneShadow *shadows, uint32_t shadowCount, bool depthOnly,
-                                      const RenderTargetHandle *sampled, uint32_t sampledCount, const std::shared_ptr<ShadowCullPass> &shadowCull)
+                                      const RenderTargetHandle *sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses> &shared)
     {
         // A view's passes run once per frame: a second set would read its own visibility as last frame's.
         for (uint32_t heldView : graph.sceneViews)
@@ -1582,11 +1583,8 @@ namespace rasm
             cullName = type == LightType::POINT ? "Cube " + light + " Cull" : (type == LightType::SPOT ? drawName + " Cull" : "Cascades Cull");
             if (type == LightType::POINT)
                 drawName = "Cube " + light + " Face " + std::to_string(face);
-            for (uint32_t i = 0; type == LightType::DIRECTIONAL && i < shadows[0].mapCount; ++i)
-            {
-                if (shadows[0].maps[i] == renderTarget)
-                    drawName = "Cascade " + std::to_string(i);
-            }
+            if (type == LightType::DIRECTIONAL)
+                drawName = "Cascades";
         }
 
         // A shaded view's first culling pass also sorts its lights into clusters, which its draw passes read.
@@ -1611,7 +1609,8 @@ namespace rasm
                 builder.write(sceneView.particleDraws);
         };
         // A shaded view's draws also read where the frame before drew a skinned vertex, for motion.
-        auto drawScenePass = [&sceneView, &clusters, &animation, &particles, renderTarget, face, sampled, sampledCount](PassBuilder &builder)
+        const bool cube = ctx.getRenderTargetDesc(renderTarget).cube;
+        auto drawScenePass = [&sceneView, &clusters, &animation, &particles, renderTarget, face, cube, sampled, sampledCount](PassBuilder &builder)
         {
             for (uint32_t i = 0; i < sampledCount; ++i)
                 builder.read(sampled[i]);
@@ -1630,30 +1629,28 @@ namespace rasm
             if (clusters.buffers[0].isValid())
                 builder.read(clusters.buffers);
             for (uint32_t s = 0; !sceneView.depthOnly && s < sceneView.shadowCount; ++s)
-            {
-                for (uint32_t i = 0; i < sceneView.shadows[s].mapCount; ++i)
-                    builder.readDepth(sceneView.shadows[s].maps[i]);
-            }
-            builder.write(renderTarget, face);
+                builder.readDepth(sceneView.shadows[s].map);
+            // A cascade's face is its tile of the one layer.
+            builder.write(renderTarget, cube ? face : 0);
         };
 
         // The maps of one shadow are culled in one pass, before the first of them is drawn.
-        const bool joinsCull = shadowCull && shadowCull->pass != UINT32_MAX;
-        if (shadowCull)
-            shadowCull->views.push_back(view);
+        const bool joinsCull = shared && shared->cull != UINT32_MAX;
+        if (shared)
+            shared->views.push_back(view);
         if (joinsCull)
         {
-            PassBuilder builder(graph, shadowCull->pass);
+            PassBuilder builder(graph, shared->cull);
             writeCulling(builder);
         }
-        else if (shadowCull)
+        else if (shared)
         {
-            graph.addAsyncComputePass(cullName, writeCulling, [this, shadowCull](RenderContext &)
+            graph.addAsyncComputePass(cullName, writeCulling, [this, shared](RenderContext &)
                                       {
-                                          for (uint32_t shadowView : shadowCull->views)
+                                          for (uint32_t shadowView : shared->views)
                                               prepareSceneView(shadowView);
-                                          recordSceneCulling(shadowCull->views.data(), static_cast<uint32_t>(shadowCull->views.size()), CULL_EARLY); });
-            shadowCull->pass = static_cast<uint32_t>(graph.passes.size() - 1);
+                                          recordSceneCulling(shared->views.data(), static_cast<uint32_t>(shared->views.size()), CULL_EARLY); });
+            shared->cull = static_cast<uint32_t>(graph.passes.size() - 1);
         }
         else
         {
@@ -1677,6 +1674,22 @@ namespace rasm
                         recordLightClusters(view, getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), view));
                     recordParticleCull(view);
                 });
+        }
+        // A light's cascades are drawn in one pass, each into its tile of the map.
+        if (shared && registry.lights[shadows[0].light.index].type == LightType::DIRECTIONAL)
+        {
+            if (shared->draw != UINT32_MAX)
+            {
+                PassBuilder builder(graph, shared->draw);
+                drawScenePass(builder);
+                return true;
+            }
+            graph.addPass(drawName, drawScenePass, [this, shared](RenderContext &)
+                          {
+                              for (uint32_t cascadeView : shared->views)
+                                  drawCascade(cascadeView); });
+            shared->draw = static_cast<uint32_t>(graph.passes.size() - 1);
+            return true;
         }
         // The sky goes behind what the view's last draw pass of the frame drew: the late pass, unless this frame has
         // none (no Hi-Z, or frozen culling).
@@ -2374,8 +2387,9 @@ namespace rasm
         }
 
         const auto &renderTargetData = ctx.getRenderTarget(view.renderTarget);
-        const uint32_t width = renderTargetData.width;
-        const uint32_t height = renderTargetData.height;
+        const glm::uvec2 cells = view.depthOnly && view.shadowCount > 0 ? getCascadeGrid(view.shadows[0].cascadeCount) : glm::uvec2(1);
+        const uint32_t width = renderTargetData.width / cells.x;
+        const uint32_t height = renderTargetData.height / cells.y;
         const TextureHandle depthTexture = renderTargetData.attachments[frame].depth;
 
         // Each run drawn by meshlets has a range of meshlet draws: room for its meshlets, up to what is left of the
@@ -2539,7 +2553,7 @@ namespace rasm
         {
             const SceneShadow &shadow = view.shadows[s];
             const bool inScene = isLive(shadow.light) && shadow.light.index < lightScenes.size() && (lightScenes[shadow.light.index] & (1u << view.scene.index)) != 0;
-            shadowLit[s] = inScene && getShadowMaps(registry.lights[shadow.light.index], cameraRef, cameraProjection, worldCameraView, shadow, ctx.getRenderTarget(shadow.maps[0]).width, view.face, shadowMaps[s], splits[s]);
+            shadowLit[s] = inScene && getShadowMaps(registry.lights[shadow.light.index], cameraRef, cameraProjection, worldCameraView, shadow, ctx.getRenderTarget(shadow.map).width / getCascadeGrid(shadow.cascadeCount).x, view.face, shadowMaps[s], splits[s]);
         }
         if (shadowView && !shadowLit[0])
             return;
@@ -2548,21 +2562,20 @@ namespace rasm
         sceneData.projection = exportFrame != nullptr ? exportFrame->tileClip * cameraProjection : cameraProjection;
         sceneData.view = cameraView;
         sceneData.pixelScale = exportFrame != nullptr ? exportFrame->pixelScale : 1.0f;
-        for (uint32_t i = 0; shadowView && i < view.shadows[0].mapCount; ++i)
+        if (shadowView)
         {
-            if (view.shadows[0].maps[i] != view.renderTarget)
-                continue;
+            const Light &light = registry.lights[view.shadows[0].light.index];
+            const uint32_t i = light.type == LightType::DIRECTIONAL ? view.face : 0;
             sceneData.projection = shadowMaps[0][i].projection;
             sceneData.view = toRenderMatrix(shadowMaps[0][i].view, origin);
             // A cascade's box holds more than its slice of the view, so its casters are culled by the slice too. The slice
             // starts one cascade early, where a lookup pushed off that cascade's edge reads this one (lib/shadow.slang).
             // An orthographic slice is as wide near the camera as far away, so such a lookup can skip cascades: it starts
             // at the camera.
-            const Light &light = registry.lights[view.shadows[0].light.index];
             if (light.type == LightType::DIRECTIONAL)
             {
                 const bool orthographic = cameraProjection[3][3] != 0.0f;
-                const float texel = 2.0f / (sceneData.projection[0][0] * static_cast<float>(ctx.getRenderTarget(view.renderTarget).width));
+                const float texel = 2.0f / (sceneData.projection[0][0] * static_cast<float>(width));
                 sceneData.clipPlaneCount = getCasterPlanes(cameraProjection, cameraView, light.direction, i < 2 || orthographic ? getNearZ(cameraRef) : splits[0][i - 2], splits[0][i], SHADOW_LOOKUP_TEXELS * texel, sceneData.clipPlanes);
             }
         }
@@ -2670,12 +2683,12 @@ namespace rasm
                 continue;
             const SceneShadow &shadow = view.shadows[s];
             const bool cube = registry.lights[shadow.light.index].type == LightType::POINT;
-            sceneData.shadowedLights[sceneData.shadowedLightCount++] = {.light = static_cast<uint32_t>(shadow.light.index), .firstMap = mapCount, .mapCount = shadow.mapCount};
-            for (uint32_t i = 0; i < shadow.mapCount; ++i)
+            sceneData.shadowedLights[sceneData.shadowedLightCount++] = {.light = static_cast<uint32_t>(shadow.light.index), .firstMap = mapCount, .mapCount = shadow.cascadeCount};
+            for (uint32_t i = 0; i < shadow.cascadeCount; ++i)
             {
                 gfx::ShadowMap &map = sceneData.shadowMaps[mapCount++];
                 map.matrix = cube ? shadowMaps[s][i].projection : toRenderMatrix(glm::dmat4(shadowMaps[s][i].projection) * shadowMaps[s][i].view, origin);
-                map.texture = ctx.getBindlessTextureIndex(ctx.getRenderTarget(shadow.maps[i]).attachments[frame].depth);
+                map.texture = ctx.getBindlessTextureIndex(ctx.getRenderTarget(shadow.map).attachments[frame].depth);
                 map.split = splits[s][i];
             }
         }
@@ -3117,6 +3130,19 @@ namespace rasm
             }
             ctx.addPassTextures(commandBuffer, decalTextures.data(), static_cast<uint32_t>(decalTextures.size()));
         }
+    }
+
+    // One cascade of a directional light, into its tile of the map.
+    void Renderer::drawCascade(uint32_t viewIndex)
+    {
+        const SceneView &view = gpuScene->views[viewIndex];
+        const RenderTarget &target = ctx.getRenderTarget(view.renderTarget);
+        const uint32_t size = target.width / getCascadeGrid(view.shadows[0].cascadeCount).x;
+        const glm::uvec2 start = getCascadeCell(view.shadows[0].cascadeCount, view.face) * size;
+        const CommandBufferHandle commandBuffer = frameResources[frameCount].commandBuffer;
+        ctx.setViewport(commandBuffer, static_cast<float>(start.x), static_cast<float>(start.y), static_cast<float>(size), static_cast<float>(size));
+        ctx.setScissor(commandBuffer, static_cast<int32_t>(start.x), static_cast<int32_t>(start.y), size, size);
+        drawSceneView(viewIndex, CULL_EARLY);
     }
 
     // Culling packs a run's visible draws at the start of its range and counts them, so each run is one indirect

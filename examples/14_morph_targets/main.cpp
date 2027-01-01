@@ -228,7 +228,7 @@ int main(int argc, char **argv)
     if (cascades > 0)
     {
         shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = cascades, .size = 2048, .distance = 20.0f});
-        if (shadow.mapCount == 0)
+        if (!shadow.map.isValid())
             return 1;
     }
     if (!engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, cascades > 0 ? 1 : 0))

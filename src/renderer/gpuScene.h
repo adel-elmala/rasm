@@ -51,10 +51,12 @@ namespace rasm
     constexpr uint8_t                   POINT_RUN_GLYPHS                                                    = 2;
     constexpr uint8_t                   POINT_RUN_GLYPHS_TWO_SIDED                                          = 3;
 
-    // The one culling pass of a shadow's maps (addShadowPasses): the scene views it culls, whose dispatches run side by side.
-    struct ShadowCullPass
+    // What the scene views of one shadow share (addShadowPasses): one pass culls them all, its dispatches side by side, and
+    // one pass draws a directional light's cascades.
+    struct ShadowPasses
     {
-        uint32_t                        pass                                                                = UINT32_MAX;   // in the graph, once the first view is added
+        uint32_t                        cull                                                                = UINT32_MAX;   // in the graph, once the first view is added
+        uint32_t                        draw                                                                = UINT32_MAX;
         std::vector<uint32_t>           views                                                               = {};
     };
 

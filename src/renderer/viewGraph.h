@@ -35,17 +35,17 @@ namespace rasm
         bool                        used                = false;    // in the list the graph was built from
     };
 
-    // The maps of a light's shadows of one size and count, kept from one graph to the next. Views of different cameras
+    // The map of a light's shadow of one size and cascade count, kept from one graph to the next. Views of different cameras
     // draw them in turn, each from its own camera before its scene passes read them, so a set costs its memory once
     // whatever the number of views.
     struct ShadowSet
     {
         LightHandle                 light;
         uint32_t                    size                = 0;
-        uint32_t                    mapCount            = 0;
+        uint32_t                    cascadeCount        = 0;
         bool                        cube                = false;
-        RenderTargetHandle          maps[MAX_SHADOW_CASCADES] = {};
-        uint32_t                    number              = 0;        // names its maps: shadow_cascade_0 for 0, shadow_cascade_0_1, ... for the others
+        RenderTargetHandle          map;
+        uint32_t                    number              = 0;        // names its map: shadow_cascades for 0, shadow_cascades_1, ... for the others
         std::vector<CameraHandle>   cameras;                        // the cameras whose views draw it in the graph being built
     };
 
@@ -64,7 +64,7 @@ namespace rasm
     private:
         void                        build(const View* views, uint32_t viewCount);
         bool                        addView(RenderGraph& graph, const View& view, glm::uvec2 size);
-        const RenderTargetHandle*   getShadowMaps(const ShadowDesc& desc, CameraHandle camera);
+        RenderTargetHandle          getShadowMap(const ShadowDesc& desc, CameraHandle camera);
         void                        destroyState(ViewState& state);
 
         Renderer&                           renderer;
