@@ -865,7 +865,12 @@ namespace rasm::gfx
         float            occlusionStrength;         // 0 to 1: the share of the occlusion that counts
         float            occlusionPixelsPerUnit;    // pixels of the half-size image per world unit, at clip w 1
         uint32_t         occlusionDepthTexture;     // bindless: the depth it is found from, read by the occlusion passes alone
-        uint32_t         occlusionPadding[3];
+        uint32_t         skyView;                   // bindless: an atmosphere's table of the sky, drawn instead of environmentSky (lib/atmosphere.slang); INVALID_TEXTURE_INDEX: none
+        float            skyHorizonAngle;           // radians from straight up to the horizon
+        uint32_t         skyPadding;
+        glm::vec3        sunDirection;              // to the sun, in the environment's frame
+        glm::vec3        sunDiskColor;              // the sun's disk in the sky; 0: not drawn
+        uint32_t         skyPadding2[2];
     };
 
     struct PushConstants
@@ -882,6 +887,26 @@ namespace rasm::gfx
         uint32_t         source;
         uint32_t         target;
         float            roughness;
+        uint32_t         size;
+    };
+
+    // The sky bake's (shaders/passes/skyAtmosphere.slang): what it makes the sky from, a storage slot and the cube's width.
+    struct SkyParams
+    {
+        glm::vec3        sunDirection;
+        float            sunIntensity;
+        glm::vec3        groundColor;
+        float            height;                    // km
+        float            haze;
+        uint32_t         transmittance;
+        uint32_t         scattering;
+        uint32_t         skyView;
+    };
+
+    struct SkyPushConstants
+    {
+        uint64_t         params;
+        uint32_t         target;
         uint32_t         size;
     };
 
@@ -1101,7 +1126,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, clipPlaneCount) == 2508, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, clipPlanes) == 2520, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, occlusionTexture) == 2648, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2680, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2712, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
     static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");
@@ -1216,6 +1241,8 @@ namespace rasm::gfx
     static_assert(offsetof(BloomPushConstants, scale) == 12, "BloomPushConstants must match the shader's scalar layout");
     static_assert(sizeof(EnvironmentPushConstants) == PUSH_CONSTANTS_SIZE, "EnvironmentPushConstants must fill the pipelines' push-constant range");
     static_assert(offsetof(EnvironmentPushConstants, size) == 12, "EnvironmentPushConstants must match the shader's scalar layout");
+    static_assert(sizeof(SkyPushConstants) == PUSH_CONSTANTS_SIZE, "SkyPushConstants must fill the push-constant range");
+    static_assert(sizeof(SkyParams) == 48, "SkyParams must match the shader's scalar layout");
     static_assert(sizeof(UiPushConstants) == PUSH_CONSTANTS_SIZE, "UiPushConstants must fill the push-constant range");
     static_assert(offsetof(UiPushConstants, displaySize) == 12, "UiPushConstants must match the shader's scalar layout");
     static_assert(offsetof(ToneMapPushConstants, exposure) == 4, "ToneMapPushConstants must match the shader's scalar layout");

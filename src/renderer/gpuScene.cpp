@@ -3512,6 +3512,9 @@ namespace rasm
         if (!view.sky || view.debugView != DebugView::NONE)
             return;
         addSceneTextures(viewIndex);
+        const EnvironmentHandle environment = registry.scenes[view.scene.index].environment.environment;
+        if (ctx.bindsPassTextures() && environments->environments[environment.index].isSky)
+            ctx.addPassTextures(frameResources[frameCount].commandBuffer, &environments->environments[environment.index].sky.tables[SKY_TABLES - 1], 1);
         PipelineHandle &skyPipeline = getShadedPipelines(*gpuScene, ctx, view).skyPipeline;
         if (!skyPipeline.isValid())
         {

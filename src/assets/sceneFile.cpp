@@ -463,7 +463,12 @@ namespace rasm
         data.environment = sceneRef.environment;
         const EnvironmentHandle environment = sceneRef.environment.environment;
         data.environment.environment = {};
-        if (renderer.isLive(environment))
+        SkyDesc sky;
+        if (renderer.getSky(environment, sky))
+        {
+            data.atmosphere = sky;
+        }
+        else if (renderer.isLive(environment))
         {
             const auto source = impl.environmentSources.find(environment);
             std::string pathError = "made in code, with no file";
@@ -527,6 +532,15 @@ namespace rasm
             if (!loaded.environment.isValid())
             {
                 error = fmt::format("environment '{}' can't be loaded", data.environmentPath);
+                return false;
+            }
+        }
+        if (data.atmosphere.has_value())
+        {
+            loaded.environment = renderer.createSky(*data.atmosphere);
+            if (!loaded.environment.isValid())
+            {
+                error = "the environment's atmosphere can't be made";
                 return false;
             }
         }

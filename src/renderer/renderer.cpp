@@ -978,7 +978,7 @@ namespace rasm
         finishPickSubmit(presenting);
         finishExportSubmit(presenting);
         finishExposureSubmit(presenting);
-        finishEnvironmentBakes();
+        finishEnvironmentBakes(presenting);
         for (uint32_t i = 0; i < MAX_WINDOWS && presenting; ++i)
         {
             if (!windowFrames[i].acquired)

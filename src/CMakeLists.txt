@@ -91,6 +91,7 @@ target_sources(rasm_renderer PRIVATE
     "assets/environment.cpp"
     "assets/material.cpp"
     "scene/scene.cpp"
+    "scene/sky.cpp"
     "scene/entity.cpp"
     "scene/camera.cpp"
     "scene/cameraController.cpp"

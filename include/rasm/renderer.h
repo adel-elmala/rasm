@@ -15,6 +15,7 @@
 #include "rasm/light.h"
 #include "rasm/mesh.h"
 #include "rasm/decal.h"
+#include "rasm/sky.h"
 #include "rasm/particles.h"
 #include "rasm/picking.h"
 #include "rasm/pointCloud.h"
@@ -55,6 +56,7 @@ namespace rasm
     struct ParticleEmitterState;
     struct AnimationTrack;
     struct AnimationLayerState;
+    struct Environment;
     struct Environments;
     struct SceneDrawList;
     struct ShadowPasses;
@@ -152,6 +154,12 @@ namespace rasm
         void                        destroyMaterial(MaterialHandle material);
         void                        destroyLight(LightHandle light);
         void                        destroyEnvironment(EnvironmentHandle environment);
+        // A sky made from a description (rasm/sky.h) in place of an image: an environment like a loaded one, for
+        // setSceneEnvironment, there from the next frame on. A change is baked on the GPU, at most every second frame.
+        // Invalid for a bad desc.
+        EnvironmentHandle           createSky(const SkyDesc& desc);
+        bool                        updateSky(EnvironmentHandle sky, const SkyDesc& desc);
+        bool                        getSky(EnvironmentHandle sky, SkyDesc& desc) const;
         // Refused while a render graph draws a view of it: destroy the graph first. Renderer::render lets go by itself.
         void                        destroyCamera(CameraHandle camera);
         void                        destroyScene(SceneHandle scene);
@@ -610,9 +618,10 @@ namespace rasm
         EnvironmentHandle           createEnvironment(const std::string& name);
         bool                        setEnvironmentImage(EnvironmentHandle environment, const std::string& name, const EnvironmentRaw& raw);
         void                        textureLoaded(TextureHandle texture);
+        bool                        createEnvironmentCubes(Environment& environment, uint32_t cubeSize, uint32_t specularSize);
         bool                        createEnvironments();
         void                        recordEnvironmentBakes();
-        void                        finishEnvironmentBakes();
+        void                        finishEnvironmentBakes(bool submitted);
         void                        drawSky(uint32_t view);
         void                        drawGrid(uint32_t view);
         PipelineHandle              getToneMapPipeline(Format format, DebugView shown);

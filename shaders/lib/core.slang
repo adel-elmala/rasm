@@ -489,7 +489,12 @@ struct SceneData
     float                      occlusionStrength;                 // 0 to 1: the share of the occlusion that counts
     float                      occlusionPixelsPerUnit;            // pixels of the half-size image per world unit, at clip w 1
     uint32_t                   occlusionDepthTexture;             // bindless: the depth it is found from, read by the occlusion passes alone
-    uint32_t                   occlusionPadding[3];
+    uint32_t                   skyView;                           // bindless: an atmosphere's table of the sky, drawn instead of environmentSky (lib/atmosphere.slang); INVALID_TEXTURE_INDEX: none
+    float                      skyHorizonAngle;                   // radians from straight up to the horizon
+    uint32_t                   skyPadding;
+    float3                     sunDirection;                      // to the sun, in the environment's frame
+    float3                     sunDiskColor;                      // the sun's disk in the sky; 0: not drawn
+    uint32_t                   skyPadding2[2];
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL
