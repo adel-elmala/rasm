@@ -16,7 +16,7 @@ static const uint   CHUNK_LOD_MASK      = 0xFF;
 static const uint   CHUNK_WHOLE         = 1u << 8;
 static const uint   CHUNK_DRAWN_EARLY   = 1u << 9;
 static const uint   CHUNK_EARLY_MESHLETS = 1u << 10;
-// The meshlet dispatches' and task draws' groups: x, then rows of x. Must match MESHLET_DISPATCH_WIDTH in gpuScene.cpp.
+// The meshlet dispatches' and task draws' groups: x, then rows of x. WebGPU and Vulkan promise at least 65535.
 static const uint   MESHLET_DISPATCH_WIDTH = 65535;
 // The meshlet dispatches' and task draws' pc.argument: the phase, and the run above it.
 static const uint   MESHLET_RUN_SHIFT   = 4;

@@ -401,7 +401,7 @@ struct SceneData
     uint32_t                   viewportHeight;
     float                      lodErrorPixels;                    // culling picks the coarsest LOD whose error stays under this on screen
     int32_t                    forcedLod;                         // >= 0: every draw uses this LOD (or its mesh's coarsest), for debugging
-    ShadowMap                  shadowMaps[MAX_SHADOW_MAPS];       // the maps of the shadowed lights, found through Light::shadowMap
+    ShadowMap                  shadowMaps[MAX_SHADOW_MAPS];       // the maps of the shadowed lights, found through ShadowedLight::firstMap
     float                      lodPixelsPerUnit;                  // the LOD camera's pixels per world unit at view depth 1 (lodSelection.slang)
     float4                     lodDepthPlane;                     // dot(lodDepthPlane, float4(p, 1)) is p's view depth from the LOD camera; 0 if orthographic
     uint32_t                   environmentSpecular;               // bindless cube of prefiltered light; INVALID_TEXTURE_INDEX: no environment

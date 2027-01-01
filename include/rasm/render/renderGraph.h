@@ -128,7 +128,6 @@ namespace rasm
             QueueUse        queues[QUEUE_COUNT];
         };
 
-        void                analyzeDependencies();
         void                removePass(uint32_t passIdx);
         bool                bufferBarrier(const Pass& pass, QueueType queue, PipelineStage& before, PipelineStage& after);
         void                waitForOtherQueue(const Access& access, QueueType queue, bool writes);

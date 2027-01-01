@@ -255,8 +255,8 @@ namespace rasm
         bool                        resizeRenderTarget(const RenderTargetHandle& renderTarget, uint32_t width, uint32_t height);
         RenderGraph                 createRenderGraph();
         // Compiles Slang source with vertMain and fragMain entry points. The pipeline has no vertex input and
-        // renders to the swapchain's color format with D32_SFLOAT depth (reversed-Z, compare GREATER_OR_EQUAL), and
-        // returns invalid on failure.
+        // renders to the swapchain's color format with no depth, or to renderTarget's formats, where a depth is tested and
+        // written (reversed-Z, compare GREATER_OR_EQUAL). Returns invalid on failure.
         // The name is a label, so two pipelines can share one.
         PipelineHandle              createPipeline(const std::string& name, const std::string& shaderSource);
         PipelineHandle              createPipeline(const std::string& name, const std::string& shaderSource, const RenderTargetHandle& renderTarget);

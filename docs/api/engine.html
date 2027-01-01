@@ -1914,13 +1914,13 @@ struct PickDesc
 </div>
 
 <div class="api" id="PickHit">
-  <pre class="sig">constexpr uint32_t              PICK_HIT_FEATURE        = 1u &lt;&lt; 0;  // a vector feature (a label too): PickHit::feature is its id
+  <pre class="sig">constexpr uint32_t              PICK_HIT_FEATURE        = 1u &lt;&lt; 0;  // PickHit::feature is set: a vector feature's id (a label's too), or a point's or glyph's index
 constexpr uint32_t              PICK_HIT_LABEL          = 1u &lt;&lt; 1;
 constexpr uint32_t              PICK_HIT_OVERLAY        = 1u &lt;&lt; 2;
 constexpr uint32_t              PICK_HIT_TERRAIN        = 1u &lt;&lt; 3;
 constexpr uint32_t              PICK_HIT_BACK_FACE      = 1u &lt;&lt; 4;  // the back of a double-sided surface; the normal faces the camera
-constexpr uint32_t              PICK_HIT_POINT          = 1u &lt;&lt; 5;  // a point of a point cloud chunk: PickHit::feature is its index (with PICK_HIT_FEATURE)
-constexpr uint32_t              PICK_HIT_GLYPH          = 1u &lt;&lt; 6;
+constexpr uint32_t              PICK_HIT_POINT          = 1u &lt;&lt; 5;  // a point of a point cloud chunk
+constexpr uint32_t              PICK_HIT_GLYPH          = 1u &lt;&lt; 6;  // a glyph of a glyph chunk
 
 struct PickHit
 {

@@ -1185,7 +1185,7 @@ enum
 
 enum
 {
-    RASM_PICK_HIT_FEATURE           = 1u << 0,  /* a vector feature (a label too): feature is its id */
+    RASM_PICK_HIT_FEATURE           = 1u << 0,  /* feature is set: a vector feature's id (a label's too), or a point's or glyph's index */
     RASM_PICK_HIT_LABEL             = 1u << 1,
     RASM_PICK_HIT_OVERLAY           = 1u << 2,
     RASM_PICK_HIT_TERRAIN           = 1u << 3,
@@ -1207,7 +1207,7 @@ typedef struct rasm_pick_hit
     uint32_t                        size;
     rasm_entity                     entity;                                    /* the entity the frame drew, which may be destroyed since */
     uint32_t                        sub_mesh;
-    uint32_t                        feature;                                   /* a vector feature's id (RASM_PICK_HIT_FEATURE), else 0 */
+    uint32_t                        feature;                                   /* a vector feature's id, or a point's or glyph's index (RASM_PICK_HIT_FEATURE), else 0 */
     uint32_t                        flags;                                     /* RASM_PICK_HIT_* */
     uint32_t                        pixels;                                    /* of the rect that show it */
     uint32_t                        x;                                         /* its pixel nearest the rect's centre */
@@ -1607,7 +1607,8 @@ typedef uint32_t                    rasm_pipeline_stage;
 #define RASM_PIPELINE_STAGE_GRAPHICS    2u
 #define RASM_PIPELINE_STAGE_HOST        4u
 
-/* A shader stage: an entry point of the desc's Slang source, or of its own SPIR-V when the desc has no source. */
+/* A shader stage: an entry point of the desc's Slang source, or of its own SPIR-V when the desc has no source. SPIR-V is
+ * for RASM_BACKEND_VULKAN alone: on another backend rasm_create_pipeline refuses a desc without source. */
 typedef struct rasm_shader_stage
 {
     const char*                     entry_point;                               /* NULL: vertMain, fragMain or compMain in source; main in SPIR-V */
@@ -1623,7 +1624,7 @@ typedef struct rasm_pipeline_desc
     uint32_t                        size;
     const char*                     name;
     rasm_pipeline_type              type;
-    const char*                     source;                                    /* Slang, NUL-terminated; NULL: each stage's spirv */
+    const char*                     source;                                    /* Slang, NUL-terminated; NULL: each stage's spirv (Vulkan only) */
     rasm_shader_stage               vertex;
     rasm_shader_stage               fragment;
     rasm_shader_stage               compute;
