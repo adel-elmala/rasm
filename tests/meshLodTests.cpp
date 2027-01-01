@@ -1,9 +1,12 @@
 #include "assets/meshLod.h"
 
 #include "doctest/doctest.h"
+#include "glm/gtc/constants.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -134,4 +137,57 @@ TEST_CASE("a small mesh gets no LODs and keeps its vertices")
 
     CHECK(raw.lods.empty());
     CHECK(raw.vertices.size() == vertexCount);
+}
+
+TEST_CASE("a LOD that loses a part has an error as large as the part")
+{
+    // Balls of 16 x 8 quads, each flattened to a disc of radius 1: a part that the simplifier removes for almost no error.
+    // They lie 10 apart.
+    constexpr uint32_t COLUMNS = 16;
+    constexpr uint32_t ROWS = 8;
+    constexpr uint32_t PARTS = 256;
+    rasm::ObjRaw raw;
+    for (uint32_t part = 0; part < PARTS; ++part)
+    {
+        const uint32_t first = static_cast<uint32_t>(raw.vertices.size());
+        for (uint32_t y = 0; y <= ROWS; ++y)
+        {
+            for (uint32_t x = 0; x <= COLUMNS; ++x)
+            {
+                const float around = 2.0f * glm::pi<float>() * static_cast<float>(x % COLUMNS) / static_cast<float>(COLUMNS);
+                const float down = glm::pi<float>() * static_cast<float>(y) / static_cast<float>(ROWS);
+                const float ring = y == 0 || y == ROWS ? 0.0f : std::sin(down);
+                rasm::Vertex vertex{};
+                vertex.pos = {10.0f * static_cast<float>(part) + ring * std::sin(around), 0.001f * std::cos(down), ring * std::cos(around)};
+                vertex.normal = {0.0f, y * 2 <= ROWS ? 1.0f : -1.0f, 0.0f};
+                raw.vertices.push_back(vertex);
+            }
+        }
+        for (uint32_t y = 0; y < ROWS; ++y)
+        {
+            for (uint32_t x = 0; x < COLUMNS; ++x)
+            {
+                const uint32_t corner = first + y * (COLUMNS + 1) + x;
+                for (uint32_t index : {corner, corner + COLUMNS + 1, corner + 1, corner + 1, corner + COLUMNS + 1, corner + COLUMNS + 2})
+                    raw.indices.push_back(index);
+            }
+        }
+    }
+
+    rasm::buildMeshLods(raw);
+    REQUIRE(!raw.lods.empty());
+    uint32_t lossy = 0;
+    for (const rasm::MeshLod &lod : raw.lods)
+    {
+        bool kept[PARTS] = {};
+        for (uint32_t index : lod.indices)
+            kept[static_cast<uint32_t>(std::lround(raw.vertices[index].pos.x / 10.0f))] = true;
+        if (std::all_of(std::begin(kept), std::end(kept), [](bool isKept)
+                        { return isKept; }))
+            continue;
+        ++lossy;
+        // The box of a disc is 2 x 2, and the next disc is 8 away.
+        CHECK(lod.error == doctest::Approx(2.0f * std::sqrt(2.0f)).epsilon(0.01));
+    }
+    CHECK(lossy > 0);
 }

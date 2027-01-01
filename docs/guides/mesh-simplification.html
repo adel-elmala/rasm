@@ -22,6 +22,7 @@
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
     <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
   </defs>
 </svg>
 
@@ -426,7 +427,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 <table>
   <tr><th>Choice</th><th>Options</th><th>Note</th></tr>
   <tr><td>Absolute or relative</td><td>in the mesh's units, for example meters, or divided by the mesh's size</td><td>To choose a level on screen you need <b>absolute</b> units. Relative is a good quality setting: "at most 1%".</td></tr>
-  <tr><td>Each level from</td><td>the original (LOD 0), or the level before</td><td>From the original, one error is enough, but coarse levels take more work. From the level before it is faster, and the errors add up: steps of 0.004, 0.006 and 0.011 give levels with 0.004, 0.010 and 0.021.</td></tr>
+  <tr><td>Each level from</td><td>the original (LOD 0), or the level before</td><td>From the original, one error is enough, but coarse levels take more work. From the level before it is faster, but each step's error compares only with the level before. The steps must be <a href="#steps">put together</a>.</td></tr>
   <tr><td>What the error covers</td><td>position only, or also normals and UVs</td><td>Position only can hide a big change in shading.</td></tr>
 </table>
 </div>
@@ -436,6 +437,90 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 <figure class="lab" data-lab="collapse-outline" data-title="Simplify an outline">
   <figcaption>Lower the number of points slowly and see which ones go first. Then take "every second point" and compare the gap for the same number of points.</figcaption>
 </figure>
+
+<h3 id="steps">Putting the steps together</h3>
+
+<p>LOD 1 moved a point by 4 mm, and the step to LOD 2 moved it by 6 mm more. How far is it from the original now? It depends on the directions.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 216" role="img" aria-label="Three ways two moves of 4 and 6 millimetres can add up. In the same direction the point ends 10 millimetres away. At right angles it ends 7.2 millimetres away, the long side of a right triangle. In opposite directions it ends 2 millimetres away.">
+    <text x="20" y="22" class="title">Same direction</text>
+    <circle cx="30" cy="110" r="5" class="gpu"/>
+    <line x1="36" y1="110" x2="106" y2="110" class="arrow" marker-end="url(#ah)"/>
+    <line x1="112" y1="110" x2="226" y2="110" class="arrow" marker-end="url(#ah)"/>
+    <circle cx="234" cy="110" r="5" class="hot"/>
+    <text x="70" y="100" class="mid small">4</text><text x="168" y="100" class="mid small">6</text>
+    <path d="M30,128 V136 H234 V128" class="arrow hot"/>
+    <text x="132" y="154" class="mid title t-hot">10 mm: the sum</text>
+    <text x="132" y="204" class="mid small">the worst case, and rare</text>
+
+    <text x="290" y="22" class="title">At right angles</text>
+    <circle cx="320" cy="50" r="5" class="gpu"/>
+    <line x1="320" y1="57" x2="320" y2="124" class="arrow" marker-end="url(#ah)"/>
+    <line x1="326" y1="130" x2="432" y2="130" class="arrow" marker-end="url(#ah)"/>
+    <circle cx="440" cy="130" r="5" class="hot"/>
+    <text x="306" y="94" class="mid small">4</text><text x="380" y="148" class="mid small">6</text>
+    <line x1="325" y1="53" x2="434" y2="126" class="arrow hot dashed"/>
+    <text x="392" y="82" class="title t-hot">7.2 mm</text>
+    <text x="380" y="180" class="mid small mono">√(4² + 6²) = 7.2</text>
+    <text x="380" y="204" class="mid small">the typical case</text>
+
+    <text x="540" y="22" class="title">Opposite</text>
+    <circle cx="570" cy="96" r="5" class="gpu"/>
+    <line x1="576" y1="96" x2="650" y2="96" class="arrow" marker-end="url(#ah)"/>
+    <line x1="650" y1="116" x2="538" y2="116" class="arrow" marker-end="url(#ah)"/>
+    <circle cx="530" cy="116" r="5" class="hot"/>
+    <text x="612" y="86" class="mid small">4</text><text x="600" y="134" class="mid small">6</text>
+    <text x="590" y="158" class="mid title t-hot">2 mm</text>
+    <text x="590" y="204" class="mid small">the second step takes back the first</text>
+  </svg>
+  <figcaption>Green is where the point was in LOD 0, orange is where it is in LOD 2. Two steps know nothing of each other, so on average their moves are neither together nor against each other.</figcaption>
+</figure>
+
+<p>The <b>sum</b> is always safe, but it drifts: after five or six steps it is often twice the real distance. The renderer then keeps a fine level for too long. The <b>root of the sum of the squares</b> is the length of moves at right angles, and it stays close to the real distance at every level. But it is no upper limit: a point can be a little farther away.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Level</th><th>Its step's error</th><th>Sum</th><th>Root of the sum of the squares</th></tr>
+  <tr><td>LOD 1</td><td>0.004</td><td>0.004</td><td>0.004</td></tr>
+  <tr><td>LOD 2</td><td>0.006</td><td>0.010</td><td>0.0072</td></tr>
+  <tr><td>LOD 3</td><td>0.011</td><td>0.021</td><td>0.0132</td></tr>
+</table>
+</div>
+
+<h3 id="lost-parts">Parts that vanish for free</h3>
+
+<p>A plane has no end. So a flat part, such as the strap of a helmet, can shrink along its own surface and the quadric sees no error. In the end the whole part is gone, at a cost of almost 0.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A strap seen from the side. All its points slide along the strap's own plane to one end. The plane goes on past both ends, so the cost is zero, but the strap is gone.">
+      <line x1="8" y1="62" x2="312" y2="62" class="arrow dashed"/>
+      <rect x="60" y="57" width="200" height="10" class="gpu o-50"/>
+      <circle cx="66" cy="62" r="5" class="hot"/>
+      <line x1="250" y1="44" x2="206" y2="44" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="190" y1="44" x2="146" y2="44" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="130" y1="44" x2="86" y2="44" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="160" y="24" class="mid small">every point slides along the plane</text>
+      <text x="160" y="94" class="mid small">distance to the plane: 0</text>
+      <text x="160" y="122" class="mid title t-bad">the strap is gone, error 0</text>
+    </svg>
+    <p>The quadric measures to the <b>plane</b>. The renderer trusts the 0 and uses this level close to the camera.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same strap. From a few of its original points, the distance to the nearest triangle that is left is measured. The largest is almost the strap's length.">
+      <rect x="60" y="57" width="200" height="10" class="gpu o-50"/>
+      <rect x="8" y="40" width="40" height="44" class="solid"/>
+      <circle cx="110" cy="62" r="4" class="gpu"/><circle cx="180" cy="62" r="4" class="gpu"/><circle cx="254" cy="62" r="4" class="gpu"/>
+      <path d="M110,57 V48 H52" class="arrow" marker-end="url(#ah)"/>
+      <path d="M180,57 V38 H52" class="arrow" marker-end="url(#ah)"/>
+      <path d="M254,57 V26 H30 V36" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="160" y="94" class="mid small">to the nearest triangle that is left</text>
+      <text x="160" y="122" class="mid title t-ok">error: the longest distance</text>
+    </svg>
+    <p>Measure from some points of the <b>original</b> to the surface that is left. A part that is gone counts at most as its own size: no more than that can be missing.</p>
+  </div>
+</div>
 
 <h2 id="borders"><span class="n">7</span>Borders, seams and attributes</h2>
 
@@ -767,7 +852,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 
 <details class="quiz">
   <summary>Level 1 has an error of 0.004. Level 2 was made from level 1 with a step error of 0.006. Someone stores 0.006 for level 2. What can go wrong on the screen? And what do you lose with the sum, 0.010?</summary>
-  <p>The 0.006 compares level 2 with level 1, not with the original. The two errors can point in the same direction, and then the surface is 0.010 away. The renderer thinks level 2 is better than it is, uses it too close, and the switch is visible. The sum is safe, but the two errors can also cancel. Then level 2 is better than its number, and the renderer uses it later than it could.</p>
+  <p>The 0.006 compares level 2 with level 1, not with the original. The two errors can point in the same direction, and then the surface is 0.010 away. The renderer thinks level 2 is better than it is, uses it too close, and the switch is visible. The sum is safe, but the two errors can also cancel. Then level 2 is better than its number, and the renderer uses it later than it could. The root of the sum of the squares, 0.0072, is between the two: closer to the truth in most places, and sometimes a little too small.</p>
 </details>
 
 <details class="quiz">
@@ -780,7 +865,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 <p>RASM makes the levels when it builds a mesh, on a worker thread for a file. <code>buildMeshLods</code> calls <code>meshopt_simplifyWithAttributes</code> from the meshoptimizer library: quadric edge collapse with half-edge collapses. A <a href="asset-cooking.html">cooked</a> file already holds its levels.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="buildMeshLods first welds identical vertices. Then it simplifies LOD 0 to LOD 1 with half the triangles, LOD 1 to LOD 2, and so on. It makes no levels for meshes under 1024 triangles. The chain stops at 8 levels, when the next target is under 64 triangles, or when a step removes under a tenth. Each level's error adds up the errors of the steps.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="buildMeshLods first welds identical vertices. Then it simplifies LOD 0 to LOD 1 with half the triangles, LOD 1 to LOD 2, and so on. It makes no levels for meshes under 1024 triangles. The chain stops at 8 levels, when the next target is under 64 triangles, or when a step removes under a tenth. Each level's error is the root of the sum of the squares of the steps' errors, and coarse levels are measured too.">
     <text x="550" y="16" class="mid small t-cpu">each step: simplified to half of the one before</text>
     <path d="M430,24 V28 H670 V24" class="arrow cpu"/>
 
@@ -801,12 +886,12 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 
     <rect x="440" y="34" width="100" height="52" rx="6" class="cpu"/>
     <text x="490" y="56" class="mid title">LOD 1</text>
-    <text x="490" y="74" class="mid small">≈ N/2 · e1</text>
+    <text x="490" y="74" class="mid small">≈ N/2 triangles</text>
     <line x1="540" y1="60" x2="558" y2="60" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
     <rect x="560" y="34" width="100" height="52" rx="6" class="cpu"/>
     <text x="610" y="56" class="mid title">LOD 2</text>
-    <text x="610" y="74" class="mid small">≈ N/4 · e1 + e2</text>
+    <text x="610" y="74" class="mid small">≈ N/4 triangles</text>
     <line x1="660" y1="60" x2="678" y2="60" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
     <rect x="680" y="34" width="60" height="52" rx="6" class="cpu"/>
@@ -826,9 +911,9 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 
     <rect x="550" y="116" width="190" height="84" rx="6" class="zone"/>
     <text x="562" y="136" class="title">The error</text>
-    <text x="562" y="154" class="small">adds up the steps' errors,</text>
-    <text x="562" y="170" class="small">in the mesh's own units,</text>
-    <text x="562" y="186" class="small">so it never gets smaller</text>
+    <text x="562" y="154" class="small">√ of the steps' squares, and</text>
+    <text x="562" y="170" class="small">measured at coarse levels;</text>
+    <text x="562" y="186" class="small">it never gets smaller</text>
 
     <text x="20" y="232" class="small">Every level is an index list into the same welded vertices (ObjRaw::lods, from fine to coarse).</text>
   </svg>
@@ -843,7 +928,8 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
   <tr><td>Welding</td><td>Two vertices become one only if everything is equal: position, normal, UVs, tangent, color, joints, weights and morph deltas. A mesh with more than 13 morph targets has too many streams to compare, and gets no levels.</td></tr>
   <tr><td>Cost</td><td>The position and the normal, which has a weight of 0.1 (<code>NORMAL_WEIGHTS</code>): the smallest one tried whose pictures came close to those of the full meshes. With the position alone, the folds of an awning vanished close to the camera, and it shone like plastic (<code>B65</code>). UVs do not count, and a mesh without normals has only its positions. A skinned or morphed mesh is simplified in its base shape (<code>D29</code>). Seams stay closed, because meshoptimizer finds vertices with equal positions.</td></tr>
   <tr><td>Borders</td><td>Locked, with <code>meshopt_SimplifyLockBorder</code>. The sub-meshes of a model pick their levels on their own, so they must always fit together.</td></tr>
-  <tr><td>Error</td><td>In the mesh's units (<code>meshopt_SimplifyErrorAbsolute</code>), added up from step to step. meshoptimizer weights each plane by the square root of its triangle's area and takes the average. So the error is an estimate, and one small detail can move a little more. The turn of the normals is added to it, so it is no longer a plain distance.</td></tr>
+  <tr><td>Error</td><td>In the mesh's units (<code>meshopt_SimplifyErrorAbsolute</code>): the <a href="#steps">root of the sum of the squares</a> of the steps. meshoptimizer weights each plane by the square root of its triangle's area and takes the average. So the error is an estimate, and one small detail can move a little more. The turn of the normals is added to it, so it is no longer a plain distance.</td></tr>
+  <tr><td>Lost parts</td><td>A level with at most an eighth of LOD 0's triangles (<code>MEASURED_LEVEL</code>) is <a href="#lost-parts">measured</a> too, from 128 of LOD 0's vertices (<code>MEASURED_VERTICES</code>), and the larger error counts. A vertex counts at most as the size of its part: the diagonal of the box around the triangles that hang together with it. With 128 vertices, a very small part can be missed.</td></tr>
   <tr><td>Far levels</td><td>No sloppy fallback. A mesh of many small parts gets few levels.</td></tr>
   <tr><td>Order</td><td><code>meshopt_optimizeVertexCache</code> sorts the triangles of each coarser level. A large sub-mesh is then cut into <a href="meshlets.html">meshlets</a>. The vertices are not reordered.</td></tr>
   <tr><td>The switch</td><td><code>EngineConfig::meshLods</code>, on by default.</td></tr>
@@ -900,6 +986,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Building the chain</td><td><code>buildMeshLods</code>, <code>weldVertices</code>, <code>MIN_LOD_TRIANGLES</code>, <code>MIN_LAST_LOD_TRIANGLES</code> in <code>src/assets/meshLod.cpp</code></td></tr>
   <tr><td>Who calls it</td><td>the jobs of <code>AssetLoader::loadMesh</code> in <code>src/assets/meshLoad.cpp</code>; <code>buildMesh</code>, for the application's own arrays, in <code>src/assets/mesh.cpp</code></td></tr>
+  <tr><td>The error of a coarse level</td><td><code>measureLevelError</code>, <code>getPartSizes</code> in <code>src/assets/meshLod.cpp</code></td></tr>
   <tr><td>The result on the CPU</td><td><code>MeshLod</code>, <code>ObjRaw</code> in <code>src/assets/meshData.h</code></td></tr>
   <tr><td>The pool and the table row</td><td><code>GeometryPool::allocate</code> and <code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
   <tr><td>The row in a shader</td><td><code>GeometryLod</code>, <code>GeometryData</code>, <code>MAX_MESH_LODS</code> in <code>shaders/lib/geometryTypes.slang</code></td></tr>

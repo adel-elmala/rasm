@@ -339,7 +339,7 @@ level         = the last level with e ≤ eMax</code></pre>
   <tr><td>Depth</td><td><var>w</var> − <var>r</var>, the nearest point of the bounding sphere</td><td>The error can be anywhere on the object. The nearest point shows it biggest.</td></tr>
   <tr><td>Camera near or inside</td><td><var>w</var> − <var>r</var> ≤ 0 → LOD 0</td><td>The formula divides by zero or flips sign there.</td></tr>
   <tr><td>Scale</td><td>the world matrix's <b>largest</b> stretch</td><td>A non-uniform scale stretches the error most along one axis. The same bound grows the bounding sphere for culling (see <a href="frustum-culling.html">Frustum culling</a>).</td></tr>
-  <tr><td>Error of a level</td><td>an upper bound, e.g. the sum of the steps' errors</td><td>A smaller number than the truth would show the difference.</td></tr>
+  <tr><td>Error of a level</td><td>the distance to LOD 0, not to the level before (<a href="mesh-simplification.html#steps">how to get it from the steps</a>)</td><td>A number far below the truth shows the switch. One far above it wastes triangles.</td></tr>
   <tr><td>Direction of the error</td><td>assume it is at right angles to the view</td><td>An error along the view direction looks smaller on screen, but we do not know its direction.</td></tr>
 </table>
 </div>

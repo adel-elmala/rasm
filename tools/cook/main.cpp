@@ -8,8 +8,26 @@
 #include <cstring>
 #include <string>
 
+#ifdef _WIN32
+#include <crtdbg.h>
+#include <windows.h>
+#endif
+
 namespace
 {
+    // A failed assert ends a debug build with a message. Its dialog box would hold up the build that runs the cook.
+    void reportErrorsToStderr()
+    {
+#ifdef _WIN32
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+        _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+        _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+#endif
+    }
+
     constexpr const char *USAGE =
         "rasm-cook: cooks models and textures into a package that RASM loads without importing them.\n"
         "\n"
@@ -159,6 +177,7 @@ namespace
 
 int main(int argc, char **argv)
 {
+    reportErrorsToStderr();
     if (argc > 1 && std::strcmp(argv[1], "shaders") == 0)
         return cookShaderPack(argc, argv);
     rasm::CookOptions options;
