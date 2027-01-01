@@ -690,17 +690,17 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
     <div class="table-wrap">
     <table>
       <tr><th>Light</th><th>Maps</th><th>Scene views</th><th>Guide</th></tr>
-      <tr><td><code>DIRECTIONAL</code></td><td><code>cascadeCount</code> cascades, <samp>shadow_cascade_0</samp>, …, each covering a slice of the camera's view out to <code>distance</code>, fitted every frame</td><td><code>cascadeCount</code></td><td><a href="../guides/cascaded-shadows.html">Cascaded shadow maps</a></td></tr>
+      <tr><td><code>DIRECTIONAL</code></td><td><code>cascadeCount</code> cascades in one map, <samp>shadow_cascades</samp>, each covering a slice of the camera's view out to <code>distance</code>, fitted every frame</td><td><code>cascadeCount</code></td><td><a href="../guides/cascaded-shadows.html">Cascaded shadow maps</a></td></tr>
       <tr><td><code>SPOT</code></td><td>one perspective map at the light along its cone, <samp>shadow_spot_&lt;light index&gt;</samp></td><td>1</td><td rowspan="2"><a href="../guides/local-light-shadows.html">Spot and point light shadows</a></td></tr>
       <tr><td><code>POINT</code></td><td>one cube map, <samp>shadow_cube_&lt;light index&gt;</samp></td><td>6 (one per face)</td></tr>
     </table>
     </div>
     <dl>
-      <dt>graph</dt><dd>The graph to add to, before its <code>compile</code>. It owns the maps' targets, so they live as long as the graph.</dd>
+      <dt>graph</dt><dd>The graph to add to, before its <code>compile</code>. It owns the map's target, so it lives as long as the graph.</dd>
       <dt>scene</dt><dd>The scene whose depth the maps hold. Invalid: logs an error and returns an empty shadow.</dd>
       <dt>camera</dt><dd>The camera you then give <code>addScenePasses</code>. A directional light's cascades follow its view. Every map's view takes its level of detail from this camera, so a mesh is drawn at the same level in both. Invalid: logs an error and returns an empty shadow.</dd>
       <dt>desc</dt><dd>The light and its maps (<a href="scene.html#ShadowDesc"><code>ShadowDesc</code></a>). An invalid light or a <code>size</code> of 0 logs an error and returns an empty shadow. So does, for a directional light, 0 or more than <code>MAX_SHADOW_CASCADES</code> (4) cascades, a <code>distance</code> not beyond the camera's near plane or a <code>splitLambda</code> outside 0 to 1, and for a spot or point light a <code>distance</code> that is not finite and above 0. So do fewer free scene views than the shadow needs: nothing is added then.</dd>
-      <dt>returns</dt><dd>The shadow, with <code>mapCount</code> 0 on failure. Each map's depth is <code>maps[i]</code>, which a pass of yours can read with <code>readDepth</code>.</dd>
+      <dt>returns</dt><dd>The shadow. On failure its <code>map</code> is invalid; otherwise a pass of yours can read the map's depth with <code>readDepth</code>.</dd>
     </dl>
   </div>
 </div>
@@ -714,13 +714,13 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="examples/06_shadows: the cascade passes draw the scene's depth for each of four slices of the camera's view into shadow_cascade_0 to 3, depth-only targets. The scene passes draw from the camera into scene_rt, a 16-bit float target, and read the cascades' depth. The Post pass reads scene_rt and draws post_rt, also 16-bit float. The Tone Map pass reads post_rt and draws to the swapchain. The Inset pass then reads the cascades' depth and draws them in a row in a corner of the swapchain, after the tone map. The graph adds every barrier.">
+  <svg viewBox="0 0 760 300" role="img" aria-label="examples/06_shadows: the Cascades pass draws the scene's depth for each of four slices of the camera's view into a tile of shadow_cascades, a depth-only target. The scene passes draw from the camera into scene_rt, a 16-bit float target, and read the cascades' depth. The Post pass reads scene_rt and draws post_rt, also 16-bit float. The Tone Map pass reads post_rt and draws to the swapchain. The Inset pass then reads the cascades' depth and draws them in a row in a corner of the swapchain, after the tone map. The graph adds every barrier.">
     <text x="10" y="20" class="title">examples/06_shadows: no barrier in the example</text>
-    <rect x="10"  y="40" width="160" height="56" rx="6" class="gpu"/><text x="90"  y="62" class="mid mono">Cascade 0 … 3</text><text x="90"  y="80" class="mid small">one cull, depth per slice</text>
+    <rect x="10"  y="40" width="160" height="56" rx="6" class="gpu"/><text x="90"  y="62" class="mid mono">Cascades</text><text x="90"  y="80" class="mid small">one cull, depth per slice</text>
     <rect x="200" y="40" width="160" height="56" rx="6" class="gpu"/><text x="280" y="62" class="mid mono">Cull, Scene</text><text x="280" y="80" class="mid small">from camera, shadowed</text>
     <rect x="390" y="40" width="160" height="56" rx="6" class="cpu"/><text x="470" y="62" class="mid mono">Post</text><text x="470" y="80" class="mid small">vignette</text>
     <rect x="580" y="40" width="160" height="56" rx="6" class="gpu"/><text x="660" y="62" class="mid mono">Tone Map</text><text x="660" y="80" class="mid small">exposure, AgX</text>
-    <rect x="10"  y="140" width="160" height="40" rx="6" class="mem"/><text x="90"  y="157" class="mid mono small">shadow_cascade_0…3</text><text x="90"  y="172" class="mid small">D32_SFLOAT, no color</text>
+    <rect x="10"  y="140" width="160" height="40" rx="6" class="mem"/><text x="90"  y="157" class="mid mono small">shadow_cascades</text><text x="90"  y="172" class="mid small">D32_SFLOAT, no color</text>
     <rect x="200" y="140" width="160" height="40" rx="6" class="mem"/><text x="280" y="157" class="mid mono">scene_rt</text><text x="280" y="172" class="mid small">HDR color + depth</text>
     <rect x="390" y="140" width="160" height="40" rx="6" class="mem"/><text x="470" y="157" class="mid mono">post_rt</text><text x="470" y="172" class="mid small">HDR color + depth</text>
     <rect x="580" y="140" width="160" height="40" rx="6" class="mem"/><text x="660" y="165" class="mid mono">swapchain</text>
@@ -738,14 +738,14 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
     <line x1="660" y1="212" x2="660" y2="182" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <path d="M90,180 L90,236 L576,236" class="arrow mem" marker-end="url(#ah-mem)"/>
     <text x="330" y="230" class="mid small">readDepth, after Tone Map</text>
-    <text x="10" y="290" class="small">Before each read the graph moves a cascade's depth to SAMPLED; the next frame's first pass of that cascade moves it back.</text>
+    <text x="10" y="290" class="small">Before the reads the graph moves the cascades' depth to SAMPLED; the next frame's Cascades pass moves it back.</text>
   </svg>
   <figcaption>The scene is drawn once per cascade, depth only, then shaded from the camera. A fragment whose depth in its cascade is behind the map's depth is in shadow. Post stays in HDR, and the engine's tone-map pass brings the result to the window. Inset draws the cascades over the tone-mapped image, so their depths are not changed by the curve.</figcaption>
 </figure>
 
 <pre><code>// From examples/06_shadows/main.cpp
 const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 60.0f, .splitLambda = 0.7f});
-if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1))
+if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1))
     return 1;
 
 // From examples/07_lights/main.cpp: three lights, each with its own shadow, read by one view.
@@ -1410,7 +1410,7 @@ for (uint32_t i = 0; i &lt; stats.gpuTimerCount; ++i)
   <pre class="sig">struct GpuTimer</pre>
   <div class="body">
     <dl>
-      <dt>name</dt><dd>The pass name (for the scene passes: "Cull 1", "Scene 1", "Hi-Z", "Cull 2", "Scene 2", "Transparent", or "Cull" and "Scene"; for shadow maps "Cascades Cull", "Cascade 0", "Spot 1", "Cube 1 Face 0" and the like; inside them "Light Clusters", "Blend Sort", "Glyph Cull" and "Glyphs"; "Bloom" for all the bloom passes), or the name you gave <code>beginGpuTimer</code>.</dd>
+      <dt>name</dt><dd>The pass name (for the scene passes: "Cull 1", "Scene 1", "Hi-Z", "Cull 2", "Scene 2", "Transparent", or "Cull" and "Scene"; for shadow maps "Cascades Cull", "Cascades", "Spot 1", "Cube 1 Face 0" and the like; inside them "Light Clusters", "Blend Sort", "Glyph Cull" and "Glyphs"; "Bloom" for all the bloom passes), or the name you gave <code>beginGpuTimer</code>.</dd>
       <dt>milliseconds</dt><dd>GPU time between the timer's start and end, in ms.</dd>
     </dl>
   </div>
@@ -1516,7 +1516,7 @@ engine.setUiCallback(
     <p>A frame whose graph has no UI pass still shows the UI: <a href="#endFrame"><code>endFrame</code></a> draws it in a render pass of its own, so <kbd>F1</kbd> works in every program. That costs one more load and store of the swapchain image, only on frames that have something to draw; the first time, a debug-level log line says so. <code>addUiPass</code> draws in a pass the graph already orders, so it is the cheaper way.</p>
     <p>The pass draws through the swapchain's UNORM view where the device has one (<a href="low-level.html#getSwapchainEncodedFormat"><code>getSwapchainEncodedFormat</code></a>), so ImGui's colors blend as the sRGB numbers ImGui is designed for; elsewhere they blend in linear light (<code>D31</code>).</p>
     <pre><code>// From examples/08_ibl/main.cpp
-if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1) || !engine.addToneMapPass(graph, sceneTarget, camera))
+if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1) || !engine.addToneMapPass(graph, sceneTarget, camera))
     return 1;
 
 // The RASM window (F1) over the finished image.
@@ -1621,9 +1621,9 @@ engine.setMeshletPath(rasm::MeshletPath::MESH_SHADERS);</code></pre>
       <li>With no pick, or the section closed, nothing is added: the graph, its barriers and its GPU timers are the ones without the UI.</li>
       <li>The graph needs a UI pass (<a href="#addUiPass"><code>addUiPass</code></a>) to show the copy.</li>
     </ul>
-    <pre><code>// What examples/09_gltf_materials does for --inspect shadow_cascade_0 depth 0
+    <pre><code>// What examples/09_gltf_materials does for --inspect shadow_cascades depth 0
 rasm::Inspection inspection;
-inspection.target = "shadow_cascade_0";
+inspection.target = "shadow_cascades";
 inspection.kind = rasm::InspectKind::DEPTH;
 engine.setInspection(inspection);</code></pre>
   </div>

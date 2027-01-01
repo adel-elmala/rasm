@@ -2582,7 +2582,7 @@ namespace
         for (uint32_t i = 0; i < content.localCount; ++i)
             shadows[shadowCount++] = engine.addShadowPasses(graph, content.scene, camera, rasm::ShadowDesc{.light = content.local[i], .size = 1024, .distance = 30.0f});
         for (uint32_t i = 0; i < shadowCount; ++i)
-            if (shadows[i].mapCount == 0)
+            if (!shadows[i].map.isValid())
                 return false;
         if (!engine.addScenePasses(graph, content.scene, camera, sceneTarget, shadows, shadowCount))
             return false;

@@ -7,6 +7,17 @@
 
 namespace rasm
 {
+    glm::uvec2 getCascadeGrid(uint32_t count)
+    {
+        return {count > 1 ? 2u : 1u, count > 2 ? 2u : 1u};
+    }
+
+    glm::uvec2 getCascadeCell(uint32_t count, uint32_t cascade)
+    {
+        const uint32_t columns = getCascadeGrid(count).x;
+        return {cascade % columns, cascade / columns};
+    }
+
     // Each split is where a cascade ends, as a view depth. A logarithmic split gives every cascade the same ratio of
     // far to near, so the texels on screen stay the same size; an even split gives the far cascades more of the
     // near ones' detail. splitLambda mixes the two. The last split is distance. An orthographic camera's near plane

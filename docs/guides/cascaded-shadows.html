@@ -373,7 +373,93 @@
   The snap keeps the grid's <i>position</i> fixed; the sphere keeps the texel's <i>size</i> fixed. A snapped tight box still shimmers when the camera turns, because its texels change size.
 </div>
 
-<h2 id="pick"><span class="n">6</span>Picking the cascade in the shader</h2>
+<h2 id="one-map"><span class="n">6</span>One texture for all cascades</h2>
+
+<p>Four cascades can be four textures, or four tiles of one texture, an <i>atlas</i>. The pictures are the same. The cost is not: a render pass has a price of its own, whatever is drawn in it. The GPU clears the target, stores it, and closes the pass before the next one starts. A tile-based GPU, as in phones and Macs, also sorts the pass's triangles into screen tiles first.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 170" role="img" aria-label="Four small squares, one per cascade. Under each is a render pass of its own: clear, draw, store. The four passes run one after the other, with a gap between them.">
+      <rect x="14" y="14" width="62" height="62" class="mem"/><text x="45" y="50" class="mid small">0</text>
+      <rect x="90" y="14" width="62" height="62" class="mem"/><text x="121" y="50" class="mid small">1</text>
+      <rect x="166" y="14" width="62" height="62" class="mem"/><text x="197" y="50" class="mid small">2</text>
+      <rect x="242" y="14" width="62" height="62" class="mem"/><text x="273" y="50" class="mid small">3</text>
+      <rect x="14" y="104" width="62" height="30" rx="4" class="gpu"/><text x="45" y="123" class="mid small">pass</text>
+      <rect x="90" y="104" width="62" height="30" rx="4" class="gpu"/><text x="121" y="123" class="mid small">pass</text>
+      <rect x="166" y="104" width="62" height="30" rx="4" class="gpu"/><text x="197" y="123" class="mid small">pass</text>
+      <rect x="242" y="104" width="62" height="30" rx="4" class="gpu"/><text x="273" y="123" class="mid small">pass</text>
+      <line x1="45" y1="104" x2="45" y2="79" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <line x1="121" y1="104" x2="121" y2="79" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <line x1="197" y1="104" x2="197" y2="79" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <line x1="273" y1="104" x2="273" y2="79" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <text x="160" y="158" class="mid small">4 clears, 4 stores, 3 changes of target</text>
+    </svg>
+    <h4>A texture each</h4>
+    <p>The price of a pass is paid four times, also by a cascade with almost nothing in it.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 170" role="img" aria-label="One square of two by two tiles that holds cascades 0 to 3. One render pass under it moves its viewport from tile to tile.">
+      <rect x="98" y="8" width="42" height="42" class="mem"/><text x="119" y="34" class="mid small">0</text>
+      <rect x="140" y="8" width="42" height="42" class="mem"/><text x="161" y="34" class="mid small">1</text>
+      <rect x="98" y="50" width="42" height="42" class="mem"/><text x="119" y="76" class="mid small">2</text>
+      <rect x="140" y="50" width="42" height="42" class="mem"/><text x="161" y="76" class="mid small">3</text>
+      <rect x="14" y="116" width="292" height="26" rx="4" class="gpu"/>
+      <text x="160" y="133" class="mid small">viewport 0, draw · 1, draw · 2, draw · 3, draw</text>
+      <line x1="140" y1="116" x2="140" y2="95" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <text x="160" y="160" class="mid small">1 clear, 1 store</text>
+    </svg>
+    <h4>A tile each</h4>
+    <p>One pass draws them all. Only the viewport and the scissor change between two cascades.</p>
+  </div>
+</div>
+
+<p>A lookup then needs one more step, from the cascade's own coordinates to its tile:</p>
+
+<div class="formula">
+  <p class="eq">uv<sub>atlas</sub> = (uv + (column, row)) / (columns, rows)</p>
+  <dl>
+    <dt>uv</dt><dd>the place in the cascade, 0 to 1</dd>
+    <dt>column, row</dt><dd>the cascade's tile: for 2 × 2 tiles, <var>i</var> mod 2 and ⌊<var>i</var> / 2⌋</dd>
+  </dl>
+</div>
+
+<p>Keep the filter inside the tile. At the edge of a texture the sampler repeats the last texel, but at the edge of a tile it reads the neighbour: another cascade, with other depths. So the shader clamps the coordinates itself, to the centre of the tile's last texel. For a 2 × 2 gather the sample point sits between four texels, so it is clamped to one whole texel from the edge:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="The border between two tiles of the atlas. On the left, a filter of four by four texels at the edge of cascade 0 reaches one column into cascade 1. On the right, its sample points are clamped, so the last column of cascade 0 is read twice and nothing of cascade 1.">
+    <text x="20" y="20" class="title t-bad">not clamped</text>
+    <rect x="20" y="32" width="200" height="120" class="mem"/>
+    <rect x="220" y="32" width="120" height="120" class="zone"/>
+    <text x="30" y="48" class="small">cascade 0</text>
+    <text x="330" y="48" class="end small">cascade 1</text>
+    <path d="M140,56H260V136H140ZM170,56V136M200,56V136M230,56V136M140,76H260M140,96H260M140,116H260" class="grid"/>
+    <rect x="220" y="56" width="40" height="80" class="bad o-25"/>
+    <rect x="140" y="56" width="120" height="80" class="hot nofill"/>
+    <text x="180" y="100" class="mid small">filter</text>
+    <line x1="220" y1="32" x2="220" y2="152" class="arrow hot dashed"/>
+    <text x="180" y="174" class="mid small">the filter reads another cascade's depths: a line in the shadow</text>
+
+    <text x="420" y="20" class="title t-ok">clamped to the tile</text>
+    <rect x="420" y="32" width="200" height="120" class="mem"/>
+    <rect x="620" y="32" width="120" height="120" class="zone"/>
+    <text x="430" y="48" class="small">cascade 0</text>
+    <text x="730" y="48" class="end small">cascade 1</text>
+    <path d="M530,56H620V136H530ZM560,56V136M590,56V136M530,76H620M530,96H620M530,116H620" class="grid"/>
+    <rect x="590" y="56" width="30" height="80" class="ok o-25"/>
+    <rect x="530" y="56" width="90" height="80" class="hot nofill"/>
+    <text x="560" y="100" class="mid small">filter</text>
+    <line x1="620" y1="32" x2="620" y2="152" class="arrow hot dashed"/>
+    <text x="580" y="174" class="mid small">the last texels are read again, as at a texture's edge</text>
+  </svg>
+  <figcaption>A 4 × 4 texel filter next to a tile's edge.</figcaption>
+</figure>
+
+<div class="callout">
+  <strong>What it costs</strong>
+  The atlas must fit in one texture. With 2 × 2 tiles a cascade can be half as wide as the GPU's largest texture: 4096 texels where the limit is 8192. A texture <i>array</i>, one layer per cascade, has no such limit and needs no clamp, but on most APIs each layer is again a pass of its own.
+</div>
+
+<h2 id="pick"><span class="n">7</span>Picking the cascade in the shader</h2>
 
 <p>The main pass knows every cascade's matrix and split depth. For each pixel:</p>
 
@@ -411,10 +497,10 @@
 
 <div class="callout warn">
   <strong>Neighbouring pixels can pick different cascades</strong>
-  So the shader cannot read "the cascade's texture" through one index that differs per pixel, unless it marks the index as non-uniform (<samp>NonUniformResourceIndex</samp> in HLSL and Slang), which some compilers turn into extra requirements. A loop over the cascades with a constant count, unrolled, avoids it: each copy of the loop body reads one fixed cascade, whose texture index is the same for every pixel of the draw.
+  With a texture per cascade, the index of the texture then differs per pixel, and the shader must mark it as non-uniform (<samp>NonUniformResourceIndex</samp> in HLSL and Slang) or hold a copy of the lookup for each cascade. With <a href="#one-map">one texture for all</a>, only the matrix and the tile differ, which are plain numbers: one lookup, one texture index for the whole draw.
 </div>
 
-<h2 id="example"><span class="n">7</span>Worked example</h2>
+<h2 id="example"><span class="n">8</span>Worked example</h2>
 
 <p>A camera with a 45° vertical field of view, a 16:9 image 720 pixels high and a near plane at 0.1. The shadow reaches 60 units, with 4 cascades of 2048 × 2048, and lambda 0.7. Then <var>h</var> = √(0.414² + 0.736²) = 0.845.</p>
 
@@ -433,7 +519,7 @@
 
 <p>Seen from a sun straight above a level camera, the slice of cascade 2 is 11.26 long and 15.8 to 32.4 wide: 271 square units. Its box is 37.2 × 37.2 = 1384. So only 20 % of the box can throw a shadow into the slice; the other 80 % need not be drawn.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
 
 <dl class="pitfalls">
   <div><dt>Shadow edges crawl when the camera moves</dt><dd>The box is not snapped to whole texels.</dd></div>
@@ -443,16 +529,17 @@
   <div><dt>A visible line where the shadow changes sharpness</dt><dd>The seam between two cascades. A higher resolution, a lambda closer to even, or blending the two cascades over a short band hides it.</dd></div>
   <div><dt>The shadow ends in a hard line far away</dt><dd>No fade at the shadow distance.</dd></div>
   <div><dt>Blocky shadows next to the camera even with cascades</dt><dd>Lambda too low (cascade 0 is too long), or too high (cascade 0 ends before anything visible, and cascade 1 does the work).</dd></div>
+  <div><dt>A thin line of wrong shadow along a cascade's edge</dt><dd>The cascades share a texture, and the filter reads the neighbour's tile. Clamp the coordinates to the tile.</dd></div>
   <div><dt>Acne in the far cascades only</dt><dd>A bias in world units. Bias in texels of the cascade that is read: its texels are bigger.</dd></div>
   <div><dt>Shadows flicker between frames for no reason</dt><dd>The pass that draws a cascade and the pass that reads it use different matrices, for example one frame apart. Compute both from the same camera in the same frame.</dd></div>
 </dl>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM has cascaded shadows for directional lights; a shaded view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows. <code>Renderer::addShadowPasses</code> makes the cascades: one depth-only render target, one scene view and one draw pass per cascade, all from the application's camera, and one culling pass for all of them. It returns a <code>SceneShadow</code>, which <code>addScenePasses</code> takes for the view that is shaded with it. No light camera exists: every view of the shadow fits the cascades again each frame, with the same function, so the maps are drawn and read with the same matrices. <code>examples/06_shadows</code> shows it. In a list of views, <code>View::shadows</code> fits each view's cascades to its own camera; views of different cameras draw one set of maps in turn (<a href="multiple-views.html#in-rasm">Multiple views</a>), and <code>examples/20_views</code> shows four of them.</p>
+<p>RASM has cascaded shadows for directional lights; a shaded view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows. <code>Renderer::addShadowPasses</code> makes the cascades: a scene view each, all from the application's camera, and for all of them together one depth-only render target, one culling pass and one draw pass. It returns a <code>SceneShadow</code>, which <code>addScenePasses</code> takes for the view that is shaded with it. No light camera exists: every view of the shadow fits the cascades again each frame, with the same function, so the maps are drawn and read with the same matrices. <code>examples/06_shadows</code> shows it. In a list of views, <code>View::shadows</code> fits each view's cascades to its own camera; views of different cameras draw one map in turn (<a href="multiple-views.html#in-rasm">Multiple views</a>), and <code>examples/20_views</code> shows four of them.</p>
 
 <pre><code>const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 60.0f, .splitLambda = 0.7f});
-if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1))
+if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1))
     return 1;</code></pre>
 
 <div class="legend">
@@ -463,7 +550,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 400" role="img" aria-label="The application calls addShadowPasses, which creates four depth-only targets and adds Cascade passes for each, then addScenePasses with the SceneShadow. Every frame, prepareSceneView of each view calls getShadowMaps: getShadowSplits and fitShadowCascade per cascade. The cascade passes draw depth into shadow_cascade_0 to 3; the Scene passes read them with readDepth. In fragMain, sampleShadow picks a cascade by view depth and sampleShadowMap does the offset and PCF; shadePBR applies the result to that light.">
+  <svg viewBox="0 0 760 400" role="img" aria-label="The application calls addShadowPasses, which creates one depth-only target for all cascades and adds the passes Cascades Cull and Cascades, then addScenePasses with the SceneShadow. Every frame, prepareSceneView of each view calls getShadowMaps: getShadowSplits and fitShadowCascade per cascade. The Cascades pass draws each cascade's depth into its tile of shadow_cascades; the Scene passes read it with readDepth. In fragMain, sampleShadow picks a cascade by view depth and sampleShadowMap does the offset and PCF; shadePBR applies the result to that light.">
     <text x="20" y="22" class="title t-cpu">application · once, when building the graph</text>
     <rect x="20"  y="32" width="340" height="56" rx="6" class="cpu"/>
     <text x="190" y="54" class="mid mono small">addShadowPasses(graph, scene, camera,</text>
@@ -479,11 +566,12 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
 
     <text x="20" y="194" class="title t-gpu">GPU · in graph order</text>
     <rect x="20"  y="204" width="200" height="50" rx="6" class="gpu"/>
-    <text x="120" y="225" class="mid">Cascade 0 … 3</text>
-    <text x="120" y="242" class="mid small">one cull, then a draw pass each</text>
+    <text x="120" y="225" class="mid">Cascades Cull, Cascades</text>
+    <text x="120" y="242" class="mid small">one cull, one draw pass</text>
     <line x1="220" y1="229" x2="278" y2="229" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <rect x="280" y="209" width="170" height="40" rx="6" class="mem"/>
-    <text x="365" y="234" class="mid mono small">shadow_cascade_0…3</text>
+    <rect x="280" y="204" width="170" height="50" rx="6" class="mem"/>
+    <text x="365" y="225" class="mid mono small">shadow_cascades</text>
+    <text x="365" y="242" class="mid small">2 × 2 tiles</text>
     <line x1="450" y1="229" x2="508" y2="229" class="arrow mem" marker-end="url(#ah-mem)"/>
     <text x="479" y="220" class="mid small">readDepth</text>
     <rect x="510" y="204" width="230" height="50" rx="6" class="gpu"/>
@@ -508,7 +596,7 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
     <text x="660" y="338" class="mid small">× that light</text>
     <text x="20" y="384" class="small">Four cascades and the shaded view use 5 of the 32 scene views (MAX_SCENE_VIEWS).</text>
   </svg>
-  <figcaption>Each cascade is an ordinary scene view of the application's camera, culled on the GPU with the cascade's own matrices and the planes around its casters. One pass, <samp>Cascades Cull</samp>, culls all cascades side by side, and each has its own draw pass, <samp>Cascade 0</samp> and so on: these are the names in the GPU timers and the graph dump. A cascade takes each caster's LOD from the camera and from the shaded view's target size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
+  <figcaption>Each cascade is an ordinary scene view of the application's camera, culled on the GPU with the cascade's own matrices and the planes around its casters. One pass, <samp>Cascades Cull</samp>, culls all cascades side by side, and one, <samp>Cascades</samp>, draws them, each into its tile: these are the names in the GPU timers and the graph dump. A cascade takes each caster's LOD from the camera and from the shaded view's target size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
 </figure>
 
 <h3>Where RASM follows this page, and where it differs</h3>
@@ -517,14 +605,15 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Lights</td><td>a directional light</td><td>One directional light per shadow, <code>ShadowDesc::light</code>; a view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows. Spot and point lights have shadows of their own kind (<a href="local-light-shadows.html">Spot and point light shadows</a>). The ambient term is not shadowed.</td></tr>
-  <tr><td>Cascades</td><td>2 to 4</td><td>1 to <code>MAX_SHADOW_CASCADES</code> (4), <code>cascadeCount</code>; each a <code>size</code> × <code>size</code> depth-only target, <samp>shadow_cascade_0</samp> and up, made in the graph.</td></tr>
+  <tr><td>Cascades</td><td>2 to 4</td><td>1 to <code>MAX_SHADOW_CASCADES</code> (4), <code>cascadeCount</code>, each <code>size</code> × <code>size</code> texels.</td></tr>
+  <tr><td>One texture</td><td>a tile each</td><td>One depth-only target, <samp>shadow_cascades</samp>, made in the graph: two tiles in a row, and a second row from three cascades on (<code>getCascadeGrid</code>, <code>getCascadeCell</code>; <code>getCascadeTile</code> in the shader). <code>Renderer::drawCascade</code> sets a tile's viewport and scissor and draws its view. On an M4 Pro this takes 3 to 9 % off a frame against a pass and a texture per cascade.</td></tr>
   <tr><td>Splits</td><td>the lambda mix</td><td>The same formula in <code>getShadowSplits</code>, from the camera's near plane to <code>distance</code>, with <code>splitLambda</code>. An orthographic camera whose near plane is at or behind it gets the even split only. When the near plane has moved to <code>distance</code> or beyond, there is no shadow and the cascades draw nothing.</td></tr>
   <tr><td>Fit</td><td>a sphere on the view axis</td><td><code>fitShadowCascade</code>: the formula above, from the camera's projection fitted to the shaded view's target. The light's up axis is world +y, or +z when the light is almost vertical.</td></tr>
   <tr><td>Casters toward the light</td><td>extend the box</td><td>The box starts <code>distance</code> before the sphere, toward the light.</td></tr>
   <tr><td>Which casters</td><td>the slice swept toward the light</td><td><code>getCasterPlanes</code>: at most <code>MAX_CLIP_PLANES</code> (8) planes, 8 texels further out. A ninth is left out, which only keeps more casters. That slice starts one cascade early, because a lookup pushed off that cascade's edge reads this one; for an orthographic camera it starts at the near plane, because there such a lookup can skip a cascade. They go into the view's <code>SceneData::clipPlanes</code>, so culling tests them with the test of <a href="clipping-planes.html">clipping planes</a>, <code>isSphereClipped</code>. Only whole draws are dropped, and none whose material has <code>clipped</code> set to false.</td></tr>
   <tr><td>Snap</td><td>whole texels</td><td>Yes: the sphere's centre, rounded down to whole texels in the light's frame, in world space and in doubles. The views draw in their camera's render space, whose origin moves with the camera; a grid snapped there would move with it (<a href="large-world-precision.html">large worlds</a>). The cascade's view is a world-space <code>glm::dmat4</code> that each view moves into its render space.</td></tr>
   <tr><td>Who fits</td><td>once per frame</td><td><code>prepareSceneView</code> of every view of the shadow calls <code>getShadowMaps</code> with the same inputs, so the drawing and the reading views agree.</td></tr>
-  <tr><td>Picking</td><td>by view depth</td><td><code>sampleShadow</code>: the first cascade whose <code>split</code> (in <code>SceneData::shadowMaps</code>) is at least the view depth; a lookup that <code>sampleShadowMap</code> finds off the map goes on to the next. Unrolled over <code>MAX_SHADOW_CASCADES</code>.</td></tr>
+  <tr><td>Picking</td><td>by view depth</td><td><code>sampleShadow</code>: the first cascade whose <code>split</code> (in <code>SceneData::shadowMaps</code>) is at least the view depth; a lookup that <code>sampleShadowMap</code> finds off the cascade goes on to the next. The texture index is the same for all of them.</td></tr>
   <tr><td>Filtering, bias</td><td>as for one map</td><td>Per cascade, from <a href="shadow-mapping.html">Shadow mapping</a>: 1 to 3 texels along the normal and one toward the light, 3x3 PCF with bilinear weights. Both offsets in the texels of the cascade that is read.</td></tr>
   <tr><td>Seams</td><td>blend over a band</td><td>No blend: the cascade changes at the split. A fade over the last tenth of <code>distance</code>.</td></tr>
 </table>
@@ -536,11 +625,11 @@ if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTa
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The API</td><td><code>ShadowDesc</code>, <code>SceneShadow</code>, <code>MAX_SHADOW_CASCADES</code> in <code>include/rasm/scene.h</code>; <code>Renderer::addShadowPasses</code>, <code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Split and fit math</td><td><code>getShadowSplits</code>, <code>fitShadowCascade</code>, <code>getCasterPlanes</code>, <code>ShadowCascade</code> in <code>src/renderer/shadowCascades.cpp</code>; tested in <code>tests/shadowCascadesTests.cpp</code></td></tr>
+  <tr><td>Split and fit math</td><td><code>getShadowSplits</code>, <code>fitShadowCascade</code>, <code>getCasterPlanes</code>, <code>ShadowCascade</code> and the tiles' <code>getCascadeGrid</code> and <code>getCascadeCell</code> in <code>src/renderer/shadowCascades.cpp</code>; tested in <code>tests/shadowCascadesTests.cpp</code></td></tr>
   <tr><td>Fitting every frame</td><td><code>getShadowMaps</code> and <code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>GPU fields</td><td><code>shadowMaps</code> in <code>SceneData</code> (a cascade's <code>matrix</code>, <code>texture</code> and <code>split</code>) and the light's <code>ShadowedLight</code> in <code>shadowedLights</code> (<code>firstMap</code>, <code>mapCount</code>): <code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>The lookup</td><td><code>sampleShadow</code> and <code>sampleShadowMap</code> in <code>shaders/lib/shadow.slang</code>; applied by <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code></td></tr>
-  <tr><td>An example</td><td><code>examples/06_shadows/main.cpp</code>: four cascades, and an inset with the four maps</td></tr>
+  <tr><td>An example</td><td><code>examples/06_shadows/main.cpp</code>: four cascades, and an inset with the four of them</td></tr>
 </table>
 </div>
 

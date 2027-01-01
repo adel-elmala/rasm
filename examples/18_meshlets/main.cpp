@@ -340,7 +340,7 @@ int main(int argc, char **argv)
     if (shadows)
     {
         shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = 4, .size = 2048, .distance = 500.0f, .splitLambda = 0.8f});
-        if (shadow.mapCount == 0)
+        if (!shadow.map.isValid())
             return 1;
     }
     if (!engine.addScenePasses(graph, scene, camera, sceneTarget, shadows ? &shadow : nullptr, shadows ? 1u : 0u) || !engine.addToneMapPass(graph, sceneTarget, camera))

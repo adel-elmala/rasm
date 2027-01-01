@@ -57,7 +57,7 @@ namespace rasm
     struct AnimationLayerState;
     struct Environments;
     struct SceneDrawList;
-    struct ShadowCullPass;
+    struct ShadowPasses;
     struct FrameStatsCollector;
     struct StatsOverlay;
     struct GLTFRaw;
@@ -683,8 +683,9 @@ namespace rasm
         void                        drawWeightedParticles(uint32_t view);
         void                        recordAnimation();
         void                        recordSkinning();
-        SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc, const RenderTargetHandle* maps);
-        bool                        addSceneViewPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly, const RenderTargetHandle* sampled, uint32_t sampledCount, const std::shared_ptr<ShadowCullPass>& shadowCull);
+        SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc, const RenderTargetHandle& map);
+        static RenderTargetDesc     getShadowMapDesc(LightType type, const ShadowDesc& desc);
+        bool                        addSceneViewPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly, const RenderTargetHandle* sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses>& shared);
         uint32_t                    createSceneView(SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly);
         void                        releaseSceneView(uint32_t view);
         void                        prepareSceneView(uint32_t view);
@@ -697,6 +698,7 @@ namespace rasm
         void                        recordBlendSort(uint32_t view);
         void                        recordBlendSort(uint64_t sceneDataAddress, uint32_t capacity);
         void                        drawSceneView(uint32_t view, uint32_t phase);
+        void                        drawCascade(uint32_t view);
         void                        addSceneTextures(uint32_t view);
         void                        preparePointRaster(uint32_t view, gfx::SceneData& sceneData);
         void                        recordPointReset(uint32_t view);

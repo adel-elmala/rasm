@@ -541,22 +541,22 @@ engine.render(views, 4);</code></pre>
     <circle cx="256" cy="170" r="6" class="solid"/>
     <text x="256" y="196" class="mid small">camera B</text>
 
-    <text x="290" y="24" class="title">one frame: one set of maps, drawn in turn</text>
+    <text x="290" y="24" class="title">one frame: one map, drawn in turn</text>
     <rect x="290" y="38" width="450" height="40" rx="4" class="mem"/>
     <line x1="515" y1="38" x2="515" y2="78" class="arrow dashed"/>
-    <text x="402" y="54" class="mid mono small">shadow_cascade_0 .. 3</text>
+    <text x="402" y="54" class="mid mono small">shadow_cascades</text>
     <text x="402" y="70" class="mid small">holds A's cascades</text>
-    <text x="628" y="54" class="mid small">4 maps, 2048 x 2048, D32: 64 MiB</text>
+    <text x="628" y="54" class="mid small">4 tiles, 2048 x 2048, D32: 64 MiB</text>
     <text x="628" y="70" class="mid small">then B's cascades</text>
 
     <rect x="290" y="112" width="105" height="48" rx="6" class="gpu"/>
-    <text x="342" y="132" class="mid small">A: Cascade 0-3</text>
+    <text x="342" y="132" class="mid small">A: Cascades</text>
     <text x="342" y="150" class="mid small">clear, draw</text>
     <rect x="405" y="112" width="105" height="48" rx="6" class="gpu"/>
     <text x="457" y="132" class="mid small">A: scene passes</text>
     <text x="457" y="150" class="mid small">read the maps</text>
     <rect x="520" y="112" width="105" height="48" rx="6" class="gpu"/>
-    <text x="572" y="132" class="mid small">B: Cascade 0-3</text>
+    <text x="572" y="132" class="mid small">B: Cascades</text>
     <text x="572" y="150" class="mid small">clear, draw</text>
     <rect x="635" y="112" width="105" height="48" rx="6" class="gpu"/>
     <text x="687" y="132" class="mid small">B: scene passes</text>
@@ -572,7 +572,7 @@ engine.render(views, 4);</code></pre>
     <text x="290" y="248" class="small">the frame's graphics queue, in order</text>
     <text x="290" y="268" class="small">A view without shadows adds no pass and no map.</text>
   </svg>
-  <figcaption>Every reader of A's maps (Scene 1, Scene 2 and Transparent) runs before B's first cascade pass, which clears the map (<code>Pass::clearsOutput</code>) instead of loading A's depth. Two views of one camera (the TV and a window rect of the security camera) get a set each; so do views whose map size or cascade count differ.</figcaption>
+  <figcaption>Every reader of A's map (Scene 1, Scene 2 and Transparent) runs before B's Cascades pass, which clears it (<code>Pass::clearsOutput</code>) instead of loading A's depth. Two views of one camera (the TV and a window rect of the security camera) get a set each; so do views whose map size or cascade count differ.</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>

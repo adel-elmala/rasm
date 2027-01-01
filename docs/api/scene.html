@@ -162,8 +162,8 @@
     <p>What <a href="engine.html#addShadowPasses"><code>addShadowPasses</code></a> makes, and what a <a href="engine.html#View"><code>View</code></a> lists in <code>shadows</code>: a light's shadow. A directional light gets <a href="../guides/cascaded-shadows.html">cascaded shadow maps</a>, a spot light one perspective map along its cone, a point light a cube map (<a href="../guides/local-light-shadows.html">Spot and point light shadows</a>).</p>
     <dl>
       <dt>light</dt><dd>The light to shadow, of any <a href="#LightType"><code>LightType</code></a>. It must be in the scene's lights to be shadowed: one taken out of the scene casts no shadow.</dd>
-      <dt>cascadeCount</dt><dd>Directional lights only: maps, 1 to <code>MAX_SHADOW_CASCADES</code> (4). Each is one slice of the camera's view and one scene view. More cascades: sharper far shadows, more passes. A spot light has one map, a point light one cube of 6 faces (6 scene views).</dd>
-      <dt>size</dt><dd>Width and height of each map (each cube face) in texels. A 2048 map of 32-bit depth is 16 MiB; a 1024 cube is 24 MiB.</dd>
+      <dt>cascadeCount</dt><dd>Directional lights only: cascades, 1 to <code>MAX_SHADOW_CASCADES</code> (4). Each is one slice of the camera's view and one scene view. More cascades: sharper far shadows, more to draw. A spot light has one map, a point light one cube of 6 faces (6 scene views).</dd>
+      <dt>size</dt><dd>Width and height of each cascade, spot map or cube face in texels. 2048 × 2048 texels of 32-bit depth are 16 MiB; a 1024 cube is 24 MiB. The cascades share one texture, two in a row, so with more than one a cascade is at most half as wide as the GPU's largest texture.</dd>
       <dt>distance</dt><dd>How far the shadow reaches, in world units. Directional light: from the camera, beyond its near plane; farther points are lit, faded in over the last tenth. Spot and point light: from the light, finite and above 0; it is the map's far plane, and its near plane is <samp>distance / 200</samp>.</dd>
       <dt>splitLambda</dt><dd>Directional lights only. Where the slices end: 0 splits the distance evenly, 1 logarithmically (each slice the same factor longer than the one before), in between a mix. Higher values give the near cascades more detail.</dd>
     </dl>
@@ -174,10 +174,10 @@
   <pre class="sig">struct SceneShadow
 {
     LightHandle        light;
-    RenderTargetHandle maps[MAX_SHADOW_CASCADES] = {};
-    uint32_t           mapCount                  = 0;
-    float              distance                  = 0.0f;
-    float              splitLambda               = 0.0f;
+    RenderTargetHandle map;
+    uint32_t           cascadeCount = 0;
+    float              distance     = 0.0f;
+    float              splitLambda  = 0.0f;
 
     bool operator==(const SceneShadow&amp;) const = default;
 };</pre>
@@ -185,8 +185,8 @@
     <p>A light's shadow, as <a href="engine.html#addShadowPasses"><code>addShadowPasses</code></a> returns it, for <a href="engine.html#addScenePasses"><code>addScenePasses</code></a>. Do not build one yourself: <code>addScenePasses</code> takes only a shadow that <code>addShadowPasses</code> made for the same scene and camera in the same graph. A view reads up to <code>MAX_VIEW_SHADOWS</code> (4), of different lights. See <a href="../guides/shadow-mapping.html">Shadow mapping</a>.</p>
     <dl>
       <dt>light</dt><dd>The light it darkens, from <code>ShadowDesc::light</code>.</dd>
-      <dt>maps</dt><dd>The depth-only targets (<code>D32_SFLOAT</code>, no color) of the first <code>mapCount</code> maps: a directional light's cascades, nearest first; a spot light's one map; a point light's one cube (<a href="render-graph.html#RenderTargetDesc"><code>RenderTargetDesc::cube</code></a>). A pass of yours can read one with <code>readDepth</code>, as the inset of <code>examples/06_shadows</code> does with the cascades. A cascade's map is complete only for its own slice of the camera's view: a caster whose shadow falls beside the slice is left out.</dd>
-      <dt>mapCount</dt><dd>0 when <code>addShadowPasses</code> failed.</dd>
+      <dt>map</dt><dd>The depth-only target (<code>D32_SFLOAT</code>, no color), invalid when <code>addShadowPasses</code> failed. It holds a directional light's cascades as tiles of <code>ShadowDesc::size</code>, nearest first: two in a row, and a second row from three cascades on. For a spot light it is its one map, for a point light its cube (<a href="render-graph.html#RenderTargetDesc"><code>RenderTargetDesc::cube</code></a>). A pass of yours can read it with <code>readDepth</code>, as the inset of <code>examples/06_shadows</code> does. A cascade is complete only for its own slice of the camera's view: a caster whose shadow falls beside the slice is left out.</dd>
+      <dt>cascadeCount</dt><dd>The cascades in the map; 1 for a spot or a point light.</dd>
       <dt>distance, splitLambda</dt><dd>From the <code>ShadowDesc</code>; every view of the shadow builds the maps' matrices with them each frame.</dd>
     </dl>
   </div>

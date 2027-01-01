@@ -156,7 +156,7 @@ int main(int argc, char **argv)
     };
     for (const rasm::SceneShadow &shadow : shadows)
     {
-        if (shadow.mapCount == 0)
+        if (!shadow.map.isValid())
             return 1;
     }
     if (!engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 3) || !engine.addToneMapPass(graph, sceneTarget, camera))

@@ -19,15 +19,14 @@ namespace
     // Must match PushConstants in the inset shader below.
     struct InsetPushConstants
     {
-        uint32_t cascades[rasm::MAX_SHADOW_CASCADES];
+        uint32_t cascades;
     };
 }
 
 namespace
 {
-    // The inset shader below draws one tile per cascade, for MAX_SHADOW_CASCADES cascades.
+    // The inset shader below reads four cascades, which their map holds in two rows of two.
     constexpr uint32_t CASCADE_COUNT = 4;
-    static_assert(CASCADE_COUNT == rasm::MAX_SHADOW_CASCADES, "the inset shader draws MAX_SHADOW_CASCADES tiles");
 
     rasm::MeshHandle createCube(rasm::Engine &engine)
     {
@@ -165,7 +164,7 @@ int main(int argc, char **argv)
     // 2. Forward: the scene from the camera, shaded with those cascades, which darken the sun. Its passes read the
     //    cascades, so they run after.
     const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 60.0f, .splitLambda = 0.7f});
-    if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
+    if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
         return 1;
 
     // 3. Post: a vignette over the forward image. It stays in HDR.
@@ -242,11 +241,9 @@ int main(int argc, char **argv)
 
         #include "gpuPtr.slang"
 
-        // A uint4, not uint[4]: DXIL's push constants are a constant buffer, which puts each element of an array in a
-        // 16-byte row of its own.
         struct PushConstants
         {
-            uint4 cascades;
+            uint cascades;
         };
 
         [[vk::push_constant]]
@@ -265,14 +262,9 @@ int main(int argc, char **argv)
             float2 inset = (position - float2(cascade, 0.0)) * (INSET_SIZE + GAP) / INSET_SIZE;
             if (any(inset < 0.0) || any(inset > 1.0))
                 discard;
-            // Reversed-Z: near the light is white. Each cascade's index is a constant element of the push constants.
-            float depth = 0.0;
-            [unroll]
-            for (int i = 0; i < 4; ++i)
-            {
-                if (i == cascade)
-                    depth = getTexture(pc.cascades[i]).SampleLevel(inset, 0.0).r;
-            }
+            // Reversed-Z: near the light is white.
+            float2 tile = float2(cascade % 2, cascade / 2);
+            float depth = getTexture(pc.cascades).SampleLevel((tile + inset) * 0.5, 0.0).r;
             return float4(depth.xxx, 1.0);
         }
     )");
@@ -283,16 +275,13 @@ int main(int argc, char **argv)
         "Inset",
         [&](rasm::PassBuilder &builder)
         {
-            for (uint32_t i = 0; i < CASCADE_COUNT; ++i)
-                builder.readDepth(shadow.maps[i]);
+            builder.readDepth(shadow.map);
             builder.writeSwapchain();
         },
         [&](rasm::RenderContext &ctx)
         {
             auto commandBuffer = ctx.getCommandBuffer();
-            InsetPushConstants pushConstants = {};
-            for (uint32_t i = 0; i < CASCADE_COUNT; ++i)
-                pushConstants.cascades[i] = ctx.getBindlessTextureIndex(ctx.getRenderTargetDepthTexture(shadow.maps[i]));
+            const InsetPushConstants pushConstants = {.cascades = ctx.getBindlessTextureIndex(ctx.getRenderTargetDepthTexture(shadow.map))};
             ctx.bindPipeline(commandBuffer, insetPipeline);
             ctx.bindTextures(commandBuffer, insetPipeline);
             ctx.pushConstants(commandBuffer, insetPipeline, &pushConstants, sizeof(pushConstants), 0);

@@ -333,7 +333,7 @@ int main(int argc, char **argv)
     if (!options.bench)
     {
         shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = moon, .cascadeCount = 4, .size = 2048, .distance = 90.0f});
-        if (shadow.mapCount == 0)
+        if (!shadow.map.isValid())
             return 1;
     }
     if (!engine.addScenePasses(graph, scene, camera, sceneTarget, options.bench ? nullptr : &shadow, options.bench ? 0 : 1) ||

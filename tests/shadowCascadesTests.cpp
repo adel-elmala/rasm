@@ -1,5 +1,7 @@
 #include "renderer/shadowCascades.h"
 
+#include "rasm/scene.h"
+
 #include "doctest/doctest.h"
 #include "glm/gtc/matrix_transform.hpp"
 
@@ -212,4 +214,21 @@ TEST_CASE("The caster planes hold the slice when the light is along the camera's
         }
     }
     CHECK(outside < 1e-2f);
+}
+
+TEST_CASE("The cascades of one map lie side by side and do not overlap")
+{
+    for (uint32_t count = 1; count <= rasm::MAX_SHADOW_CASCADES; ++count)
+    {
+        const glm::uvec2 grid = rasm::getCascadeGrid(count);
+        CHECK(grid.x * grid.y >= count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const glm::uvec2 cell = rasm::getCascadeCell(count, i);
+            CHECK(cell.x < grid.x);
+            CHECK(cell.y < grid.y);
+            for (uint32_t other = 0; other < i; ++other)
+                CHECK(cell != rasm::getCascadeCell(count, other));
+        }
+    }
 }

@@ -280,7 +280,7 @@ int main(int argc, char **argv)
         .samples = samples,
     });
     const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 30.0f, .splitLambda = 0.7f});
-    if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
+    if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
         return 1;
     rasm::RenderTargetHandle resolved = sceneTarget;
     if (samples > 1)

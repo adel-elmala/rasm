@@ -329,7 +329,7 @@ int main(int argc, char **argv)
         .samples = samples,
     });
     const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = 4, .size = 2048, .distance = 20.0f});
-    if (shadow.mapCount == 0 || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
+    if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
         return 1;
     // TAA resolves the samples itself; without it a multisampled target is resolved first.
     rasm::RenderTargetHandle resolved = sceneTarget;

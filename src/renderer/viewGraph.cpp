@@ -188,11 +188,11 @@ namespace rasm
         }
         std::erase_if(states, [](const ViewState &state)
                       { return !state.used; });
-        // A set no view draws any more goes; the release queue frees its maps once the frames in flight are done.
+        // A set no view draws any more goes; the release queue frees its map once the frames in flight are done.
         for (const ShadowSet &set : shadowSets)
         {
-            for (uint32_t i = 0; set.cameras.empty() && i < set.mapCount; ++i)
-                renderer.destroyRenderTarget(set.maps[i]);
+            if (set.cameras.empty())
+                renderer.destroyRenderTarget(set.map);
         }
         std::erase_if(shadowSets, [](const ShadowSet &set)
                       { return set.cameras.empty(); });
@@ -292,14 +292,14 @@ namespace rasm
         if (!renderer.resizeRenderTarget(state.sceneTarget, size.x, size.y) || (taa && !renderer.resizeRenderTarget(state.taaHistory, size.x, size.y)))
             return false;
 
-        // Its shadows first: each draws its set's maps from this view's camera, after the views before have read them.
+        // Its shadows first: each draws its set's map from this view's camera, after the views before have read them.
         SceneShadow shadows[MAX_VIEW_SHADOWS] = {};
         for (uint32_t i = 0; i < view.shadowCount; ++i)
         {
-            const RenderTargetHandle *maps = getShadowMaps(view.shadows[i], view.camera);
-            if (maps != nullptr)
-                shadows[i] = renderer.addShadowPasses(next, view.scene, view.camera, view.shadows[i], maps);
-            if (shadows[i].mapCount == 0)
+            const RenderTargetHandle map = getShadowMap(view.shadows[i], view.camera);
+            if (map.isValid())
+                shadows[i] = renderer.addShadowPasses(next, view.scene, view.camera, view.shadows[i], map);
+            if (!shadows[i].map.isValid())
                 return false;
         }
         if (!renderer.addScenePasses(next, view.scene, view.camera, state.sceneTarget, shadows, view.shadowCount, textures.data(), static_cast<uint32_t>(textures.size())))
@@ -319,56 +319,49 @@ namespace rasm
         return true;
     }
 
-    // The maps of a set of the light, size and count that no other view of this camera draws, made when there is none.
-    // Null on a bad light or a failed allocation.
-    const RenderTargetHandle *ViewGraph::getShadowMaps(const ShadowDesc &desc, CameraHandle camera)
+    // The map of a set of the light, size and count that no other view of this camera draws, made when there is none.
+    // Invalid on a bad light or a failed allocation.
+    RenderTargetHandle ViewGraph::getShadowMap(const ShadowDesc &desc, CameraHandle camera)
     {
         if (!renderer.isLive(desc.light))
         {
             spdlog::error("render: a view's shadow needs a valid light.");
-            return nullptr;
+            return {};
         }
         const LightType type = renderer.registry.lights[desc.light.index].type;
-        const uint32_t mapCount = type == LightType::DIRECTIONAL ? desc.cascadeCount : 1;
+        const uint32_t cascadeCount = type == LightType::DIRECTIONAL ? desc.cascadeCount : 1;
         const bool cube = type == LightType::POINT;
-        if (mapCount == 0 || mapCount > MAX_SHADOW_CASCADES || desc.size == 0)
+        if (cascadeCount == 0 || cascadeCount > MAX_SHADOW_CASCADES || desc.size == 0)
         {
             spdlog::error("render: a view's shadow needs 1 to {} cascades and a size above 0.", MAX_SHADOW_CASCADES);
-            return nullptr;
+            return {};
         }
         for (ShadowSet &set : shadowSets)
         {
-            if (set.light == desc.light && set.size == desc.size && set.mapCount == mapCount && set.cube == cube && std::find(set.cameras.begin(), set.cameras.end(), camera) == set.cameras.end())
+            if (set.light == desc.light && set.size == desc.size && set.cascadeCount == cascadeCount && set.cube == cube && std::find(set.cameras.begin(), set.cameras.end(), camera) == set.cameras.end())
             {
                 set.cameras.push_back(camera);
-                return set.maps;
+                return set.map;
             }
         }
 
-        // The lowest number no other set has, so the first set's maps have the names addShadowPasses gives.
-        ShadowSet set = {.light = desc.light, .size = desc.size, .mapCount = mapCount, .cube = cube};
+        // The lowest number no other set has, so the first set's map has the name addShadowPasses gives.
+        ShadowSet set = {.light = desc.light, .size = desc.size, .cascadeCount = cascadeCount, .cube = cube};
         while (std::any_of(shadowSets.begin(), shadowSets.end(), [&set](const ShadowSet &other)
                            { return other.number == set.number; }))
             ++set.number;
-        for (uint32_t i = 0; i < mapCount; ++i)
+        RenderTargetDesc mapDesc = Renderer::getShadowMapDesc(type, desc);
+        if (set.number > 0)
+            mapDesc.name += "_" + std::to_string(set.number);
+        set.map = renderer.createRenderTarget(mapDesc);
+        if (!set.map.isValid())
         {
-            std::string name = "shadow_cascade_" + std::to_string(i);
-            if (type != LightType::DIRECTIONAL)
-                name = (cube ? "shadow_cube_" : "shadow_spot_") + std::to_string(desc.light.index);
-            if (set.number > 0)
-                name += "_" + std::to_string(set.number);
-            set.maps[i] = renderer.createRenderTarget({.name = name, .width = desc.size, .height = desc.size, .depthFormat = Renderer::DEPTH_FORMAT, .cube = cube});
-            if (!set.maps[i].isValid())
-            {
-                spdlog::error("render: the maps of a view's shadow could not be made.");
-                for (uint32_t j = 0; j < i; ++j)
-                    renderer.destroyRenderTarget(set.maps[j]);
-                return nullptr;
-            }
+            spdlog::error("render: the map of a view's shadow could not be made.");
+            return {};
         }
         set.cameras.push_back(camera);
         shadowSets.push_back(std::move(set));
-        return shadowSets.back().maps;
+        return shadowSets.back().map;
     }
 
     void ViewGraph::destroyState(ViewState &state)
@@ -388,7 +381,7 @@ namespace rasm
             return true;
         // A view's shadow maps are drawn by scene views of its scene and camera too.
         const bool shadowMap = std::any_of(shadowSets.begin(), shadowSets.end(), [&](const ShadowSet &set)
-                                           { return std::find(set.maps, set.maps + set.mapCount, renderTarget) != set.maps + set.mapCount &&
+                                           { return set.map == renderTarget &&
                                                     std::find(set.cameras.begin(), set.cameras.end(), camera) != set.cameras.end(); });
         return built && std::any_of(states.begin(), states.end(), [&](const ViewState &state)
                                     { return state.used && state.scene == scene && state.camera == camera && (state.sceneTarget == renderTarget || shadowMap); });

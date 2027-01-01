@@ -382,7 +382,7 @@
   <tr><th>Entry</th><th>From</th><th>Options</th><th>Shown as</th></tr>
   <tr><td>a target's color, e.g. <samp>scene_hdr</samp>, <samp>bloom_down_3</samp>, <samp>scene_hdr_taa</samp>, <samp>scene_hdr_resolved</samp></td><td>every render target a pass of the graph writes or reads</td><td>channel, exposure; sample or average when multisampled</td><td>color × exposure, sRGB-encoded</td></tr>
   <tr><td><samp>scene_hdr motion</samp></td><td>a <code>MOTION_FORMAT</code> color</td><td>gain</td><td>hue and strength, full at 16 px</td></tr>
-  <tr><td><samp>scene_hdr depth</samp>, <samp>shadow_cascade_0 depth</samp>, <samp>shadow_cube_3 depth</samp></td><td>the depth of a target a scene view draws, when the graph lets a pass sample it</td><td>face of a cube, sample, range</td><td>distance; an orthographic shadow map as it is</td></tr>
+  <tr><td><samp>scene_hdr depth</samp>, <samp>shadow_cascades depth</samp>, <samp>shadow_cube_3 depth</samp></td><td>the depth of a target a scene view draws, when the graph lets a pass sample it</td><td>face of a cube, sample, range</td><td>distance; an orthographic shadow map as it is</td></tr>
   <tr><td><samp>scene_hdr Hi-Z</samp></td><td>each scene view with occlusion culling</td><td>level, range</td><td>distance of the farthest depth; black in a frame that skips occlusion culling (<code>occlusionMinDraws</code>)</td></tr>
   <tr><td><samp>scene_hdr light clusters</samp></td><td>each scene view with clusters</td><td>slice 0 to 23, or the tiles</td><td>heat on the 16 × 9 tiles</td></tr>
 </table>
