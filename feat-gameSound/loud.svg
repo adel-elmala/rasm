@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 792 222" width="792" height="222" role="img" aria-label="The loudness of the demo over 38 seconds, the left ear above and the right ear below the middle. Peaks are marked: five lanterns, two shades that notice the fox, the gate and the morning."><style>:root { --bg:           #fbfaf7;
+    --bg-soft:      #f3f1eb;
+    --bg-code:      #f0eee8;
+    --bg-raised:    #ffffff;
+    --fg:           #1d1d1b;
+    --fg-soft:      #55534d;
+    --fg-faint:     #8a877e;
+    --line:         #dcd8ce;
+    --link:         #1f5fbf;
+    --accent:       #c2410c;
+    --accent-fill:  #fde3d3;
+
+    /* the color code shared by every diagram */
+    --cpu:          #2563eb;   --cpu-fill:     #dbe7fd;
+    --gpu:          #15803d;   --gpu-fill:     #d5f0dd;
+    --mem:          #b45309;   --mem-fill:     #fbe8c8;
+    --shader:       #7c3aed;   --shader-fill:  #e9defd;
+    --muted-fill:   #ebe8e0;
+
+    /* right / wrong, light rays, shadowed areas */
+    --ok:           #0f7b6c;   --ok-fill:      #d3efe9;
+    --bad:          #b91c1c;   --bad-fill:     #fbdcdc;
+    --light:        #b8860b;   --light-fill:   #fdf0b5;
+    --shade:        rgba(29, 29, 27, 0.4);
+
+    --note:         #2563eb;
+    --warn:         #b45309;
+    --rule:         #b91c1c;
+
+    /* syntax highlighting */
+    --tok-kw:       #a626a4;
+    --tok-type:     #0e7490;
+    --tok-fn:       #1f5fbf;
+    --tok-str:      #3f7d20;
+    --tok-num:      #b45309;
+    --tok-const:    #9a5b00;
+    --tok-com:      #8a877e;
+    --tok-pre:      #c2410c;
+    --tok-ns:       #6b6860;
+
+    --shadow:       0 1px 2px rgba(40, 30, 10, 0.06), 0 6px 20px rgba(40, 30, 10, 0.06);
+    --radius:       10px;
+    --sidebar:      280px;
+    --toc:          230px;
+    --content:      860px;
+    --mono:         "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    --sans:         "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { --bg:           #15161a;
+        --bg-soft:      #1c1e23;
+        --bg-code:      #22252b;
+        --bg-raised:    #1f2228;
+        --fg:           #e8e6e1;
+        --fg-soft:      #b3b0a8;
+        --fg-faint:     #7f7d77;
+        --line:         #33363d;
+        --link:         #7fb0ff;
+        --accent:       #fb923c;
+        --accent-fill:  #40260f;
+        --cpu:          #7fa8ff;   --cpu-fill:     #1c2a47;
+        --gpu:          #5fd08a;   --gpu-fill:     #173326;
+        --mem:          #f0b45a;   --mem-fill:     #3a2a12;
+        --shader:       #b794ff;   --shader-fill:  #2c2147;
+        --muted-fill:   #2a2c32;
+        --ok:           #4fd1b8;   --ok-fill:      #12332e;
+        --bad:          #f87171;   --bad-fill:     #401a1a;
+        --light:        #f5cf4a;   --light-fill:   #3a3110;
+        --shade:        rgba(0, 0, 0, 0.55);
+        --note:         #7fa8ff;
+        --warn:         #f0b45a;
+        --rule:         #f87171;
+        --tok-kw:       #c678dd;
+        --tok-type:     #56b6c2;
+        --tok-fn:       #61afef;
+        --tok-str:      #98c379;
+        --tok-num:      #d19a66;
+        --tok-const:    #e5c07b;
+        --tok-com:      #7f848e;
+        --tok-pre:      #e06c75;
+        --tok-ns:       #9da5b4;
+        --shadow:       0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25); } }
+svg { font-family: var(--sans); }
+svg { font-family: var(--sans); font-size: 13px; }
+svg text { fill: var(--fg); }
+svg text.small { font-size: 11px; fill: var(--fg-soft); }
+svg text.title { font-weight: 700; }
+svg text.big { font-size: 16px; font-weight: 700; }
+svg text.mono { font-family: var(--mono); font-size: 12px; }
+svg text.mid { text-anchor: middle; }
+svg text.end { text-anchor: end; }
+svg text.halo { paint-order: stroke; stroke: var(--bg-raised); stroke-width: 4px; stroke-linejoin: round; }
+svg .box     { fill: var(--muted-fill);  stroke: var(--fg-faint); stroke-width: 1.5; }
+svg .cpu     { fill: var(--cpu-fill);    stroke: var(--cpu);      stroke-width: 1.5; }
+svg .gpu     { fill: var(--gpu-fill);    stroke: var(--gpu);      stroke-width: 1.5; }
+svg .mem     { fill: var(--mem-fill);    stroke: var(--mem);      stroke-width: 1.5; }
+svg .shader  { fill: var(--shader-fill); stroke: var(--shader);   stroke-width: 1.5; }
+svg .ghost   { fill: none; stroke: var(--fg-faint); stroke-width: 1.2; stroke-dasharray: 5 4; }
+svg .hot     { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+svg .zone    { fill: var(--bg-soft); stroke: var(--line); stroke-width: 1; }
+svg .accent  { fill: var(--accent-fill); stroke: var(--accent);   stroke-width: 1.5; }
+svg .ok      { fill: var(--ok-fill);     stroke: var(--ok);       stroke-width: 1.5; }
+svg .bad     { fill: var(--bad-fill);    stroke: var(--bad);      stroke-width: 1.5; }
+svg .light   { fill: var(--light-fill);  stroke: var(--light);    stroke-width: 1.5; }
+svg .shade   { fill: var(--shade);       stroke: none; }
+svg .lit     { fill: var(--light-fill);  stroke: none; }
+svg .solid   { fill: var(--fg-faint);    stroke: var(--fg-soft);  stroke-width: 1.5; }
+svg .paper   { fill: var(--bg-raised);   stroke: var(--line);     stroke-width: 1; }
+svg .surface { fill: none; stroke: var(--fg); stroke-width: 3; stroke-linecap: round; }
+svg .grid    { fill: none; stroke: var(--line); stroke-width: 1; }
+svg .thick   { stroke-width: 3; }
+svg .thin    { stroke-width: 1; }
+svg .nofill  { fill: none; }
+svg .o-25    { opacity: 0.25; }
+svg .o-50    { opacity: 0.5; }
+svg .o-75    { opacity: 0.75; }
+svg .badge   { fill: var(--accent); stroke: none; }
+svg text.badge-n { fill: var(--bg-raised); font-size: 12px; font-weight: 700; text-anchor: middle; }
+svg .arrow        { fill: none; stroke: var(--fg-soft); stroke-width: 1.6; }
+svg .arrow.cpu    { stroke: var(--cpu); fill: none; }
+svg .arrow.gpu    { stroke: var(--gpu); fill: none; }
+svg .arrow.mem    { stroke: var(--mem); fill: none; }
+svg .arrow.shader { stroke: var(--shader); fill: none; }
+svg .arrow.hot    { stroke: var(--accent); fill: none; }
+svg .arrow.ok     { stroke: var(--ok); fill: none; }
+svg .arrow.bad    { stroke: var(--bad); fill: none; }
+svg .arrow.light  { stroke: var(--light); fill: none; }
+svg .arrow.thick  { stroke-width: 3; }
+svg .dashed       { stroke-dasharray: 6 4; }
+svg :where(line.dashed, path.dashed, rect.dashed, circle.dashed, polygon.dashed, polyline.dashed) { stroke: var(--fg-faint); fill: none; }
+svg .flowing { stroke-dasharray: 6 5; animation: flowing 1.2s linear infinite; }
+@keyframes flowing { to { stroke-dashoffset: -22; } }
+svg .head         { fill: var(--fg-soft); }
+svg .head.cpu     { fill: var(--cpu); stroke: none; }
+svg .head.gpu     { fill: var(--gpu); stroke: none; }
+svg .head.mem     { fill: var(--mem); stroke: none; }
+svg .head.shader  { fill: var(--shader); stroke: none; }
+svg .head.hot     { fill: var(--accent); stroke: none; }
+svg .head.ok      { fill: var(--ok); stroke: none; }
+svg .head.bad     { fill: var(--bad); stroke: none; }
+svg .head.light   { fill: var(--light); stroke: none; }
+svg .t-cpu,    svg text.t-cpu    { fill: var(--cpu); }
+svg .t-gpu,    svg text.t-gpu    { fill: var(--gpu); }
+svg .t-mem,    svg text.t-mem    { fill: var(--mem); }
+svg .t-shader, svg text.t-shader { fill: var(--shader); }
+svg .t-hot,    svg text.t-hot    { fill: var(--accent); }
+svg .t-ok,     svg text.t-ok     { fill: var(--ok); }
+svg .t-bad,    svg text.t-bad    { fill: var(--bad); }
+svg .t-light,  svg text.t-light  { fill: var(--light); }
+svg .t-faint,  svg text.t-faint  { fill: var(--fg-faint); }
+svg a:hover rect, svg a:hover circle { stroke-width: 2.5; }
+svg a:hover text { text-decoration: underline; }
+svg .handle { fill: var(--accent); stroke: var(--bg-raised); stroke-width: 2.5; cursor: grab; touch-action: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
+svg .handle:hover, svg .handle:focus-visible { stroke: var(--fg); outline: none; }
+svg .handle.dragging { cursor: grabbing; }
+svg .pick { cursor: pointer; }
+svg .pick:hover, svg .pick:focus-visible { stroke-width: 3; outline: none; }
+svg g.pick:hover > :is(rect, circle, polygon), svg g.pick:focus-visible > :is(rect, circle, polygon) { stroke-width: 3; }
+svg g.pick text { pointer-events: none; }
+svg .off { opacity: 0.28; }
+svg .hide { display: none; }
+.card { fill: var(--bg-raised); stroke: var(--line); stroke-width: 1; }</style><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker><marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker><marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker><marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker><marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker><marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker><marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker><marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker><marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker></defs><rect x="-16" y="-16" width="792" height="222" style="fill:var(--bg)"/><g transform="translate(0 0)">
+    <path d="M20,90L20.0,81.3L22.6,80.4L25.1,79.5L27.7,80.0L30.3,79.5L32.9,80.2L35.4,80.4L38.0,80.7L40.6,80.5L43.1,80.0L45.7,76.5L48.3,78.1L50.9,78.2L53.4,79.1L56.0,79.7L58.6,79.9L61.1,78.8L63.7,79.5L66.3,80.0L68.9,80.7L71.4,79.9L74.0,81.4L76.6,81.6L79.1,81.8L81.7,84.7L84.3,84.7L86.9,83.4L89.4,85.5L92.0,83.5L94.6,82.9L97.1,85.2L99.7,85.1L102.3,82.4L104.9,84.9L107.4,83.3L110.0,83.3L112.6,83.8L115.1,82.1L117.7,80.1L120.3,81.5L122.9,81.5L125.4,82.7L128.0,84.2L130.6,84.0L133.1,83.2L135.7,83.2L138.3,83.9L140.9,80.4L143.4,81.7L146.0,79.8L148.6,78.6L151.1,79.5L153.7,79.1L156.3,78.0L158.9,77.4L161.4,77.8L164.0,67.9L166.6,66.4L169.1,70.5L171.7,74.6L174.3,74.8L176.9,75.0L179.4,81.7L182.0,80.8L184.6,82.9L187.1,82.1L189.7,80.2L192.3,79.7L194.9,80.5L197.4,78.2L200.0,81.5L202.6,79.9L205.1,80.8L207.7,82.9L210.3,83.9L212.9,82.5L215.4,81.7L218.0,82.7L220.6,80.7L223.1,80.9L225.7,82.2L228.3,83.2L230.9,84.8L233.4,83.8L236.0,83.7L238.6,82.5L241.1,79.7L243.7,80.2L246.3,78.9L248.9,78.0L251.4,77.8L254.0,78.5L256.6,77.5L259.1,80.7L261.7,81.2L264.3,80.2L266.9,79.8L269.4,80.6L272.0,77.8L274.6,81.0L277.1,80.4L279.7,80.0L282.3,80.6L284.9,81.0L287.4,79.8L290.0,80.0L292.6,71.3L295.1,79.6L297.7,80.4L300.3,80.7L302.9,75.0L305.4,77.6L308.0,84.2L310.6,85.1L313.1,85.7L315.7,75.3L318.3,84.2L320.9,84.4L323.4,84.0L326.0,83.9L328.6,77.1L331.1,79.7L333.7,84.4L336.3,84.6L338.9,84.7L341.4,83.5L344.0,75.7L346.6,76.6L349.1,67.2L351.7,76.7L354.3,80.0L356.9,82.4L359.4,82.6L362.0,84.2L364.6,84.5L367.1,83.3L369.7,82.8L372.3,79.0L374.9,73.3L377.4,79.4L380.0,79.1L382.6,79.3L385.1,79.2L387.7,78.8L390.3,79.0L392.9,79.2L395.4,78.7L398.0,79.3L400.6,79.4L403.1,80.2L405.7,80.6L408.3,83.1L410.9,81.4L413.4,83.4L416.0,82.8L418.6,82.1L421.1,81.3L423.7,81.2L426.3,78.6L428.9,79.6L431.4,81.5L434.0,82.3L436.6,81.9L439.1,82.7L441.7,81.8L444.3,81.9L446.9,83.2L449.4,84.3L452.0,83.6L454.6,84.0L457.1,83.2L459.7,82.9L462.3,84.2L464.9,84.2L467.4,82.2L470.0,83.4L472.6,82.3L475.1,72.2L477.7,50.1L480.3,61.0L482.9,70.7L485.4,75.6L488.0,77.4L490.6,80.3L493.1,81.5L495.7,81.4L498.3,80.6L500.9,71.8L503.4,76.2L506.0,80.0L508.6,78.9L511.1,80.2L513.7,80.9L516.3,79.6L518.9,80.1L521.4,80.1L524.0,79.5L526.6,78.7L529.1,79.7L531.7,79.8L534.3,81.5L536.9,83.6L539.4,83.7L542.0,84.2L544.6,84.2L547.1,83.4L549.7,81.2L552.3,80.6L554.9,80.7L557.4,81.8L560.0,83.0L562.6,84.0L565.1,83.2L567.7,83.3L570.3,80.7L572.9,78.9L575.4,79.4L578.0,60.7L580.6,67.7L583.1,79.6L585.7,81.8L588.3,82.0L590.9,81.0L593.4,83.6L596.0,81.9L598.6,80.4L601.1,80.4L603.7,79.8L606.3,78.3L608.9,79.3L611.4,78.8L614.0,77.1L616.6,74.7L619.1,76.3L621.7,74.1L624.3,73.0L626.9,71.7L629.4,70.9L632.0,68.4L634.6,65.7L637.1,60.8L639.7,59.1L642.3,63.8L644.9,66.3L647.4,63.6L650.0,72.7L652.6,76.0L655.1,83.4L657.7,83.5L660.3,84.7L662.9,83.5L665.4,84.4L668.0,85.6L670.6,85.6L673.1,83.3L675.7,85.5L678.3,84.6L680.9,71.4L683.4,62.2L686.0,57.1L688.6,53.6L691.1,49.9L693.7,48.8L696.3,48.0L698.9,50.9L701.4,56.7L704.0,61.9L706.6,64.5L709.1,68.6L711.7,71.6L714.3,74.1L716.9,75.6L719.4,77.2L722.0,79.2L724.6,80.5L727.1,81.3L729.7,81.6L732.3,82.0L734.9,83.1L737.4,83.2L740,90Z" class="cpu"/><path d="M20,94L20.0,102.5L22.6,103.3L25.1,104.2L27.7,103.9L30.3,104.3L32.9,103.5L35.4,103.0L38.0,102.8L40.6,102.8L43.1,102.6L45.7,120.3L48.3,131.5L50.9,128.6L53.4,117.2L56.0,110.6L58.6,108.0L61.1,107.0L63.7,105.8L66.3,105.1L68.9,104.8L71.4,105.1L74.0,103.2L76.6,103.0L79.1,102.7L81.7,99.6L84.3,99.2L86.9,100.5L89.4,99.1L92.0,101.2L94.6,102.2L97.1,100.7L99.7,100.7L102.3,102.7L104.9,100.0L107.4,101.3L110.0,101.2L112.6,101.4L115.1,104.0L117.7,106.1L120.3,105.1L122.9,105.1L125.4,103.3L128.0,102.1L130.6,102.0L133.1,102.3L135.7,103.8L138.3,104.3L140.9,113.6L143.4,119.1L146.0,122.2L148.6,122.7L151.1,116.1L153.7,109.8L156.3,110.1L158.9,113.3L161.4,113.1L164.0,120.3L166.6,124.7L169.1,121.3L171.7,113.8L174.3,110.2L176.9,105.6L179.4,103.0L182.0,103.8L184.6,101.9L187.1,100.7L189.7,103.3L192.3,101.4L194.9,100.6L197.4,102.7L200.0,101.2L202.6,101.8L205.1,101.8L207.7,101.1L210.3,99.4L212.9,100.7L215.4,100.2L218.0,97.9L220.6,98.8L223.1,98.6L225.7,97.5L228.3,97.8L230.9,97.8L233.4,99.6L236.0,100.1L238.6,100.2L241.1,101.7L243.7,101.7L246.3,102.0L248.9,103.9L251.4,105.2L254.0,104.0L256.6,105.4L259.1,102.9L261.7,102.7L264.3,103.1L266.9,103.0L269.4,102.2L272.0,104.1L274.6,101.5L277.1,102.5L279.7,102.7L282.3,103.2L284.9,102.8L287.4,104.1L290.0,103.9L292.6,112.0L295.1,103.9L297.7,103.0L300.3,102.2L302.9,108.4L305.4,105.8L308.0,99.7L310.6,98.7L313.1,97.8L315.7,109.4L318.3,99.0L320.9,97.0L323.4,96.9L326.0,97.3L328.6,107.1L331.1,105.8L333.7,99.2L336.3,98.9L338.9,99.0L341.4,99.7L344.0,108.3L346.6,107.5L349.1,116.7L351.7,125.5L354.3,123.3L356.9,113.5L359.4,107.8L362.0,103.7L364.6,101.6L367.1,102.6L369.7,102.8L372.3,107.1L374.9,110.0L377.4,104.9L380.0,105.2L382.6,104.6L385.1,104.9L387.7,105.4L390.3,105.0L392.9,104.8L395.4,104.3L398.0,103.6L400.6,103.1L403.1,102.5L405.7,101.9L408.3,100.2L410.9,102.2L413.4,100.9L416.0,101.8L418.6,103.4L421.1,110.4L423.7,118.7L426.3,127.2L428.9,125.2L431.4,117.6L434.0,111.7L436.6,113.3L439.1,115.2L441.7,113.7L444.3,109.6L446.9,104.0L449.4,99.8L452.0,101.2L454.6,100.6L457.1,101.9L459.7,101.8L462.3,99.6L464.9,99.1L467.4,101.7L470.0,100.8L472.6,102.8L475.1,104.5L477.7,107.5L480.3,105.2L482.9,104.5L485.4,104.5L488.0,104.1L490.6,102.2L493.1,101.1L495.7,101.2L498.3,101.1L500.9,110.1L503.4,104.4L506.0,102.0L508.6,103.3L511.1,103.0L513.7,102.8L516.3,103.8L518.9,102.9L521.4,102.4L524.0,103.2L526.6,102.6L529.1,101.3L531.7,101.1L534.3,101.9L536.9,98.7L539.4,99.6L542.0,98.9L544.6,96.9L547.1,96.9L549.7,99.3L552.3,98.6L554.9,99.3L557.4,99.6L560.0,98.3L562.6,98.3L565.1,100.3L567.7,99.8L570.3,100.5L572.9,101.9L575.4,100.1L578.0,107.9L580.6,111.2L583.1,110.3L585.7,106.7L588.3,104.5L590.9,103.1L593.4,101.3L596.0,101.5L598.6,103.3L601.1,103.9L603.7,103.9L606.3,104.6L608.9,103.5L611.4,103.2L614.0,105.2L616.6,105.2L619.1,102.9L621.7,105.1L624.3,103.0L626.9,102.4L629.4,104.1L632.0,103.0L634.6,101.6L637.1,105.0L639.7,106.4L642.3,106.9L644.9,107.2L647.4,110.5L650.0,108.6L652.6,107.0L655.1,100.8L657.7,101.2L660.3,99.4L662.9,101.2L665.4,99.7L668.0,98.5L670.6,98.5L673.1,100.9L675.7,98.6L678.3,99.5L680.9,112.7L683.4,121.8L686.0,127.0L688.6,130.4L691.1,134.1L693.7,135.2L696.3,136.0L698.9,133.1L701.4,127.3L704.0,122.1L706.6,119.6L709.1,115.4L711.7,112.4L714.3,109.9L716.9,108.4L719.4,106.8L722.0,104.8L724.6,103.6L727.1,102.8L729.7,102.4L732.3,102.0L734.9,100.9L737.4,100.8L740,94Z" class="gpu"/>
+    <text x="12" y="40" class="small">left</text><text x="12" y="156" class="small">right</text>
+    <path d="M46.5,26V160" class="arrow dashed"/><text x="46.5" y="18" class="mid small title">L</text><path d="M139.0,26V160" class="arrow dashed"/><text x="139.0" y="18" class="mid small title">S</text><path d="M164.9,26V160" class="arrow dashed"/><text x="164.9" y="18" class="mid small title">L</text><path d="M349.1,26V160" class="arrow dashed"/><text x="349.1" y="18" class="mid small title">L</text><path d="M420.2,26V160" class="arrow dashed"/><text x="420.2" y="18" class="mid small title">S</text><path d="M477.2,26V160" class="arrow dashed"/><text x="477.2" y="18" class="mid small title">L</text><path d="M578.4,26V160" class="arrow dashed"/><text x="578.4" y="18" class="mid small title">L</text><path d="M616.3,26V160" class="arrow dashed"/><text x="616.3" y="18" class="mid small title">G</text><path d="M682.2,26V160" class="arrow dashed"/><text x="682.2" y="18" class="mid small title">M</text>
+    <text x="20" y="182" class="small t-faint">0 s</text><text x="740" y="182" class="end small t-faint">38 s</text>
+  </g></svg>
