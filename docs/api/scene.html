@@ -1943,7 +1943,7 @@ engine.setSceneEnvironment(scene, {});</code></pre>
       <dt>sky</dt><dd>Draw the environment behind the scene, where nothing else was drawn. false keeps the clear color but still lights the scene.</dd>
       <dt>orientation</dt><dd>The frame the environment is placed in, after <code>rotation</code>: its +Y becomes the sky's up. Identity keeps the world's +Y. On a globe, give it the local frame (east, up and south of a place), so the horizon of the photo lies on the local ground (<code>examples/23_large_world</code>, <a href="../guides/large-world-precision.html">large worlds</a>). It is normalized; it costs nothing either.</dd>
     </dl>
-    <p>The environment's light is not shadowed: shadow maps darken only the lights (<code>D23</code>).</p>
+    <p>Shadow maps darken only the lights, not the environment's light (<code>D23</code>). <a href="../guides/ambient-occlusion.html">Ambient occlusion</a> darkens it in corners and under things.</p>
   </div>
 </div>
 
@@ -1981,7 +1981,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
   <tr><td><samp>meshes</samp>, <samp>textures</samp></td><td>a path each (a texture with its <code>Format</code>), listed once; entities and materials hold their index</td></tr>
   <tr><td><samp>materials</samp></td><td><code>PBR</code> and <code>UNLIT</code> materials whole: albedo, metallic, roughness, normal scale, occlusion, emissive, double sided, alpha and blend modes, clipped, and per texture slot its texture index, texture coordinate and transform</td></tr>
   <tr><td><samp>entities</samp></td><td>name, mesh, material, position (doubles), rotation <samp>[x, y, z, w]</samp>, scale, the tracks (each <a href="#AnimationPlay"><code>AnimationPlay</code></a> with its clip's name and its fade) and the layers (with their mask node's name), morph weights</td></tr>
-  <tr><td><samp>cameras</samp>, <samp>lights</samp></td><td>projection, transform, controller, exposure, bloom, grid and clip planes; every field of <a href="#Light"><code>Light</code></a></td></tr>
+  <tr><td><samp>cameras</samp>, <samp>lights</samp></td><td>projection, transform, controller, exposure, bloom, ambient occlusion, grid and clip planes; every field of <a href="#Light"><code>Light</code></a></td></tr>
 </table>
 </div>
 

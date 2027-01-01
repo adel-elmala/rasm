@@ -375,6 +375,24 @@ engine.setCameraController(camera, rasm::CameraController{
   </div>
 </div>
 
+<div class="api" id="setCameraAmbientOcclusion">
+  <pre class="sig">void setCameraAmbientOcclusion(CameraHandle camera, const AmbientOcclusion&amp; occlusion);</pre>
+  <div class="body">
+    <p>How the camera's views find the light that close surroundings hide, so corners, contacts and narrow gaps are darker. It darkens the environment's light or the constant ambient light, not the lights. It has an effect only in views with ambient occlusion on (<a href="engine.html#EngineConfig"><code>EngineConfig::ambientOcclusion</code></a>, <a href="engine.html#View"><code>View::ambientOcclusion</code></a> or the last parameter of <a href="engine.html#addScenePasses"><code>addScenePasses</code></a>). The values are read each frame. How it works: <a href="../guides/ambient-occlusion.html">Ambient occlusion</a>.</p>
+    <dl>
+      <dt>occlusion</dt><dd>The <a href="#AmbientOcclusion"><code>AmbientOcclusion</code></a>. A radius that is not finite and above 0, or a strength outside 0 to 1, logs an error and keeps the old values.</dd>
+    </dl>
+    <pre><code>engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.2f}); // a small object seen from near</code></pre>
+  </div>
+</div>
+
+<div class="api" id="getCameraAmbientOcclusion">
+  <pre class="sig">AmbientOcclusion getCameraAmbientOcclusion(CameraHandle camera);</pre>
+  <div class="body">
+    <p>Returns the camera's ambient occlusion settings. An invalid handle logs an error and returns the defaults.</p>
+  </div>
+</div>
+
 <div class="api" id="resetCameraHistory">
   <pre class="sig">void resetCameraHistory(CameraHandle camera);</pre>
   <div class="body">
@@ -912,6 +930,23 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
 
 <h2><span class="n">9</span>The camera type and limits</h2>
 
+<div class="api" id="AmbientOcclusion">
+  <pre class="sig">struct AmbientOcclusion
+{
+    float radius   = 0.5f; // how far a surface looks for what hides its light, in world units
+    float strength = 1.0f; // 0 to 1: the share of the occlusion that counts
+
+    bool  operator==(const AmbientOcclusion&amp;) const = default;
+};</pre>
+  <div class="body">
+    <p>For <a href="#setCameraAmbientOcclusion"><code>setCameraAmbientOcclusion</code></a>, in <code>rasm/camera.h</code>.</p>
+    <dl>
+      <dt>radius</dt><dd>About the size of what should stand out: 0.5 for rooms and streets in metres, less for a small object that fills the view. A large one darkens everything and misses more.</dd>
+      <dt>strength</dt><dd>1 is the measured occlusion. At 0 the passes find nothing and cost next to nothing.</dd>
+    </dl>
+  </div>
+</div>
+
 <div class="api" id="Camera">
   <pre class="sig">struct Camera
 {
@@ -919,6 +954,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
     CameraRig        rig;
     float            exposure = 1.0f;
     float            bloomStrength = 0.04f;
+    AmbientOcclusion ambientOcclusion = {};
     uint32_t         historyResets = 0;
     Grid             grid          = {};
     ClipPlanes       clipPlanes    = {};
@@ -930,6 +966,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
       <dt>exposure</dt><dd>The factor the tone-map pass multiplies the scene's light by (<a href="#setCameraExposure"><code>setCameraExposure</code></a>).</dd>
       <dt>historyResets</dt><dd>How many times <a href="#resetCameraHistory"><code>resetCameraHistory</code></a> was called; a TAA pass that sees it change drops its history.</dd>
       <dt>bloomStrength</dt><dd>The bloom's share of the tone-mapped image, 0.04 by default (<a href="#setCameraBloomStrength"><code>setCameraBloomStrength</code></a>).</dd>
+      <dt>ambientOcclusion</dt><dd>How its views find the light that close surroundings hide (<a href="#setCameraAmbientOcclusion"><code>setCameraAmbientOcclusion</code></a>).</dd>
       <dt>grid</dt><dd>The reference grid its shaded views draw (<a href="#setCameraGrid"><code>setCameraGrid</code></a>).</dd>
       <dt>clipPlanes</dt><dd>The planes that cut its views (<a href="#setCameraClipPlanes"><code>setCameraClipPlanes</code></a>).</dd>
     </dl>

@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ambient Occlusion · RASM</title>
+<meta name="description" content="Why corners and contacts are darker than open ground, and how to find it from a depth image: the cosine-weighted open part of the hemisphere, screen-space cuts and horizons (GTAO), the radius, a 4 by 4 pattern and an edge-aware blur, half size, what the depth cannot know, which light it may darken, pitfalls, a worked example. Then how RASM does it.">
+<meta name="rasm-sources" content="src/renderer/ambientOcclusion.cpp shaders/passes/ambientOcclusion.slang shaders/lib/ambientOcclusion.slang shaders/lib/pbr.slang src/renderer/viewGraph.cpp src/renderer/gpuScene.h src/renderer/gpuScene.cpp include/rasm/camera.h include/rasm/view.h include/rasm/types.h include/rasm/renderer.h examples/08_ibl/main.cpp tests/image/imageTests.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/ambient-occlusion.js"></script>
+</head>
+<body data-root="../" data-page="guides/ambient-occlusion.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Ambient occlusion</h1>
+<p class="lead">Look at the corner of a white room. The walls have one color, but the corner is darker. Less light gets in there, because the walls stand in its way. <b>Ambient occlusion</b> (AO) finds this missing light for every pixel. It is what makes a chair stand <b>on</b> the floor and not float over it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How much of the light from all around reaches a surface, and how can a renderer find it from the depth image alone?</p>
+  <p><b>Read first</b> <a href="image-based-lighting.html">Image-based lighting</a> (the light that AO darkens) and <a href="projection-depth.html">Projection and depth</a> (from a depth value back to a point).</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>Sky light arrives from everywhere. A renderer adds it to each surface as if <b>nothing stood around</b>. AO is the share that really arrives: 1 in the open, about ½ at the foot of a wall.</li>
+    <li>Light from straight above counts more than light from the side. So the share is <b>weighted by the cosine</b>, not a count of open directions.</li>
+    <li>The depth image is a map of what stands around each pixel. <b>Cut</b> the scene with a plane through the view ray, walk along the cut both ways, and keep the highest point: the <b>horizon</b>. Light comes from between the two horizons.</li>
+    <li>A few cuts are enough when neighbours use <b>other</b> cuts and a small <b>blur</b> that stops at edges takes their mean.</li>
+    <li>AO darkens only the light from all around. The sun and the lamps have <a href="shadow-mapping.html">shadow maps</a> for that.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>The light that should not arrive</h2>
+
+<p>A scene under a sky gets light from every direction. <a href="image-based-lighting.html">Image-based lighting</a> sums this light ahead of time, once for each direction a surface can face. That sum knows the sky, but not the scene. The ground under a table and the ground beside it face the same way, so they get the same light.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 150" role="img" aria-label="A table on the ground under a sky. Arrows of light go through the table top and reach the ground under it.">
+      <path d="M20,124A140,112 0 0 1 300,124" class="zone"/>
+      <rect x="100" y="66" width="120" height="8" class="solid"/>
+      <rect x="106" y="74" width="6" height="50" class="solid"/><rect x="208" y="74" width="6" height="50" class="solid"/>
+      <path d="M160,24V118M128,30L150,118M192,30L170,118" class="arrow light" marker-end="url(#ah-light)"/>
+      <line x1="20" y1="124" x2="300" y2="124" class="surface"/>
+      <text x="160" y="144" class="mid small t-bad">the light goes through the table</text>
+    </svg>
+    <h4>Sky light alone</h4>
+    <p>The ground under the table is as bright as the ground next to it. The table seems to float.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 150" role="img" aria-label="The same table. The arrows stop at the table top. Only flat rays from the sides reach the ground under it, which is dark.">
+      <path d="M20,124A140,112 0 0 1 300,124" class="zone"/>
+      <rect x="112" y="74" width="96" height="50" class="shade o-50"/>
+      <rect x="100" y="66" width="120" height="8" class="solid"/>
+      <rect x="106" y="74" width="6" height="50" class="solid"/><rect x="208" y="74" width="6" height="50" class="solid"/>
+      <path d="M160,24V62M128,30L138,62M192,30L182,62M40,84L148,118M280,84L172,118" class="arrow light" marker-end="url(#ah-light)"/>
+      <line x1="20" y1="124" x2="300" y2="124" class="surface"/>
+      <text x="160" y="144" class="mid small t-ok">only the flat rays arrive</text>
+    </svg>
+    <h4>With ambient occlusion</h4>
+    <p>The table hides most of the sky from the ground under it. Your eye reads the dark as contact.</p>
+  </div>
+</div>
+
+<p>The exact answer follows light in every direction until it hits something. That is <b>global illumination</b>, and it is expensive. AO keeps one part of it: <b>is the sky hidden in that direction by something near?</b></p>
+
+<h2 id="share"><span class="n">2</span>How much is open</h2>
+
+<p>Stand on the floor and look up. The walls hide a part of the sky. But not every direction is worth the same. Light that comes from the side is spread over more floor, so each point gets less of it. The weight is the cosine of the angle to the normal, as for <a href="pbr.html">any light</a>.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="A point on a floor with a wall at its left. Arrows of light come from above; their length is their weight: long from straight above, short from the side. The wall covers the directions up to the angle phi, and the arrows there are missing.">
+    <rect x="150" y="60" width="26" height="140" class="solid"/>
+    <path d="M300,200L176,60A187,187 0 0 0 113,200z" class="shade o-25"/>
+    <line x1="60" y1="200" x2="700" y2="200" class="surface"/>
+    <path d="M300,200L176,60" class="arrow hot dashed"/>
+    <path d="M256,200A44,44 0 0 1 271,167" class="arrow hot"/>
+    <text x="240" y="186" class="end t-hot">φ</text>
+    <path d="M300,40V182" class="arrow light thick" marker-end="url(#ah-light)"/>
+    <path d="M244,66L292,182M356,66L308,182" class="arrow light" marker-end="url(#ah-light)"/>
+    <path d="M392,104L314,184M420,148L318,188M412,178L320,194" class="arrow light" marker-end="url(#ah-light)"/>
+    <text x="312" y="36" class="small">from above: weight 1</text>
+    <text x="404" y="106" class="small">45°: weight 0.71</text>
+    <text x="432" y="150" class="small">from the side: small</text>
+    <text x="163" y="48" class="mid small">wall</text>
+    <circle cx="300" cy="200" r="5" class="accent"/>
+    <text x="300" y="220" class="mid small">the point</text>
+    <text x="110" y="120" class="mid small t-faint">hidden</text>
+  </svg>
+  <figcaption>The wall hides everything below the angle φ, the angle up to its top. Those are the weakest rays, so a low wall costs little.</figcaption>
+</figure>
+
+<p>For a long wall, the sum over all directions has a short answer. Each side of the point owns half of the light, and a wall takes its part of that half:</p>
+
+<div class="formula">
+  <p class="eq">open = ½ · cos φ<sub>left</sub> + ½ · cos φ<sub>right</sub></p>
+  <dl>
+    <dt>open</dt><dd>the share of the light that arrives, 0 to 1: this is the <b>occlusion value</b> a shader multiplies with</dd>
+    <dt>φ<sub>left</sub>, φ<sub>right</sub></dt><dd>the angle from the floor up to the top of the wall on that side; 0 without a wall</dd>
+  </dl>
+</div>
+
+<p>A very high wall right at the point has φ = 90°, and its cosine is 0. So one wall can never take more than <b>half</b>. Two walls make a deep gap, and a gap can be black.</p>
+
+<figure class="lab" data-lab="open-sky" data-title="A floor between two walls">
+  <figcaption>Drag the point along the floor. The strip under it shows the value for the whole floor at once. Notice how soft the change is: AO has no sharp edge, unlike the shadow of the sun.</figcaption>
+</figure>
+
+<h2 id="depth"><span class="n">3</span>The depth image knows what stands around</h2>
+
+<p>A renderer cannot test each pixel against all walls of the scene. But it has a cheap map of what is near: the <b>depth image</b>. Each of its texels is a point of a surface. So the points around a pixel in the image are often the things that stand around it in the scene. This is why the method is called <b>screen-space</b> ambient occlusion.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A camera looks at a floor and a box. Each depth texel gives one point on the surfaces it sees: points on the floor in front of the box, on its front and its top, and on the floor behind it. The side of the box that the camera does not see has no points.">
+    <path d="M30,34L62,22V46z" class="cpu"/><text x="44" y="66" class="mid small">camera</text>
+    <path d="M62,34L190,210M62,34L268,210M62,34L352,210M62,34L440,206M62,34L440,166M62,34L440,128M62,34L500,110M62,34L556,110" class="arrow o-50"/>
+    <path d="M62,34L720,210" class="arrow o-50 dashed"/>
+    <rect x="440" y="110" width="130" height="100" class="solid"/>
+    <line x1="120" y1="210" x2="740" y2="210" class="surface"/>
+    <g class="accent"><circle cx="190" cy="210" r="5"/><circle cx="268" cy="210" r="5"/><circle cx="352" cy="210" r="5"/><circle cx="440" cy="203" r="5"/><circle cx="440" cy="166" r="5"/><circle cx="440" cy="128" r="5"/><circle cx="500" cy="110" r="5"/><circle cx="556" cy="110" r="5"/><circle cx="720" cy="210" r="5"/></g>
+    <path d="M570,116V204" class="arrow bad thick"/>
+    <text x="582" y="156" class="small t-bad">no point here:</text>
+    <text x="582" y="172" class="small t-bad">the camera does not see it</text>
+    <text x="270" y="236" class="mid small">one point of a surface for each texel</text>
+  </svg>
+  <figcaption>The points come free with the image. They tell the truth about what the camera sees, and nothing about the rest. <a href="#limits">Section 7</a> shows where this matters.</figcaption>
+</figure>
+
+<p>The surface's <b>normal</b> also comes from the depth: two neighbour points and the point itself make a small triangle. At an edge, one neighbour lies on another object. So take, on each axis, the neighbour that is <b>nearer in depth</b>.</p>
+
+<h2 id="horizons"><span class="n">4</span>Cuts and horizons</h2>
+
+<p>Now find the open part. Take a plane that holds the view ray of the pixel, and cut the scene with it, like a cake. In this cut the depth points draw a line of hills. Walk away from the pixel in both directions, and remember the highest angle you see. That is the <b>horizon</b>, like on a walk between mountains: it does not matter what is behind the highest one.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="One cut through the scene, turned so that the view ray goes up. Left of the pixel the samples climb a wall; the highest angle is horizon one. Right of it a low bump gives horizon two, further from the view ray. The fan between the two horizons is open. The samples outside the radius are faded.">
+    <path d="M380,220L268,92A170,170 0 0 1 538,157z" class="light o-50"/>
+    <path d="M40,210H176V96H268V218H380L470,216L508,168L560,176L600,214H720V250H40z" class="solid o-50"/>
+    <path d="M40,210H176V96H268V218H380L470,216L508,168L560,176L600,214H720" class="arrow thick"/>
+    <line x1="380" y1="220" x2="380" y2="26" class="arrow" marker-end="url(#ah)"/>
+    <text x="390" y="32" class="small">to the camera (the view ray)</text>
+    <line x1="380" y1="220" x2="252" y2="74" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="214" y="70" class="mid small t-hot">horizon 1</text>
+    <line x1="380" y1="220" x2="566" y2="146" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="574" y="142" class="small t-hot">horizon 2</text>
+    <g class="accent"><circle cx="360" cy="218" r="5"/><circle cx="326" cy="218" r="5"/><circle cx="266" cy="96" r="5"/><circle cx="186" cy="96" r="5" class="o-25"/><circle cx="400" cy="218" r="5"/><circle cx="436" cy="217" r="5"/><circle cx="502" cy="172" r="5"/><circle cx="578" cy="192" r="5" class="o-25"/></g>
+    <circle cx="380" cy="220" r="7" class="cpu"/>
+    <text x="380" y="118" class="mid small halo">open</text>
+    <path d="M200,266H560" class="arrow dashed" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <text x="380" y="284" class="mid small">the radius: samples near its end count less and less</text>
+  </svg>
+  <figcaption>One cut. The steps are close together near the pixel, where a small thing hides the most, and far apart further out. Nothing under a horizon needs a test of its own.</figcaption>
+</figure>
+
+<p>Between the two horizons the light has a short exact formula, so no more samples are needed there. With the surface facing the camera, one cut gives:</p>
+
+<div class="formula">
+  <p class="eq">open = ½ · sin² h<sub>1</sub> + ½ · sin² h<sub>2</sub></p>
+  <dl>
+    <dt>h<sub>1</sub>, h<sub>2</sub></dt><dd>the angles from the view ray to the two horizons; 90° when nothing rises on that side</dd>
+  </dl>
+</div>
+
+<p>For example, one side is open and something rises on the other up to 30° from the view ray: ½ · 1 + ½ · 0.25 = <b>0.63</b>. A surface that does not face the camera needs a longer formula with its normal's angle. The mean over all cuts around the view ray is the answer for the pixel. This way of doing it is called <b>GTAO</b>, "ground truth" ambient occlusion: with enough cuts and steps it gives the exact result for what the depth image holds.</p>
+
+<ol class="flow">
+  <li class="mem"><b>Depth</b><span>a texel becomes a point</span></li>
+  <li class="gpu"><b>Normal</b><span>from the nearer neighbours</span></li>
+  <li class="gpu"><b>Cuts</b><span>two horizons for each</span></li>
+  <li class="gpu"><b>Arc</b><span>the light between them</span></li>
+  <li class="shader"><b>Mean</b><span>over the cuts</span></li>
+</ol>
+
+<h2 id="noise"><span class="n">5</span>Few samples, many neighbours</h2>
+
+<p>An exact result needs many cuts: 8 cuts of 8 steps are 128 depth reads for each pixel. Two cuts of 4 steps are 16, but then a thin post is missed by one pixel and hit by the next. The trick is to give neighbours <b>different</b> cuts, and then share the results.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Left: a block of 4 by 4 pixels, each with a cut in another direction. Middle: the blur reads 5 by 5 pixels, which hold all 16 directions, with the outer ones counted half. Right: at the edge of an object the blur leaves out the pixels of the other surface.">
+    <text x="100" y="22" class="mid small">16 pixels, 16 directions</text>
+    <g class="paper"><rect x="36" y="36" width="128" height="128"/></g>
+    <path d="M68,36V164M100,36V164M132,36V164M36,68H164M36,100H164M36,132H164" class="grid"/>
+    <path d="M40,52H64M73,46L95,58M108,43L124,61M142,41L154,63M52,72V96M90,73L78,95M124,75L108,93M159,78L137,90M41,120L63,112M73,121L95,111M109,125L123,107M143,127L153,105M52,136V160M79,137L89,159M109,139L123,157M137,142L159,154" class="arrow hot"/>
+    <text x="100" y="186" class="mid small">each pixel looks its own way</text>
+
+    <line x1="186" y1="100" x2="244" y2="100" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+    <text x="215" y="90" class="mid small t-gpu">blur</text>
+
+    <text x="350" y="22" class="mid small">5 × 5, the rim counts half</text>
+    <rect x="270" y="36" width="160" height="160" class="gpu o-25"/>
+    <rect x="302" y="68" width="96" height="96" class="gpu o-50"/>
+    <path d="M302,36V196M334,36V196M366,36V196M398,36V196M270,68H430M270,100H430M270,132H430M270,164H430" class="grid"/>
+    <circle cx="350" cy="116" r="6" class="accent"/>
+
+    <text x="600" y="22" class="mid small">it stops at edges</text>
+    <rect x="520" y="36" width="160" height="160" class="paper"/>
+    <path d="M520,36H616L584,196H520z" class="gpu o-50"/>
+    <path d="M616,36H680V196H584z" class="shade o-25"/>
+    <path d="M552,36V196M584,36V196M616,36V196M648,36V196M520,68H680M520,100H680M520,132H680M520,164H680" class="grid"/>
+    <path d="M616,36L584,196" class="arrow bad thick"/>
+    <circle cx="568" cy="116" r="6" class="accent"/>
+    <text x="646" y="120" class="mid small halo t-bad">other object</text>
+  </svg>
+  <figcaption>The box has 3 full rows and 2 half ones: 3 + 2 · ½ = 4. So each of the 4 × 4 directions counts the same, and the pattern is gone. A pixel counts only if it lies in the <b>plane</b> of the middle pixel's surface. Comparing depths alone fails on a floor seen from low down, where depth changes fast.</figcaption>
+</figure>
+
+<figure class="lab" data-lab="gtao" data-title="Occlusion from a depth image">
+  <figcaption>This is the real algorithm, run on a small depth image of a ball, a box, a thin post and a wall. Only the occlusion is shown, no color and no light; blue lines mark the objects' edges.</figcaption>
+</figure>
+
+<p>Ambient occlusion is soft, so it can also be found at <b>half the image's size</b>: a quarter of the pixels, a quarter of the work. The full-size shader then mixes the four nearest values. It weighs them by depth too, so that the dark behind a chair does not leak onto the chair.</p>
+
+<h2 id="radius"><span class="n">6</span>The radius</h2>
+
+<p>How far should a surface look? In a closed room the walls hide the sky in all directions. Exact AO would be black everywhere, and that is wrong: the walls themselves reflect light. So AO looks only for <b>near</b> things, within a radius in metres, and lets their effect fade out toward its end.</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A small radius: only a thin dark line where the box meets the floor.">
+      <line x1="16" y1="100" x2="224" y2="100" class="surface"/>
+      <rect x="90" y="40" width="60" height="58" class="solid"/>
+      <path d="M78,100L90,88V100zM162,100L150,88V100z" class="shade"/>
+      <text x="120" y="120" class="mid small">0.1 m</text>
+    </svg>
+    <h4>Small</h4>
+    <p>Thin lines at contacts and in cracks. Good for small objects seen from near.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A middle radius: a soft dark area at the foot of the box.">
+      <line x1="16" y1="100" x2="224" y2="100" class="surface"/>
+      <rect x="90" y="40" width="60" height="58" class="solid"/>
+      <path d="M52,100L90,62V100zM188,100L150,62V100z" class="shade o-50"/>
+      <path d="M70,100L90,80V100zM170,100L150,80V100z" class="shade"/>
+      <text x="120" y="120" class="mid small">0.5 m</text>
+    </svg>
+    <h4>About the size of a step</h4>
+    <p>Furniture stands on the floor, niches have depth. Start here for rooms and streets.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A large radius: the whole floor is gray.">
+      <line x1="16" y1="100" x2="224" y2="100" class="surface"/>
+      <rect x="90" y="40" width="60" height="58" class="solid"/>
+      <rect x="16" y="60" width="74" height="40" class="shade o-50"/><rect x="150" y="60" width="74" height="40" class="shade o-50"/>
+      <text x="120" y="120" class="mid small">5 m</text>
+    </svg>
+    <h4>Large</h4>
+    <p>Everything gets darker, and contacts no longer stand out. The same few steps are far apart and miss things.</p>
+  </div>
+</div>
+
+<p>The radius is in metres, but the steps are in pixels. Near the camera half a metre can be a thousand pixels wide. So there is also a largest radius in pixels. A surface very near to the camera then looks less far than it should, and the cost stays the same.</p>
+
+<h2 id="limits"><span class="n">7</span>What the depth cannot know</h2>
+
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The image's border. A wall outside it does not darken the floor inside.">
+      <rect x="20" y="14" width="140" height="100" class="paper"/>
+      <line x1="20" y1="96" x2="224" y2="96" class="surface"/>
+      <rect x="176" y="34" width="26" height="60" class="solid o-50"/>
+      <text x="90" y="34" class="mid small">the image</text>
+      <text x="190" y="26" class="mid small t-bad">not in it</text>
+    </svg>
+    <h4>Outside the image</h4>
+    <p>A wall beside the image hides no light. When the camera turns, its dark corner fades in at the border.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two boxes, one behind the other. The camera does not see the gap behind the front one.">
+      <path d="M14,40L34,32V48z" class="cpu"/>
+      <line x1="14" y1="106" x2="226" y2="106" class="surface"/>
+      <rect x="90" y="50" width="40" height="56" class="solid"/>
+      <path d="M34,40L214,62" class="arrow dashed"/>
+      <rect x="134" y="58" width="40" height="46" class="hot o-50"/>
+      <text x="206" y="90" class="mid small t-hot">unseen</text>
+    </svg>
+    <h4>Behind something</h4>
+    <p>What the camera does not see has no point in the image. It cannot hide light from what it stands on.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A thin post in front of a wall. The cut treats it as a thick block that reaches back to the wall.">
+      <line x1="14" y1="106" x2="226" y2="106" class="surface"/>
+      <rect x="92" y="34" width="8" height="72" class="solid"/>
+      <rect x="100" y="34" width="86" height="72" class="shade o-25"/>
+      <text x="96" y="26" class="mid small">a post</text>
+      <text x="144" y="74" class="mid small">taken as thick</text>
+    </svg>
+    <h4>How thick a thing is</h4>
+    <p>The depth shows a front, never a back. A thin post hides as much light as a wall of the same height.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A glass pane in front of a floor. The pane is dashed, because it is not in the depth image.">
+      <line x1="14" y1="106" x2="226" y2="106" class="surface"/>
+      <path d="M80,24V104M88,24V104" class="arrow dashed"/>
+      <path d="M180,30L96,96" class="arrow light" marker-end="url(#ah-light)"/>
+      <text x="84" y="18" class="mid small">glass</text>
+    </svg>
+    <h4>See-through surfaces</h4>
+    <p>Glass and smoke are not in the depth image. They hide no light, and they get no occlusion themselves.</p>
+  </div>
+</div>
+
+<p>These errors are soft and easy to live with. Few people notice that a corner is a little too bright at the border of the image.</p>
+
+<h2 id="light"><span class="n">8</span>Which light it may darken</h2>
+
+<p>AO is the share of light <b>from all around</b>. The sun comes from one direction, and its <a href="shadow-mapping.html">shadow map</a> already says if it arrives. To multiply the sun with AO too would darken the same light twice.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 150" role="img" aria-label="A box in full sun. The sunny side of its foot has a gray, dirty edge.">
+      <circle cx="40" cy="26" r="12" class="light"/>
+      <path d="M54,34L120,92M76,24L150,78" class="arrow light" marker-end="url(#ah-light)"/>
+      <rect x="160" y="52" width="70" height="70" class="solid"/>
+      <path d="M116,122L160,78V122z" class="shade"/>
+      <line x1="20" y1="122" x2="300" y2="122" class="surface"/>
+      <text x="100" y="142" class="mid small t-bad">dirt in full sun</text>
+    </svg>
+    <h4>color · AO</h4>
+    <p>The whole pixel is multiplied. Corners in full sun look dirty.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 150" role="img" aria-label="The same box in full sun. The sunny side of its foot is clean, the side in shadow has the soft dark.">
+      <circle cx="40" cy="26" r="12" class="light"/>
+      <path d="M54,34L120,92M76,24L150,78" class="arrow light" marker-end="url(#ah-light)"/>
+      <rect x="160" y="52" width="70" height="70" class="solid"/>
+      <path d="M136,122L160,98V122z" class="shade o-25"/>
+      <path d="M230,64L290,122H230z" class="shade o-50"/>
+      <path d="M230,86L264,122H230z" class="shade"/>
+      <line x1="20" y1="122" x2="300" y2="122" class="surface"/>
+      <text x="222" y="142" class="mid small t-ok">dark where only the sky lights</text>
+    </svg>
+    <h4>sun · shadow + sky · AO</h4>
+    <p>In the sun AO hardly shows. In the shade, where only the sky lights, it shapes everything.</p>
+  </div>
+</div>
+
+<p>So the shader needs the value <b>while</b> it shades. A forward renderer draws its surfaces once, color and depth together. It has to draw the depth <b>before</b>, in a pass of its own, and this can cost more than the occlusion itself.</p>
+
+<p>Many models also bring an <b>occlusion texture</b>, made in a tool that had hours for it. It knows the folds of a coat, but not the floor the model stands on. Take the <b>smaller</b> of the two values. If you multiply them, a fold that both of them found is darkened twice.</p>
+
+<h2 id="example"><span class="n">9</span>Worked example: a floor between two walls</h2>
+
+<p>These are the start values of the first lab. The floor is 4 m wide, the left wall 1.5 m high and the right one 1.0 m. The point is 0.5 m from the left wall.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Point</th><th>φ<sub>left</sub></th><th>φ<sub>right</sub></th><th>½ cos φ<sub>left</sub></th><th>½ cos φ<sub>right</sub></th><th>open</th></tr>
+  <tr><td>0.5 m from the left wall</td><td>atan(1.5 / 0.5) = 71.6°</td><td>atan(1 / 3.5) = 15.9°</td><td>0.16</td><td>0.48</td><td><b>0.64</b></td></tr>
+  <tr><td>in the middle, 2 m</td><td>atan(1.5 / 2) = 36.9°</td><td>atan(1 / 2) = 26.6°</td><td>0.40</td><td>0.45</td><td><b>0.85</b></td></tr>
+  <tr><td>at the foot of the left wall</td><td>90°</td><td>atan(1 / 4) = 14.0°</td><td>0</td><td>0.49</td><td><b>0.49</b></td></tr>
+</table>
+</div>
+
+<p>Now light the first point. The sky gives 0.40 and the sun 2.00. The point is in the sun, and then a cloud comes:</p>
+
+<div class="stats">
+  <div><b>2.26</b><span>in the sun, with AO</span><small>2.00 + 0.40 · 0.64, against 2.40 without: 6 % less</small></div>
+  <div><b>0.26</b><span>in the shade, with AO</span><small>0.40 · 0.64, against 0.40 without: 36 % less</small></div>
+  <div><b>1.54</b><span>if AO darkened the sun too</span><small>2.40 · 0.64: this is the dirty corner</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ball in front of a far wall with a dark ring around it on the wall.">
+      <rect x="16" y="14" width="208" height="100" class="solid"/>
+      <circle cx="120" cy="64" r="44" class="shade"/>
+      <circle cx="120" cy="64" r="30" class="cpu"/>
+      <text x="120" y="126" class="mid small t-bad">a dark ring on the far wall</text>
+    </svg>
+    <h4>Halos</h4>
+    <p>A ball near the camera darkens the wall far behind it. In the image they are neighbours, in the scene they are not.</p>
+    <p class="cost"><b>Fix:</b> measure the distance in metres, and fade out what is further than the radius.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An empty floor with a gray pattern that gets stronger toward the horizon.">
+      <path d="M16,110L80,24H160L224,110z" class="solid"/>
+      <path d="M80,24H160L172,40H68z" class="shade"/>
+      <path d="M68,40H172L188,62H52z" class="shade o-50"/>
+      <path d="M52,62H188L204,84H36z" class="shade o-25"/>
+      <text x="120" y="126" class="mid small t-bad">an empty floor, and it is gray</text>
+    </svg>
+    <h4>A floor that hides its own light</h4>
+    <p>The steps go to whole texels, a little beside the cut. On a sloped surface such a texel seems to rise. A floor seen from low down loses 5 % in our test.</p>
+    <p class="cost"><b>Fix:</b> a point counts only as far as it rises over the surface's own plane.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A chair's edge with the blurred dark of the wall behind it on the chair.">
+      <rect x="16" y="14" width="208" height="96" class="solid"/>
+      <rect x="56" y="22" width="128" height="88" class="shade"/>
+      <rect x="84" y="36" width="72" height="74" class="solid"/>
+      <path d="M84,36H98V110H84zM142,36H156V110H142z" class="shade"/>
+      <text x="120" y="126" class="mid small t-bad">the dark leaks onto the chair</text>
+    </svg>
+    <h4>Dark or bright edges</h4>
+    <p>The blur, or the step from half to full size, mixed values of two surfaces.</p>
+    <p class="cost"><b>Fix:</b> weigh each value by its distance from the surface's plane, and by depth at full size.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A surface with a regular grid pattern.">
+      <rect x="40" y="16" width="160" height="96" class="solid"/>
+      <path d="M40,16h20v12h-20zM80,16h20v12h-20zM120,16h20v12h-20zM160,16h20v12h-20zM60,28h20v12h-20zM100,28h20v12h-20zM140,28h20v12h-20zM180,28h20v12h-20zM40,64h20v12h-20zM80,64h20v12h-20zM120,64h20v12h-20zM160,64h20v12h-20zM60,76h20v12h-20zM100,76h20v12h-20zM140,76h20v12h-20zM180,76h20v12h-20z" class="shade o-50"/>
+      <text x="120" y="126" class="mid small t-bad">a pattern of 4 × 4 pixels</text>
+    </svg>
+    <h4>A woven pattern</h4>
+    <p>The blur's size does not fit the pattern's, so some directions count more than others.</p>
+    <p class="cost"><b>Fix:</b> a 4-wide box, or 5 wide with half weights at the rim.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Leaves drawn as full squares in the depth pass cast a square dark area.">
+      <rect x="30" y="14" width="180" height="96" class="solid"/>
+      <rect x="70" y="24" width="100" height="76" class="shade"/>
+      <path d="M120,30C150,44 150,78 120,96C90,78 90,44 120,30z" class="ok"/>
+      <text x="120" y="122" class="mid small t-bad">a square shade for a leaf</text>
+    </svg>
+    <h4>Leaves shade like boards</h4>
+    <p>The depth pass drew cut-out surfaces whole, without their alpha test.</p>
+    <p class="cost"><b>Fix:</b> test alpha in the depth pass too, as a shadow pass does.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A floor point is at the foot of a wall that is 2 m high. Somebody makes the wall 200 m high. How much darker does the point get from this wall?</summary>
+  <p>Not at all. At the foot, φ is 90° for both walls, so each takes its whole half: 0.5 is left. The height matters only for points further away. At 2 m from the wall, φ goes from 45° to almost 90°, and the open share falls from 0.85 to about 0.5.</p>
+</details>
+
+<details class="quiz">
+  <summary>You render with 4 samples per pixel (<a href="msaa.html">MSAA</a>). Do you need the occlusion for each sample?</summary>
+  <p>No. Occlusion changes slowly along a surface. What changes fast is which surface a sample belongs to, and the depth weight handles this: each surface in the pixel takes the values that lie on it. One value per surface and pixel is enough, and even a half-size image works.</p>
+</details>
+
+<details class="quiz">
+  <summary>A friend speeds up AO by reading the depth of the <b>last</b> frame, which is already there. The extra depth pass is gone. What goes wrong, and when?</summary>
+  <p>Nothing, while nothing moves. When the camera turns, each pixel reads the surroundings of another place, and the dark corners slide behind the objects by one frame. It can be repaired: find where each point was in the last frame with its <a href="taa.html">motion</a>. But what was hidden in the last frame has no depth there, so a strip beside each moving object has no answer.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>Ambient occlusion is off by default. One setting turns it on for every view, and each camera has its radius and strength:</p>
+
+<pre><code>config.ambientOcclusion = true; // before the engine is made
+engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f});</code></pre>
+
+<p><code>View::ambientOcclusion</code> turns it on or off for one view. Three passes run between the view's culling and its first draw pass, all at half the view's size.</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>passes</span>
+  <span><i class="mem"></i>targets, half size</span>
+  <span><i class="shader"></i>shading</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Cull 1 writes the visible draws. AO Depth draws them into a half-size depth target. AO reads that depth and writes the occlusion, the view depth and the normal. AO Blur reads them and writes the blurred target. Scene 1 draws the same visible draws at full size, and shadePBR reads four texels of the blurred target for each pixel.">
+    <rect x="10" y="30" width="120" height="52" rx="6" class="gpu"/><text x="70" y="52" class="mid mono">Cull 1</text><text x="70" y="70" class="mid small">visible draws</text>
+    <rect x="160" y="30" width="130" height="52" rx="6" class="gpu"/><text x="225" y="52" class="mid mono">AO Depth</text><text x="225" y="70" class="mid small">those draws, no color</text>
+    <rect x="320" y="30" width="130" height="52" rx="6" class="gpu"/><text x="385" y="52" class="mid mono">AO</text><text x="385" y="70" class="mid small">2 cuts of 4 steps</text>
+    <rect x="480" y="30" width="120" height="52" rx="6" class="gpu"/><text x="540" y="52" class="mid mono">AO Blur</text><text x="540" y="70" class="mid small">5 × 5, in the plane</text>
+    <rect x="630" y="30" width="120" height="52" rx="6" class="shader"/><text x="690" y="52" class="mid mono">Scene 1</text><text x="690" y="70" class="mid small">full size</text>
+    <line x1="130" y1="56" x2="158" y2="56" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="160" y="136" width="130" height="44" rx="6" class="mem"/><text x="225" y="155" class="mid small">depth</text><text x="225" y="171" class="mid small mono">D32_SFLOAT</text>
+    <rect x="320" y="136" width="130" height="44" rx="6" class="mem"/><text x="385" y="155" class="mid small">occlusion, depth,</text><text x="385" y="171" class="mid small">normal (RGBA16F)</text>
+    <rect x="480" y="136" width="120" height="44" rx="6" class="mem"/><text x="540" y="155" class="mid small">the same,</text><text x="540" y="171" class="mid small">blurred</text>
+    <line x1="225" y1="82" x2="225" y2="134" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="385" y1="82" x2="385" y2="134" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="540" y1="82" x2="540" y2="134" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M290,150L338,86" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M450,150L498,86" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M600,150L654,86" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="612" y="172" class="small">4 texels for each pixel,</text>
+    <text x="612" y="188" class="small">weighed by depth</text>
+    <path d="M70,82V212H744V86" class="arrow dashed" marker-end="url(#ah)"/>
+    <text x="380" y="206" class="mid small">the same draws again: no second culling</text>
+  </svg>
+  <figcaption>The targets live in the graph and share memory with others that are not in use at the same time. In a target with several samples or with TAA's jitter the passes are the same.</figcaption>
+</figure>
+
+<h3>What it costs</h3>
+
+<p>GPU time at 1920 × 1080 on an Apple M4 Pro (Metal, Release), one frame of each scene with and without it:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Pass</th><th>Sponza</th><th>Bistro</th><th>It grows with</th></tr>
+  <tr><td><code class="lang-text">AO Depth</code></td><td>0.07 ms</td><td>0.85 ms</td><td>the triangles in view</td></tr>
+  <tr><td><code class="lang-text">AO</code></td><td>0.25 ms</td><td>0.25 ms</td><td>the image's size</td></tr>
+  <tr><td><code class="lang-text">AO Blur</code></td><td>0.11 ms</td><td>0.11 ms</td><td>the image's size</td></tr>
+  <tr><td>reading it while shading</td><td>0.09 ms</td><td>0.12 ms</td><td>the image's size</td></tr>
+  <tr><td><b>The whole frame</b></td><td><b>1.34 → 1.87 ms</b></td><td><b>5.11 → 6.44 ms</b></td><td></td></tr>
+</table>
+</div>
+
+<p>Bistro has millions of triangles in view, and they are drawn a second time. Its occlusion is as cheap as Sponza's; its depth is not.</p>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Cuts and steps</td><td>2 cuts, 4 steps on each side: 16 depth reads, with the 4 × 4 pattern of the second lab. The same in every frame, so an image without TAA does not flicker.</td></tr>
+  <tr><td>Radius</td><td><code>AmbientOcclusion::radius</code>, 0.5 world units by default, at most 96 half-size pixels. The fade starts at 40 % of it. Below 1.5 pixels nothing is searched: far surfaces are open.</td></tr>
+  <tr><td>Strength</td><td><code>AmbientOcclusion::strength</code>, 0 to 1. At 0 the passes do nothing.</td></tr>
+  <tr><td>Plane</td><td>A point counts whole from 1/16 (3.6°) above the surface's plane, and less below.</td></tr>
+  <tr><td>Which light</td><td>The environment's light, diffuse and specular alike, or the constant ambient light without an environment (<code>D23</code>). The smaller of it and the material's occlusion texture counts.</td></tr>
+  <tr><td>Not covered</td><td>See-through materials, points, lines, labels and glyphs: they hide nothing and get nothing. Views with <a href="clipping-planes.html">clip planes</a>, <a href="debug-views.html">debug views</a> and <a href="tiled-export.html">exports</a> have no occlusion.</td></tr>
+  <tr><td>Occlusion culling</td><td>The depth holds what the early cull kept. An object that comes into view hides no light in its first frame.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>API</td><td><code>EngineConfig::ambientOcclusion</code>, <code>View::ambientOcclusion</code>, <code>AmbientOcclusion</code> in <code>include/rasm/camera.h</code>, <code>Renderer::setCameraAmbientOcclusion</code>, the last parameter of <code>Renderer::addScenePasses</code></td></tr>
+  <tr><td>Passes</td><td><code>Renderer::addAmbientOcclusionPasses</code>, <code>Renderer::createOcclusionTargets</code>, <code>Renderer::prepareAmbientOcclusion</code> in <code>src/renderer/ambientOcclusion.cpp</code></td></tr>
+  <tr><td>Depth</td><td><code>Renderer::drawSceneView</code> with the depth-only pipelines of the <a href="shadow-mapping.html">shadow maps</a>, alpha test and meshlets included</td></tr>
+  <tr><td>Shaders</td><td><code>occlusionMain</code> and <code>blurMain</code> in <code>shaders/passes/ambientOcclusion.slang</code>; <code>getScreenOcclusion</code> in <code>shaders/lib/ambientOcclusion.slang</code>, called by <code>shadePBR</code></td></tr>
+  <tr><td>Parameters</td><td><code>SceneData::occlusionTexture</code>, <code>occlusionRadius</code>, <code>occlusionStrength</code>, <code>occlusionPixelsPerUnit</code></td></tr>
+  <tr><td>Example</td><td><code>examples/08_ibl/main.cpp</code>, and <samp>--ao on</samp> in the examples that draw with <code>render</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>The blur's weights cover each of the 16 phases of the pattern the same. A new pattern needs a new blur, and the second lab changes with both.</li>
+    <li>The depth pass draws with the same jitter and the same draws as the scene. Else the depth weights of the shading reject good values.</li>
+    <li>An empty floor gets exactly 1, seen from any angle. Check this after a change of the steps or the normal.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Jorge Jimenez, Xian-Chun Wu, Angelo Pesce, Adrian Jarabo, "Practical Real-Time Strategies for Accurate Indirect Occlusion" (2016): GTAO, the exact formula for one cut, and the pattern with its blur.</li>
+  <li>Louis Bavoil, Miguel Sainz, Rouslan Dimitrov, "Image-Space Horizon-Based Ambient Occlusion" (SIGGRAPH 2008 talks): horizons from the depth image.</li>
+  <li><a href="https://github.com/GameTechDev/XeGTAO">XeGTAO</a>, Intel: an open implementation of GTAO with its measurements.</li>
+  <li><a href="https://learnopengl.com/Advanced-Lighting/SSAO">LearnOpenGL, SSAO</a>: the older way, with random points in a half ball.</li>
+  <li><a href="https://www.pbr-book.org/4ed/Radiometry,_Spectra,_and_Color/Working_with_Radiometric_Integrals">Physically Based Rendering, Working with Radiometric Integrals</a>: why the cosine belongs in the sum.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>
