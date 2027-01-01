@@ -339,7 +339,7 @@
 <p>An entity plays up to <code>MAX_ANIMATION_TRACKS</code> (8) tracks on <code>MAX_ANIMATION_LAYERS</code> (4) layers. The CPU keeps each track's play and fade, in doubles on the animation clock. An entity that plays one clip at full weight is posed by the <code>Animate</code> pass as before, bit for bit (<a href="keyframe-animation.html#in-rasm">Keyframe animation</a>). An entity that blends gets a row of the blend table and the clip <code>BLENDED_CLIP</code> in its entity row: <code>animateMain</code> skips it as it skips a stopped row, and a second dispatch in the same <code>Animate</code> pass, <code>blendMain</code>, poses it whole, once per frame for every view. The two dispatches write different entities, so no barrier sits between them. The CPU does nothing per frame per playing entity: only the entities whose clips have events, and those whose tracks end or whose fades are over, are looked at.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 360" role="img" aria-label="On the CPU, playAnimation, setAnimationLayer, setAnimationWeight, setAnimationSpeed and seekAnimation change an entity's tracks and layers. writeAnimationRow writes its row of the animated entity table, 120 B, with one clip; an entity that blends also gets a row of the blend table, 496 B, with 4 layers and 8 tracks. setAnimationTime moves the clock and sweeps the events. On the GPU, animateMain runs one group per entity row: it poses an entity that plays one clip as before and skips one that blends. blendMain runs one group per blend row, with no barrier between the two: threads 0 to 7 compute each track's clip time and weight, threads 0 to 3 each layer's weight, into shared memory; then each node blends layer over layer from the rest pose, and it walks the parents and writes the joints and transforms.">
+  <svg viewBox="0 0 760 360" role="img" aria-label="On the CPU, playAnimation, setAnimationLayer, setAnimationWeight, setAnimationSpeed and seekAnimation change an entity's tracks and layers. writeAnimationRow writes its row of the animated entity table, 120 B, with one clip; an entity that blends also gets a row of the blend table, 504 B, with 4 layers and 8 tracks. setAnimationTime moves the clock and sweeps the events. On the GPU, animateMain runs one group per entity row: it poses an entity that plays one clip as before and skips one that blends. blendMain runs one group per blend row, with no barrier between the two: threads 0 to 7 compute each track's clip time and weight, threads 0 to 3 each layer's weight, into shared memory; then each node blends layer over layer from the rest pose, and it walks the parents and writes the joints and transforms.">
     <text x="20" y="22" class="title t-cpu">CPU, on a change</text>
     <rect x="20" y="32" width="340" height="56" rx="6" class="cpu"/>
     <text x="190" y="52" class="mid mono small">playAnimation · setAnimationLayer</text>
@@ -355,7 +355,7 @@
     <text x="170" y="132" class="mid small">AnimatedEntity, 120 B: one clip</text>
     <text x="170" y="147" class="mid small">clip BLENDED_CLIP while it blends</text>
     <rect x="400" y="114" width="340" height="40" rx="6" class="mem"/>
-    <text x="570" y="132" class="mid small">AnimationBlendData, 496 B: 4 layers, 8 tracks</text>
+    <text x="570" y="132" class="mid small">AnimationBlendData, 504 B: 4 layers, 8 tracks</text>
     <text x="570" y="147" class="mid small">only while the entity blends</text>
     <line x1="570" y1="154" x2="570" y2="186" class="arrow mem" marker-end="url(#ah-mem)"/>
     <line x1="170" y1="154" x2="170" y2="276" class="arrow mem" marker-end="url(#ah-mem)"/>
@@ -414,7 +414,7 @@ for (uint32_t i = 0; i &lt; count; ++i)
 </div>
 
 <div class="stats">
-  <div><b>496 B</b><span>a row of the blend table, only while an entity blends</span><small>16 B + 4 · 24 B + 8 · 48 B</small></div>
+  <div><b>504 B</b><span>a row of the blend table, only while an entity blends</span><small>24 B + 4 · 24 B + 8 · 48 B</small></div>
   <div><b>0</b><span>CPU work per frame per playing entity</span><small>only entities with events or an ending track</small></div>
   <div><b>8</b><span>threads of a group that compute track times and weights</span><small>then shared by the node threads</small></div>
 </div>
