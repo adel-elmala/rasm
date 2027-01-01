@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Fog by distance and height (`setSceneFog`): it fills a valley and leaves the towers, and the scene's sky lights it. Off by default, and a scene without it pays nothing. Scene files keep it. In the C API (2.6), `rasm_set_scene_fog`.
 - Soft shadows (`ShadowDesc::lightSize`): a light with a size makes edges that are sharp where the caster stands and soft far from it, for the sun, spot and point lights. Off by default, and a view without them pays nothing. In the C API (2.7), `rasm_shadow_desc::light_size`.
 - Root motion that turns: with `setRootMotion`'s `turn`, a clip that walks a curve or turns on the spot turns its entity too (`D64`). In the C API, `rasm_set_root_motion_with_turn` and `rasm_take_root_motion_with_turn`.
-- Example `42_fox_game`, a small game to read and to start from: a fox lights five lanterns in a ruin before the sun rises. It has a character that runs, jumps and slides along walls, and a camera that stays out of them, with every effect above. `--demo` plays it alone.
+- Example `42_fox_game`, a small game to read and to start from: a fox lights five lanterns in a ruin until the sun rises. It has a character that runs, jumps and slides along walls, and a camera that stays out of them, with every effect above. `--demo` plays it alone.
 - Sockets: a named empty node under an animated one is kept at import, so `findAnimationNode` finds it and `attachEntity` can hang a sword on it (`D66`). Models must be cooked again for it.
 
 ### Changed

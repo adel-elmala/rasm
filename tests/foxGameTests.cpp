@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 
 // The rules of examples/42_fox_game, which need no GPU.
 
@@ -135,4 +136,105 @@ TEST_CASE("fox game: the camera's ray stops at the first box")
     CHECK(castRay(boxes, glm::vec3(0.0f), glm::vec3(10.0f, 0.0f, 0.0f), 0.5f) == doctest::Approx(0.15f));
     CHECK(castRay(boxes, glm::vec3(0.0f), glm::vec3(0.0f, 10.0f, 0.0f), 0.5f) == 1.0f);
     CHECK(castRay(boxes, glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 0.5f) == 1.0f);
+}
+
+TEST_CASE("fox game: frames of any length move the fox at its own speed and keep it in the level")
+{
+    // A frame a hair longer than a step, the longest one main.cpp passes on, and frames that are never the same.
+    for (float frame : {std::nextafter(FRAME, 1.0f), 0.1f, 1.0f / 15.0f})
+    {
+        CAPTURE(frame);
+        Game game = startInField();
+        run(game, {.move = glm::vec2(1.0f, 0.0f)}, 2.0f, frame);
+        CHECK(glm::length(game.fox.velocity) == doctest::Approx(FOX_RUN_SPEED).epsilon(0.01));
+    }
+    std::mt19937 random(7);
+    const auto next = [&]()
+    { return static_cast<float>(random() % 10000) / 10000.0f; };
+    for (int play = 0; play < 20; ++play)
+    {
+        Game game = startGame();
+        FollowCamera camera = startFollowCamera(game);
+        float fastest = 0.0f;
+        bool inside = true;
+        bool cameraFree = true;
+        GameInput input;
+        for (int i = 0; i < 60 * 60; ++i)
+        {
+            if (i % 40 == 0)
+            {
+                const float turn = next() * 6.2832f;
+                input.move = glm::vec2(std::cos(turn), std::sin(turn)) * (next() < 0.9f ? 1.0f : 0.0f);
+            }
+            input.jump = next() < 0.03f;
+            const float seconds = FRAME + (next() - 0.5f) * 0.0004f;
+            updateGame(game, input, seconds);
+            updateFollowCamera(camera, game, glm::vec2(next() - 0.5f, next() - 0.5f) * 0.1f, seconds);
+            fastest = std::max(fastest, glm::length(glm::vec2(game.fox.velocity.x, game.fox.velocity.z)));
+            inside = inside && isOutside(game) && std::abs(game.fox.position.x) <= COURT_HALF && std::abs(game.fox.position.z) <= COURT_HALF;
+            const glm::vec3 eye = camera.getPosition();
+            cameraFree = cameraFree && eye.y > 0.2f && std::none_of(game.level.boxes.begin(), game.level.boxes.end(), [&](const Box &box)
+                                                                    { return glm::all(glm::greaterThan(eye, box.min)) && glm::all(glm::lessThan(eye, box.max)); });
+        }
+        CAPTURE(play);
+        CHECK(fastest < FOX_RUN_SPEED + 0.01f);
+        CHECK(inside);
+        CHECK(cameraFree);
+    }
+}
+
+TEST_CASE("fox game: the demo wins at any frame rate")
+{
+    std::mt19937 random(3);
+    for (float frame : {1.0f / 144.0f, FRAME, 1.0f / 30.0f, 1.0f / 15.0f, 0.1f})
+    {
+        for (int play = 0; play < 10; ++play)
+        {
+            CAPTURE(frame);
+            CAPTURE(play);
+            Game game = startGame();
+            Demo demo;
+            for (float time = 0.0f; time < 60.0f && !game.won;)
+            {
+                const float seconds = play == 0 ? frame : frame * (0.9f + 0.2f * static_cast<float>(random() % 1000) / 1000.0f);
+                const int steps = getStepCount(seconds);
+                for (int i = 0; i < steps; ++i)
+                    updateGame(game, getDemoInput(demo, game), seconds / static_cast<float>(steps));
+                time += seconds;
+            }
+            CHECK(game.won);
+        }
+    }
+}
+
+TEST_CASE("fox game: a box that the fox slowly leaves does not throw it")
+{
+    Game game = startInField();
+    game.fox.position = glm::vec3(0.0f, 1.0f, 3.05f);
+    game.fox.velocity.z = -0.4f;
+    game.level.gate = 1;
+    game.level.boxes.push_back({.min = glm::vec3(100.0f, 0.0f, 100.0f), .max = glm::vec3(101.0f, 1.0f, 101.0f)});
+    float fastest = 0.0f;
+    for (int i = 0; i < 120; ++i)
+    {
+        updateGame(game, {.move = glm::vec2(0.0f, game.fox.position.y == 1.0f ? -1.0f : 0.0f), .walk = true}, FRAME);
+        fastest = std::max(fastest, glm::length(glm::vec2(game.fox.velocity.x, game.fox.velocity.z)));
+    }
+    CHECK(game.fox.position.y == 0.0f);
+    CHECK(fastest < 1.5f);
+}
+
+TEST_CASE("fox game: nobody wins with the gate shut, and no wall can be climbed down on the other side")
+{
+    Game game = startGame();
+    game.fox.position = game.level.goal;
+    run(game, {}, 1.0f, FRAME);
+    CHECK_FALSE(game.won);
+
+    // On top of the north wall, and north.
+    game.fox.position = glm::vec3(15.0f, 5.0f, -24.0f);
+    game.fox.velocity = glm::vec3(0.0f);
+    run(game, {.move = glm::vec2(0.0f, -1.0f)}, 3.0f, FRAME);
+    CHECK(game.fox.position.z == -COURT_HALF);
+    CHECK(game.fox.position.y > 3.0f);
 }

@@ -44,7 +44,7 @@
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>Cut every frame into <b>short steps</b>. Then nothing can go through a wall.</li>
+    <li>Cut every frame into <b>short, equal steps</b>. Then nothing can go through a wall.</li>
     <li>For walls the character is a <b>circle</b>. Find the nearest point of the wall, and push the circle away from it.</li>
     <li>What is lower than a <b>step height</b> is floor. What is higher is a wall.</li>
     <li>A jump is one speed upward and gravity. Forgive a key that comes a moment too late or too early.</li>
@@ -82,6 +82,7 @@
 <div class="callout rule">
   <strong>How short?</strong>
   <p>speed · step time must be smaller than the character's radius. At 5 m/s and 1/60 s a step is 0.08 m, and the radius on this page is 0.55 m. So there is room for a character that is six times as fast.</p>
+  <p>Make the steps <b>equal</b>: a frame of 17 ms is two steps of 8.5 ms, and not one of 16.7 and one of 0.3. The rest can be so short that a division by it gives nonsense.</p>
 </div>
 
 <h2 id="walls"><span class="n">2</span>Walls push back</h2>
@@ -126,7 +127,7 @@
   <figcaption>Drag the point. It is where the step leads, and the green circle is where the character ends. The space behind the column is too narrow to go through.</figcaption>
 </figure>
 
-<p>After the push, set the speed to what the character <b>really</b> moved. A fox that runs against a wall for a second has no speed into it. Else it would shoot off when the wall ends.</p>
+<p>A push also takes the part of the speed that leads <b>into</b> the wall. A fox that runs against a wall for a second has no speed toward it. Else it would shoot off when the wall ends. But a push never <b>gives</b> speed: it corrects a place, and a correction of 20 cm in one step would be 12 m/s.</p>
 
 <h2 id="floor"><span class="n">3</span>Floor or wall?</h2>
 
@@ -399,7 +400,7 @@
     </svg>
     <h4>The line starts in a wall</h4>
     <p>The point the camera looks at lies outside of the circle, so it can be inside a wall. Then the free part is 0.</p>
-    <p class="cost"><b>Fix:</b> put the point over the middle, where the circle keeps walls away, and keep a smallest distance.</p>
+    <p class="cost"><b>Fix:</b> put the point over the middle, where the circle keeps walls away.</p>
   </div>
 </div>
 
@@ -450,6 +451,7 @@
   <tr><th>This page</th><th>The fox</th></tr>
   <tr><td>Step</td><td>at most 1/60 s (<code>updateGame</code>)</td></tr>
   <tr><td>Circle</td><td><code>FOX_RADIUS</code> 0.55 m, <code>FOX_HEIGHT</code> 0.9 m. It goes through the boxes twice.</td></tr>
+  <tr><td>The end of the world</td><td>the middle of the outer walls (<code>COURT_HALF</code>). The fox can climb them and look over, and no more. Only the open gate leads on.</td></tr>
   <tr><td>Step height</td><td>0.35 m. The stairs of the tower have steps of 0.3 m.</td></tr>
   <tr><td>Jump</td><td>5.6 m/s up, gravity 15 m/s²; 0.1 s late and 0.12 s early</td></tr>
   <tr><td>Clips</td><td><samp>Survey</samp> on layer 0; <samp>Walk</samp> and <samp>Run</samp> on layer 1, whose weight is the share of moving (<code>setAnimationLayer</code>)</td></tr>
@@ -458,7 +460,7 @@
 </table>
 </div>
 
-<p>The light does the rest: a <a href="sky-atmosphere.html">sky</a> whose sun rises with each lantern, <a href="fog.html">fog</a>, <a href="soft-shadows.html">soft shadows</a>, <a href="environment-shadows.html">environment shadows</a> in the hall, and <a href="auto-exposure.html">auto exposure</a> between night and morning. <samp>--plain</samp> turns these off.</p>
+<p>The light does the rest: a <a href="sky-atmosphere.html">sky</a> whose sun rises with each lantern, <a href="fog.html">fog</a>, <a href="soft-shadows.html">soft shadows</a>, <a href="environment-shadows.html">environment shadows</a> in the hall, and <a href="auto-exposure.html">auto exposure</a> between night and morning. <samp>--plain</samp> keeps the sky and the exposure and turns the rest off, with bloom, ambient occlusion and TAA.</p>
 
 <h3>What it costs</h3>
 

@@ -204,8 +204,9 @@ namespace
         uint32_t order[LANTERN_COUNT];
         for (uint32_t i = 0; i < LANTERN_COUNT; ++i)
             order[i] = i;
+        // The lit ones first, then the nearest.
         std::sort(order, order + LANTERN_COUNT, [&](uint32_t a, uint32_t b)
-                  { return glm::distance(game.level.lanterns[a], game.fox.position) < glm::distance(game.level.lanterns[b], game.fox.position); });
+                  { return game.lanterns[a].lit != game.lanterns[b].lit ? game.lanterns[a].lit : glm::distance(game.level.lanterns[a], game.fox.position) < glm::distance(game.level.lanterns[b], game.fox.position); });
         // In the lanterns' own order, so the list changes only when another lantern comes near.
         std::sort(order, order + LANTERN_SHADOWS);
         for (uint32_t i = 0; i < LANTERN_SHADOWS; ++i)
@@ -307,11 +308,16 @@ int main(int argc, char **argv)
         const float wantedSun = game.won ? MORNING_SUN : NIGHT_SUN + LANTERN_SUN * static_cast<float>(countLit(game));
         sunHeight += std::clamp(wantedSun - sunHeight, -0.8f * seconds, 0.8f * seconds);
     };
-    // The demo's player keeps the camera behind the fox.
-    const auto playDemo = [&](float seconds)
+    // The demo's player thinks once for each step, and keeps the camera behind the fox.
+    const auto playDemo = [&](float frame)
     {
-        const float behind = std::remainder(game.fox.yaw - follow.yaw, glm::two_pi<float>());
-        play(getDemoInput(demo, game), glm::vec2(behind * (1.0f - std::exp(-1.6f * seconds)), 0.0f), seconds);
+        const int steps = getStepCount(frame);
+        const float seconds = frame / static_cast<float>(steps);
+        for (int i = 0; i < steps; ++i)
+        {
+            const float behind = std::remainder(game.fox.yaw - follow.yaw, glm::two_pi<float>());
+            play(getDemoInput(demo, game), glm::vec2(behind * (1.0f - std::exp(-1.6f * seconds)), 0.0f), seconds);
+        }
     };
     for (float time = 0.0f; demoOn && time < skip; time += 1.0f / 60.0f)
         playDemo(1.0f / 60.0f);
@@ -360,7 +366,8 @@ int main(int argc, char **argv)
         animateFox(engine, fox, game.fox, seconds);
         for (uint32_t i = 0; i < LANTERN_COUNT; ++i)
             updateFlame(engine, scenery, game.level, i, game.lanterns[i].flame, engine.getAnimationTime());
-        engine.updateTransform(scenery.gate, {.position = glm::dvec3(0.0, static_cast<double>(-GATE_HEIGHT * game.gateOpen), 0.0)});
+        // A little deeper than the rules' gate, whose top ends level with the ground.
+        engine.updateTransform(scenery.gate, {.position = glm::dvec3(0.0, static_cast<double>(-(GATE_HEIGHT + 0.05f) * game.gateOpen), 0.0)});
         engine.setCameraTransform(camera, {.position = follow.getPosition(), .rotation = follow.getRotation()});
         setShadows(view, game, scenery, sun, effects);
         engine.render(&view, 1);

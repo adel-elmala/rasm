@@ -8,7 +8,6 @@
 namespace
 {
     constexpr float DISTANCE = 5.2f;
-    constexpr float MIN_DISTANCE = 0.8f;
     constexpr float TARGET_HEIGHT = 1.1f;
     constexpr float MARGIN = 0.25f; // from the walls, so the near plane does not cut into them
     constexpr float MIN_PITCH = -1.2f;
@@ -20,6 +19,16 @@ namespace
     float ease(float speed, float seconds)
     {
         return 1.0f - std::exp(-speed * seconds);
+    }
+
+    // How far back the camera can go: to the first wall, or to the ground when it looks up.
+    float getFreeDistance(const FollowCamera &camera, const Level &level)
+    {
+        const glm::vec3 back = -camera.getForward() * DISTANCE;
+        float share = castRay(level.boxes, camera.target, camera.target + back, MARGIN);
+        if (camera.target.y + back.y < MARGIN)
+            share = std::min(share, (camera.target.y - MARGIN) / -back.y);
+        return DISTANCE * share;
     }
 }
 
@@ -44,7 +53,7 @@ FollowCamera startFollowCamera(const Game &game)
     camera.target = game.fox.position + glm::vec3(0.0f, TARGET_HEIGHT, 0.0f);
     camera.yaw = game.fox.yaw;
     camera.pitch = FOLLOW_PITCH;
-    camera.distance = DISTANCE * castRay(game.level.boxes, camera.target, camera.target - camera.getForward() * DISTANCE, MARGIN);
+    camera.distance = getFreeDistance(camera, game.level);
     return camera;
 }
 
@@ -70,6 +79,6 @@ void updateFollowCamera(FollowCamera &camera, const Game &game, const glm::vec2 
     }
 
     // In at once, as a wall must not hide the fox, and out again slowly.
-    const float free = std::max(DISTANCE * castRay(game.level.boxes, camera.target, camera.target - camera.getForward() * DISTANCE, MARGIN), MIN_DISTANCE);
+    const float free = getFreeDistance(camera, game.level);
     camera.distance = free < camera.distance ? free : camera.distance + (free - camera.distance) * ease(2.5f, seconds);
 }

@@ -25,7 +25,7 @@ namespace
     };
 
     const Waypoint DEMO_WAY[] = {
-        {{4.0f, 14.0f}}, {{0.0f, 11.5f}}, {{0.0f, 7.5f}}, {{-7.0f, -1.0f}}, {{-17.9f, -1.0f}}, {{-7.0f, -1.0f}}, {{2.0f, 2.8f}}, {{7.0f, 4.0f}}, {{10.8f, 4.0f}, 2.3f}, {{13.8f, 3.8f}, 2.3f}, {{16.8f, 3.4f}, 2.3f}, {{19.6f, 0.4f}, 3.1f}, {{19.5f, -3.4f}, 2.9f}, {{19.3f, -4.8f}}, {{15.5f, -4.8f}}, {{13.0f, -9.0f}}, {{17.0f, -13.0f}}, {{17.0f, -21.0f}}, {{11.0f, -21.0f}}, {{11.0f, -18.5f}}, {{12.4f, -17.3f}}, {{9.0f, -17.0f}}, {{2.0f, -12.0f}}, {{-2.5f, -15.0f}}, {{-2.5f, -20.5f}}, {{-9.0f, -20.5f}}, {{-12.5f, -18.8f}}, {{-9.0f, -20.5f}}, {{-1.0f, -20.5f}}, {{0.0f, -21.5f}}, {{0.0f, -28.0f}}, {{0.0f, -33.0f}}};
+        {{4.0f, 14.0f}}, {{0.0f, 11.5f}}, {{0.0f, 7.5f}}, {{-7.0f, -1.0f}}, {{-18.2f, -1.0f}}, {{-7.0f, -1.0f}}, {{2.0f, 2.8f}}, {{7.0f, 4.0f}}, {{10.8f, 4.0f}, 2.3f}, {{13.8f, 3.8f}, 2.3f}, {{16.8f, 3.4f}, 2.3f}, {{19.6f, 0.4f}, 3.1f}, {{19.5f, -3.4f}, 2.9f}, {{19.3f, -4.8f}}, {{15.5f, -4.8f}}, {{13.0f, -9.0f}}, {{17.0f, -13.0f}}, {{17.0f, -21.0f}}, {{11.0f, -21.0f}}, {{11.0f, -18.5f}}, {{12.4f, -17.3f}}, {{9.0f, -17.0f}}, {{2.0f, -12.0f}}, {{-2.5f, -15.0f}}, {{-2.5f, -20.5f}}, {{-9.0f, -20.5f}}, {{-12.5f, -18.8f}}, {{-9.0f, -20.5f}}, {{-1.0f, -20.5f}}, {{0.0f, -21.5f}}, {{0.0f, -28.0f}}, {{0.0f, -33.0f}}};
 }
 
 namespace
@@ -37,8 +37,20 @@ namespace
         return p - glm::clamp(p, glm::vec2(box.min.x, box.min.z), glm::vec2(box.max.x, box.max.z));
     }
 
+    // Moves the fox by push and takes the speed it had against it. The push itself gives no speed.
+    void push(glm::vec3 &position, glm::vec3 &velocity, const glm::vec2 &push)
+    {
+        const float length = glm::length(push);
+        if (length == 0.0f)
+            return;
+        const glm::vec2 away = push / length;
+        const float speed = std::min(velocity.x * away.x + velocity.z * away.y, 0.0f);
+        position += glm::vec3(push.x, 0.0f, push.y);
+        velocity -= glm::vec3(away.x, 0.0f, away.y) * speed;
+    }
+
     // Out of every box that is too high to step on. Twice: the way out of one wall can lead into the next.
-    void pushOutOfWalls(const Level &level, glm::vec3 &position)
+    void pushOutOfWalls(const Level &level, glm::vec3 &position, glm::vec3 &velocity)
     {
         for (int pass = 0; pass < 2; ++pass)
         {
@@ -50,10 +62,19 @@ namespace
                 const float distance = glm::length(offset);
                 if (distance >= FOX_RADIUS || distance <= 0.0f)
                     continue;
-                const glm::vec2 push = offset * ((FOX_RADIUS - distance) / distance);
-                position += glm::vec3(push.x, 0.0f, push.y);
+                push(position, velocity, offset * ((FOX_RADIUS - distance) / distance));
             }
         }
+    }
+
+    // The fox can climb the outer walls and look over them, but not get down on the other side. Only the open gate leads
+    // into the garden.
+    void keepInside(glm::vec3 &position, glm::vec3 &velocity, bool gateOpen)
+    {
+        const bool garden = gateOpen && position.z < -COURT_HALF && std::abs(position.x) < GARDEN_HALF + 1.0f;
+        const float side = garden ? GARDEN_HALF : COURT_HALF;
+        const glm::vec2 inside(std::clamp(position.x, -side, side), std::clamp(position.z, garden ? GARDEN_END : -COURT_HALF, COURT_HALF));
+        push(position, velocity, inside - glm::vec2(position.x, position.z));
     }
 
     // The highest thing under the fox that it can stand on.
@@ -68,7 +89,7 @@ namespace
         return floor;
     }
 
-    void stepFox(Fox &fox, const Level &level, const GameInput &input, float seconds)
+    void stepFox(Fox &fox, const Level &level, const GameInput &input, bool gateOpen, float seconds)
     {
         // The fox takes a moment to reach its speed, and turns to where it goes.
         const glm::vec2 wanted = input.move * (input.walk ? FOX_WALK_SPEED : FOX_RUN_SPEED);
@@ -91,10 +112,8 @@ namespace
 
         const glm::vec3 before = fox.position;
         fox.position += glm::vec3(fox.velocity.x, 0.0f, fox.velocity.z) * seconds;
-        pushOutOfWalls(level, fox.position);
-        // A wall takes the speed the fox had toward it.
-        fox.velocity.x = (fox.position.x - before.x) / seconds;
-        fox.velocity.z = (fox.position.z - before.z) / seconds;
+        pushOutOfWalls(level, fox.position, fox.velocity);
+        keepInside(fox.position, fox.velocity, gateOpen);
 
         const float floor = getFloor(level, fox.position);
         const bool stays = !fox.jumping && fox.sinceGround == 0.0f && fox.position.y - floor <= STEP_HEIGHT;
@@ -132,14 +151,22 @@ Game startGame()
     return game;
 }
 
+int getStepCount(float seconds)
+{
+    // Equal ones: what is left over after whole steps could be too short to compute with.
+    return std::max(static_cast<int>(std::ceil(seconds / MAX_STEP_SECONDS)), 1);
+}
+
 void updateGame(Game &game, const GameInput &input, float seconds)
 {
     GameInput step = input;
-    while (seconds > 0.0f)
+    if (seconds <= 0.0f)
+        return;
+    const int steps = getStepCount(seconds);
+    const float part = seconds / static_cast<float>(steps);
+    for (int index = 0; index < steps; ++index)
     {
-        const float part = std::min(seconds, MAX_STEP_SECONDS);
-        seconds -= part;
-        stepFox(game.fox, game.level, step, part);
+        stepFox(game.fox, game.level, step, game.gateOpen == 1.0f, part);
         step.jump = false;
 
         for (uint32_t i = 0; i < LANTERN_COUNT; ++i)
@@ -156,7 +183,7 @@ void updateGame(Game &game, const GameInput &input, float seconds)
         gate.max.y = GATE_HEIGHT * (1.0f - game.gateOpen);
         gate.min.y = gate.max.y - GATE_HEIGHT;
 
-        game.won = game.won || glm::distance(game.fox.position, game.level.goal) < 2.0f;
+        game.won = game.won || (game.gateOpen == 1.0f && glm::distance(game.fox.position, game.level.goal) < 2.0f);
         if (!game.won)
             game.seconds += static_cast<double>(part);
     }

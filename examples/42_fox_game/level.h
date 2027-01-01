@@ -10,6 +10,9 @@
 
 constexpr uint32_t LANTERN_COUNT    = 5;
 constexpr float    GATE_HEIGHT      = 3.5f;
+constexpr float    COURT_HALF       = 24.0f;                        // to the middle of the outer walls, where the world ends
+constexpr float    GARDEN_HALF      = 10.0f;                        // the same behind the gate,
+constexpr float    GARDEN_END       = -41.0f;                       // and its north wall
 
 struct Box
 {

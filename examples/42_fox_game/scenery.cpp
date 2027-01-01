@@ -78,7 +78,8 @@ namespace
                 const auto at = [&](uint32_t px, uint32_t py)
                 { return heights[(py % TEXTURE_SIZE) * TEXTURE_SIZE + px % TEXTURE_SIZE]; };
                 const float dx = at(x + TEXTURE_SIZE - 1, y) - at(x + 1, y);
-                const float dy = at(x, y + TEXTURE_SIZE - 1) - at(x, y + 1);
+                // Up in the image, as glTF's normal maps have it.
+                const float dy = at(x, y + 1) - at(x, y + TEXTURE_SIZE - 1);
                 normals[y * TEXTURE_SIZE + x] = packColor(glm::normalize(glm::vec3(dx * depth, dy * depth, 1.0f)) * 0.5f + 0.5f);
             }
         }

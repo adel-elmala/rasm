@@ -55,7 +55,9 @@ struct Demo
 };
 
 Game                        startGame();
-// seconds may be long: it is cut into steps the collisions are exact for.
+// How many equal steps a frame is cut into, each short enough for the collisions.
+int                         getStepCount(float seconds);
+// seconds may be long: it is cut into getStepCount steps.
 void                        updateGame(Game& game, const GameInput& input, float seconds);
 uint32_t                    countLit(const Game& game);
 GameInput                   getDemoInput(Demo& demo, const Game& game);
