@@ -215,7 +215,7 @@
       <text x="216" y="66" class="mid title">EV</text>
     </svg>
     <h4>Automatic (eye adaptation)</h4>
-    <p>Each frame, measure the image's average log brightness (or a histogram) and set the exposure that maps it to middle gray. Change it slowly, like an eye.</p>
+    <p>Each frame, measure the image's average log brightness (or a histogram) and set the exposure that maps it to middle gray. Change it slowly, like an eye: <a href="auto-exposure.html">Auto exposure</a>.</p>
     <p class="cost">A reduction pass per frame</p>
   </div>
   <div class="vcard">
@@ -596,7 +596,7 @@ display = saturate(v) ^ 2.2     linear, for an sRGB target</code></pre>
   <div><dt>Bloom glows the same around every light</dt><dd>Bloom runs after the tone map, on values that stop at 1. Run it on the HDR image.</dd></div>
   <div><dt>Bright saturated lights change hue</dt><dd>A per-channel curve (<a href="#color">section 4</a>). Use a curve with a color step like AgX, or tone map a luminance and keep the color ratios.</dd></div>
   <div><dt>Transparent edges or blended UI look wrong</dt><dd>The curve was applied to alpha, or to colors already multiplied by alpha. Alpha is coverage, not light: pass it through, or write 1 for the final image.</dd></div>
-  <div><dt>The whole image pumps brighter and darker</dt><dd>Automatic exposure that adapts too fast. Smooth it over time.</dd></div>
+  <div><dt>The whole image pumps brighter and darker</dt><dd>Automatic exposure that adapts too fast, or that measures a few very bright pixels. <a href="auto-exposure.html">Auto exposure</a> shows how to measure and how to smooth it.</dd></div>
 </dl>
 
 <h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
@@ -703,7 +703,7 @@ engine.setCameraExposure(camera, 2.0f);</code></pre>
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Curve</td><td>clip, Reinhard, ACES fit, AgX</td><td>AgX only, the minimal form: Blender's matrices, the 16.5-stop window and the polynomial fit (<code>AGX_INSET</code>, <code>AGX_OUTSET</code>, <code>AGX_MIN_EV</code>, <code>AGX_MAX_EV</code>, <code>agxContrast</code>). No choice of curve, and none of Blender's "looks".</td></tr>
-  <tr><td>Exposure</td><td>manual, automatic, physical camera</td><td>Manual only, per camera: <code>Camera::exposure</code>, a <b>linear factor</b> (not stops), 1 by default. <a href="../api/camera.html#setCameraExposure"><code>Renderer::setCameraExposure</code></a> logs an error and keeps the old value for zero or a negative value. No automatic exposure, no EV100.</td></tr>
+  <tr><td>Exposure</td><td>manual, automatic, physical camera</td><td>Per camera: <code>Camera::exposure</code>, a <b>linear factor</b> (not stops), 1 by default, times what <a href="auto-exposure.html">auto exposure</a> finds when <a href="../api/camera.html#setCameraAutoExposure"><code>Camera::autoExposure</code></a> is on. <a href="../api/camera.html#setCameraExposure"><code>Renderer::setCameraExposure</code></a> logs an error and keeps the old value for zero or a negative value. No EV100.</td></tr>
   <tr><td>What goes through the curve</td><td>the lit scene</td><td>Everything in the source target: PBR materials, <b>unlit materials</b> and the clear color. So an unlit white (1.0) shows as byte 202, not 255.</td></tr>
   <tr><td>HDR format</td><td>RGBA 16-bit float</td><td><code>SCENE_COLOR_FORMAT</code>, <code>R16G16B16A16_SFLOAT</code>. <code>Renderer::addScenePasses</code> takes no other format for the first color. A second <code>MOTION_FORMAT</code> color is for <a href="taa.html">TAA</a>, and a depth-only target is for shadows.</td></tr>
   <tr><td>Where it sits</td><td>after HDR effects, before UI and the encode</td><td>The last HDR pass of the default graph. It reads one value per pixel, so a multisampled target is resolved first (<a href="msaa.html"><code>Renderer::addMsaaResolvePass</code></a>), and with <a href="taa.html">TAA</a> it reads the output of <code>Renderer::addTaaPass</code>. The one HDR effect built in is <a href="bloom.html">bloom</a>: <code>Renderer::addBloomPasses</code> blurs the HDR target, and the tone map mixes it in, <code>lerp(scene, bloom, Camera::bloomStrength)</code>, before the exposure (<code>EngineConfig::bloom</code> for <code>Renderer::render</code>, off by default). An app adds other effects of its own before the pass. After it, not tone mapped, come the Dear ImGui windows (<a href="immediate-mode-ui.html"><code>Renderer::addUiPass</code></a>, with <code>EngineConfig::ui</code>) or, with the UI off, the stats overlay, and overlays like the shadow-map inset of <code>examples/06_shadows</code>. The swapchain encodes.</td></tr>

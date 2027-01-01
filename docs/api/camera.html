@@ -103,7 +103,7 @@
     <li>To move cameras yourself, give them the <code>NONE</code> controller, keep a <code>CameraRig</code> each and set the pose with <code>setCameraTransform</code> (<a href="#drive">section 6</a>).</li>
     <li>The projection is reversed-Z: near is depth 1, far is depth 0. A perspective <code>farZ</code> of 0 (the default when you leave it out) means an infinite far plane.</li>
     <li><code>fovY</code> is in degrees. Free-fly <code>yaw</code> and <code>pitch</code> are in radians.</li>
-    <li>The camera also holds the <code>exposure</code> the tone-map pass uses: 1 by default, 2 is one stop brighter.</li>
+    <li>The camera also holds the <code>exposure</code> the tone-map pass uses: 1 by default, 2 is one stop brighter. With <a href="#setCameraAutoExposure">auto exposure</a> it finds one from the image.</li>
     <li>An invalid handle logs <code>Invalid camera handle.</code> and the call does nothing (setters) or returns a default value (getters).</li>
   </ul>
 </div>
@@ -349,11 +349,36 @@ engine.setCameraController(camera, rasm::CameraController{
 <div class="api" id="setCameraExposure">
   <pre class="sig">void setCameraExposure(CameraHandle camera, float exposure);</pre>
   <div class="body">
-    <p>How bright the camera sees the scene: the <a href="engine.html#addToneMapPass">tone-map pass</a> multiplies the scene's light by it before the tone curve, like a camera's exposure. 1 is the default; 2 is one stop brighter, 0.5 one stop darker. The pass reads it every time it runs, so the next frame shows it. How it works: <a href="../guides/tone-mapping.html">Tone mapping</a>.</p>
+    <p>How bright the camera sees the scene: the <a href="engine.html#addToneMapPass">tone-map pass</a> multiplies the scene's light by it before the tone curve, like a camera's exposure. To let the camera find it from the image, see <a href="#setCameraAutoExposure"><code>setCameraAutoExposure</code></a>. 1 is the default; 2 is one stop brighter, 0.5 one stop darker. The pass reads it every time it runs, so the next frame shows it. How it works: <a href="../guides/tone-mapping.html">Tone mapping</a>.</p>
     <dl>
       <dt>exposure</dt><dd>A linear factor. 0, a negative value or NaN logs an error and keeps the old one.</dd>
     </dl>
     <pre><code>engine.setCameraExposure(camera, 2.0f); // one stop brighter</code></pre>
+  </div>
+</div>
+
+<div class="api" id="setCameraAutoExposure">
+  <pre class="sig">void setCameraAutoExposure(CameraHandle camera, const AutoExposure&amp; settings);</pre>
+  <div class="body">
+    <p>Lets the camera find its exposure from the image, as eyes and phones do: what it shows comes to middle brightness, and the exposure follows over time when the camera walks from a dark room into the sun. It measures the scene's light of every view of the camera that is tone mapped, once a frame. <a href="#setCameraExposure"><code>setCameraExposure</code></a> still counts, on top of what it finds: 2 stays one stop brighter. Off by default. How it works: <a href="../guides/auto-exposure.html">Auto exposure</a>.</p>
+    <dl>
+      <dt>settings</dt><dd>The <a href="#AutoExposure"><code>AutoExposure</code></a>. A minimum that is not above 0, a maximum below the minimum, or a time below 0 logs an error and keeps the old values.</dd>
+    </dl>
+    <pre><code>engine.setCameraAutoExposure(camera, rasm::AutoExposure{.enabled = true, .maximum = 4.0f}); // at most 2 stops brighter</code></pre>
+  </div>
+</div>
+
+<div class="api" id="getCameraAutoExposure">
+  <pre class="sig">AutoExposure getCameraAutoExposure(CameraHandle camera);</pre>
+  <div class="body">
+    <p>Returns the camera's auto exposure settings. An invalid handle logs an error and returns the defaults.</p>
+  </div>
+</div>
+
+<div class="api" id="getCameraShownExposure">
+  <pre class="sig">float getCameraShownExposure(CameraHandle camera);</pre>
+  <div class="body">
+    <p>What the camera's image is multiplied by now: its exposure, times the factor auto exposure has reached. Without auto exposure it is <a href="#getCameraExposure"><code>getCameraExposure</code></a>. An invalid handle logs an error and returns 1.</p>
   </div>
 </div>
 
@@ -930,6 +955,27 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
 
 <h2><span class="n">9</span>The camera type and limits</h2>
 
+<div class="api" id="AutoExposure">
+  <pre class="sig">struct AutoExposure
+{
+    bool  enabled         = false;
+    float minimum         = 0.125f; // the limits of the factor it finds: at most 3 stops darker and 3 stops brighter than 1
+    float maximum         = 8.0f;
+    float brightenSeconds = 1.0f;   // how fast a dark place gets brighter: after this time 63 % of the way is done; 0: at once
+    float darkenSeconds   = 0.3f;   // the same for a bright place that gets darker
+
+    bool  operator==(const AutoExposure&amp;) const = default;
+};</pre>
+  <div class="body">
+    <p>For <a href="#setCameraAutoExposure"><code>setCameraAutoExposure</code></a>, in <code>rasm/camera.h</code>.</p>
+    <dl>
+      <dt>enabled</dt><dd><code>false</code>: the image is not measured, and only <a href="#setCameraExposure"><code>setCameraExposure</code></a> counts.</dd>
+      <dt>minimum, maximum</dt><dd>The limits of the factor. Lower the maximum for a game with night scenes: without a limit, a night turns into a gray day.</dd>
+      <dt>brightenSeconds, darkenSeconds</dt><dd>The time constants of the two directions. Eyes need longer to get used to the dark than to the light, so the first is the longer one. 0 takes each measurement at once, for a still image or an export.</dd>
+    </dl>
+  </div>
+</div>
+
 <div class="api" id="AmbientOcclusion">
   <pre class="sig">struct AmbientOcclusion
 {
@@ -953,6 +999,8 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
     CameraProjection projection;
     CameraRig        rig;
     float            exposure = 1.0f;
+    AutoExposure     autoExposure = {};
+    float            meteredExposure = 1.0f;
     float            bloomStrength = 0.04f;
     AmbientOcclusion ambientOcclusion = {};
     uint32_t         historyResets = 0;
@@ -964,6 +1012,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
     <dl>
       <dt>rig</dt><dd>The controller, the rendered pose <code>rig.transform</code> that <code>getViewMatrix</code> uses, and the <code>rig.targetTransform</code> it eases toward (<a href="#CameraRig"><code>CameraRig</code></a>).</dd>
       <dt>exposure</dt><dd>The factor the tone-map pass multiplies the scene's light by (<a href="#setCameraExposure"><code>setCameraExposure</code></a>).</dd>
+      <dt>autoExposure, meteredExposure</dt><dd>How the camera finds its exposure from the image (<a href="#setCameraAutoExposure"><code>setCameraAutoExposure</code></a>), and the factor it has reached, which the renderer writes.</dd>
       <dt>historyResets</dt><dd>How many times <a href="#resetCameraHistory"><code>resetCameraHistory</code></a> was called; a TAA pass that sees it change drops its history.</dd>
       <dt>bloomStrength</dt><dd>The bloom's share of the tone-mapped image, 0.04 by default (<a href="#setCameraBloomStrength"><code>setCameraBloomStrength</code></a>).</dd>
       <dt>ambientOcclusion</dt><dd>How its views find the light that close surroundings hide (<a href="#setCameraAmbientOcclusion"><code>setCameraAmbientOcclusion</code></a>).</dd>

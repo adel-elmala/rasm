@@ -240,7 +240,7 @@ a:hover { text-decoration: underline; }
     font-weight: 600;
     box-shadow: inset 3px 0 0 var(--accent);
 }
-#sidebar .num { flex: none; width: 24px; color: var(--fg-faint); font-variant-numeric: tabular-nums; font-weight: 400; }
+#sidebar .num { flex: none; width: 29px; color: var(--fg-faint); font-variant-numeric: tabular-nums; font-weight: 400; }
 #sidebar [hidden] { display: none; }
 
 #sidebar .tools { margin: 26px 6px 0; display: flex; gap: 8px; }
