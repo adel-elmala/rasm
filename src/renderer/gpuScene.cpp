@@ -1706,7 +1706,7 @@ namespace rasm
             return true;
         }
         if (ambientOcclusion)
-            addAmbientOcclusionPasses(graph, view, occlusionTargets);
+            addAmbientOcclusionPasses(graph, view, occlusionTargets, sampled, sampledCount);
         // The sky goes behind what the view's last draw pass of the frame drew: the late pass, unless this frame has
         // none (no Hi-Z, or frozen culling).
         // With mesh shaders the draw passes cull the meshlets themselves (lib/meshletTask.slang): the early one reads the
@@ -3198,7 +3198,8 @@ namespace rasm
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
 
         // Opaque draws use the pipeline that never discards; a depth-only view draws MASK and BLEND with its cut-out one,
-        // and a shaded view leaves BLEND to the Transparent pass.
+        // and a shaded view leaves BLEND to the Transparent pass. What a shaded view cannot draw this frame (no MASK
+        // pipeline) is not in its depth for the ambient occlusion either.
         PipelineHandle bound = {};
         const ShadedPipelines &shaded = getShadedPipelines(*gpuScene, ctx, view);
         const DebugPipelines &debug = getDebugPipelines(shaded, view.debugView);
@@ -3206,7 +3207,7 @@ namespace rasm
         for (uint32_t i = 0; i < drawList.runs.size(); ++i)
         {
             const DrawRun &run = drawList.runs[i];
-            if (i == view.blendRun || i == view.weightedRun || i == view.additiveRun || (run.alphaMode != AlphaMode::NONE && !(depthOnly ? gpuScene->depthMaskPipeline.isValid() : view.drawMask)) ||
+            if (i == view.blendRun || i == view.weightedRun || i == view.additiveRun || (run.alphaMode != AlphaMode::NONE && (!view.drawMask || (depthOnly && !gpuScene->depthMaskPipeline.isValid()))) ||
                 (run.points && (depthOnly || !shaded.pointPipeline.isValid())))
                 continue;
             PipelineHandle pipeline = depthOnly ? gpuScene->depthPipeline : (view.decals ? shaded.decals.pipeline : shaded.pipeline);

@@ -706,7 +706,7 @@ namespace rasm
         void                        recordBlendSort(uint64_t sceneDataAddress, uint32_t capacity);
         void                        drawSceneView(uint32_t view, uint32_t phase, bool depthOnly);
         bool                        createOcclusionTargets(RenderGraph& graph, const RenderTargetHandle& renderTarget, OcclusionTargets& targets);
-        void                        addAmbientOcclusionPasses(RenderGraph& graph, uint32_t view, const OcclusionTargets& targets);
+        void                        addAmbientOcclusionPasses(RenderGraph& graph, uint32_t view, const OcclusionTargets& targets, const RenderTargetHandle* sampled, uint32_t sampledCount);
         bool                        prepareAmbientOcclusion(uint32_t view, gfx::SceneData& sceneData);
         void                        recordAmbientOcclusion(uint32_t view, PipelineHandle pipeline, TextureHandle source, const RenderTargetHandle& target);
         void                        drawCascade(uint32_t view);

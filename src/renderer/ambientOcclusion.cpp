@@ -72,13 +72,16 @@ namespace rasm
     // its blur. The draws are those the early cull kept, so with occlusion culling what comes into view hides no light in
     // its first frame. The passes are in the graph while the view's setting is on, and do nothing in a frame that
     // prepareAmbientOcclusion leaves out.
-    void Renderer::addAmbientOcclusionPasses(RenderGraph &graph, uint32_t viewIndex, const OcclusionTargets &targets)
+    void Renderer::addAmbientOcclusionPasses(RenderGraph &graph, uint32_t viewIndex, const OcclusionTargets &targets, const RenderTargetHandle *sampled, uint32_t sampledCount)
     {
         const SceneView &view = gpuScene->views[viewIndex];
         graph.addPass(
             "AO Depth",
             [&](PassBuilder &builder)
             {
+                // A cut-out may take its alpha from a view texture.
+                for (uint32_t i = 0; i < sampledCount; ++i)
+                    builder.read(sampled[i]);
                 builder.read(gpuAnimation->transforms);
                 builder.read(gpuAnimation->skinnedVertices);
                 builder.read(view.visibleDraws);
