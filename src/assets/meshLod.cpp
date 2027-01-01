@@ -127,9 +127,8 @@ namespace rasm
         std::vector<float> getPartSizes(const std::vector<Vertex> &vertices, const std::vector<uint32_t> &indices)
         {
             // Vertices at one place are one point, whatever their normals. Each point's parent leads to its part's root.
-            const meshopt_Stream positions = {&vertices[0].pos, sizeof(glm::vec3), sizeof(Vertex)};
             std::vector<uint32_t> points(vertices.size());
-            meshopt_generateVertexRemapMulti(points.data(), nullptr, vertices.size(), vertices.size(), &positions, 1);
+            meshopt_generatePositionRemap(points.data(), &vertices[0].pos.x, vertices.size(), sizeof(Vertex));
             std::vector<uint32_t> parents(vertices.size());
             std::iota(parents.begin(), parents.end(), 0u);
             const auto findPart = [&points, &parents](uint32_t vertex)
