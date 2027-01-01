@@ -335,6 +335,7 @@
   <tr><td><samp>helmet_ibl</samp></td><td>DamagedHelmet: image-based lighting (venice sunset), four shadow cascades, emissive</td></tr>
   <tr><td><samp>sponza</samp></td><td>Sponza (fetched): many materials, MASK foliage, cascades in a large scene. The sky's light is not shadowed (<code>D23</code>), so the atrium is lit everywhere.</td></tr>
   <tr><td><samp>occlusion</samp>, <samp>occlusion_ortho</samp></td><td>Sponza, and the helmet through an orthographic camera, with <a href="ambient-occlusion.html">ambient occlusion</a>. <samp>mesh_occlusion</samp> draws the first with mesh shaders and must match it.</td></tr>
+  <tr><td><samp>environment_shadows</samp></td><td>Sponza's court after 66 frames, when every cell of the <a href="environment-shadows.html">environment shadows</a> has asked all 64 directions. <samp>environment_shadows_far</samp> stands far from the origin and must match it.</td></tr>
   <tr><td><samp>alpha_modes</samp>, <samp>msaa4</samp>, <samp>sponza_msaa4</samp></td><td>AlphaBlendModeTest: opaque, MASK with <code class="lang-text">discard</code>, BLEND sorted; the same at 4 samples with alpha-to-coverage; Sponza at 4 samples</td></tr>
   <tr><td><samp>taa</samp></td><td>the helmet after 16 jittered frames</td></tr>
   <tr><td><samp>bloom</samp></td><td>EmissiveStrengthTest with the bloom passes</td></tr>

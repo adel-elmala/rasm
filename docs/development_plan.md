@@ -195,10 +195,10 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
 
 **Goal:** an indie game made with RASM looks finished without custom shaders.
 
-- [ ] Light that is blocked (`D23`):
+- [x] Light that is blocked (`D23`): (done 2027-01-01)
   - [x] Ambient occlusion. (done 2027-01-01)
   - [x] Specular occlusion. (done 2027-01-01)
-  - [ ] Shadowed environment light.
+  - [x] Shadowed environment light. (done 2027-01-01)
 - [x] Auto exposure. (done 2027-01-01)
 - [x] Sky and fog, for a game level and a map's horizon: (done 2027-01-01)
   - [x] The sky, as an atmosphere. (done 2027-01-01)
