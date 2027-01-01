@@ -48,6 +48,15 @@ namespace rasm
         bool                operator==(const AmbientOcclusion&) const = default;
     };
 
+    // How far a camera's views look for what hides the environment's light: roofs, walls, trees (EngineConfig::environmentShadows).
+    struct EnvironmentShadows
+    {
+        float               distance        = 32.0f;    // how far around the camera they reach, in world units. The detail is 1/32 of it
+        float               strength        = 0.8f;     // 0 to 1: the share of them that counts. The rest stands for the light of the lamps and the sun that walls send on
+
+        bool                operator==(const EnvironmentShadows&) const = default;
+    };
+
     // The camera finds its exposure from the image: what it shows comes to middle brightness, and the exposure follows over
     // time, as eyes do. Camera::exposure still counts, on top of it: 2 is one stop brighter than what it finds.
     struct AutoExposure
@@ -70,6 +79,7 @@ namespace rasm
         float               meteredExposure = 1.0f;     // the factor auto exposure has reached; the renderer writes it
         float               bloomStrength   = 0.04f;    // the share of bloom in the tone-mapped image (addBloomPasses)
         AmbientOcclusion    ambientOcclusion = {};      // Renderer::setCameraAmbientOcclusion
+        EnvironmentShadows  environmentShadows = {};    // Renderer::setCameraEnvironmentShadows
         uint32_t            historyResets   = 0;        // resetCameraHistory counts up; a TAA pass that sees it change starts over
         Grid                grid            = {};       // drawn in every shaded view of this camera (Renderer::setCameraGrid)
         ClipPlanes          clipPlanes      = {};       // cut every shaded view of this camera (Renderer::setCameraClipPlanes)

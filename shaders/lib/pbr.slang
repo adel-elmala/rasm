@@ -3,6 +3,7 @@
 
 #include "core.slang"
 #include "ambientOcclusion.slang"
+#include "environmentShadow.slang"
 #include "brdf.slang"
 #include "decals.slang"
 #include "environment.slang"
@@ -289,26 +290,35 @@ float4 shadePBR(PBRInfo pbrInfo)
     }
 
     // 5. The light from around the scene: the environment's (image-based lighting), or without one a small constant.
-    // Neither is shadowed, but what the view's ambient occlusion finds around the surface hides a share of it. Only a
-    // view with it compiles this (RASM_OCCLUSION): the registers alone cost the others 1 % of a frame. A see-through
-    // surface is not in the depth it is found from. Soft shadows compile both, for views with and without it.
+    // What the view's ambient occlusion finds close to the surface hides a share of it, and what its environment shadows
+    // find farther away. Only a view with one of them compiles this (RASM_OCCLUSION): the registers alone cost the others
+    // 1 % of a frame. A see-through surface is not in the depth the first is found from. Soft shadows compile both, for
+    // views with and without them.
     float3 ambient;
-#if defined(RASM_OCCLUSION) && !defined(RASM_ALPHA_BLEND)
-#if defined(RASM_SOFT_SHADOWS)
-    bool occluded           = hasTexture((*scene).occlusionTexture);
+#if defined(RASM_OCCLUSION)
+#if defined(RASM_ALPHA_BLEND)
+    bool occluded           = notNull((*scene).environmentGridPtr);
+#elif defined(RASM_SOFT_SHADOWS)
+    bool occluded           = hasTexture((*scene).occlusionTexture) || notNull((*scene).environmentGridPtr);
 #else
     bool occluded           = true;
 #endif
     if (occluded)
     {
+        float2 shares           = getEnvironmentShadow(scene, position, shadowNormal, n, reflect(-v, n), roughness);
+#if defined(RASM_ALPHA_BLEND)
+        ScreenOcclusion screen  = { 1.0, float3(0.0) };
+#else
         ScreenOcclusion screen  = getScreenOcclusion(scene, pbrInfo.pixel, -mul((*scene).view, float4(position, 1.0)).z, mul((*scene).view, float4(shadowNormal, 0.0)).xyz);
-        float diffuseShare      = min(ao, screen.visibility);
+#endif
+        float diffuseShare      = min(min(ao, screen.visibility), shares.x);
         ambient                 = float3(0.03) * diffuseColor * diffuseShare;
         if (hasTexture(pbrInfo.environment.specular))
         {
             // The material's occlusion has no direction: its surroundings are a pit.
             float3 reflected    = mul((*scene).view, float4(reflect(-v, n), 0.0)).xyz;
             float specularShare = min(getSpecularOcclusion(ao, float3(0.0), reflected, NoV, roughness), getSpecularOcclusion(screen.visibility, screen.lean, reflected, NoV, roughness));
+            specularShare       = min(specularShare, shares.y);
             ambient = getOccludedEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor, diffuseShare, specularShare);
         }
     }

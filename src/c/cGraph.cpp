@@ -292,12 +292,17 @@ namespace
 
     // The shadows and the sampled targets are copied once, when the graph is built, not each frame.
     rasm_result addScenePasses(rasm_render_graph *graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow *shadows, uint32_t shadow_count, const rasm_render_target *sampled,
-                               uint32_t sampled_count, bool ambientOcclusion, const char *function)
+                               uint32_t sampled_count, uint32_t effects, const char *function)
     {
         rasm_render_graph *g = getGraph(graph, function);
         if (g == nullptr || !c::checkHandle(scene.id, function, "scene") || !c::checkHandle(camera.id, function, "camera") || !checkTarget(target, function, "target") ||
             (shadow_count > 0 && !c::checkPointer(shadows, function, "shadows")) || (sampled_count > 0 && !c::checkPointer(sampled, function, "sampled")))
             return RASM_ERROR_INVALID_ARGUMENT;
+        if ((effects & ~(RASM_SCENE_EFFECT_AMBIENT_OCCLUSION | RASM_SCENE_EFFECT_ENVIRONMENT_SHADOWS)) != 0)
+        {
+            c::reportError(function, ("effects has a bit that is no RASM_SCENE_EFFECT_*: " + std::to_string(effects) + ".").c_str());
+            return RASM_ERROR_INVALID_ARGUMENT;
+        }
         std::vector<SceneShadow> maps;
         maps.reserve(shadow_count);
         for (uint32_t i = 0; i < shadow_count; ++i)
@@ -314,7 +319,8 @@ namespace
         for (uint32_t i = 0; i < sampled_count; ++i)
             targets[i] = c::toCpp(sampled[i]);
         const c::CallErrors errors;
-        const bool added = g->owner->renderer->addScenePasses(*g->graph, c::toCpp(scene), c::toCpp(camera), c::toCpp(target), maps.data(), shadow_count, targets.data(), sampled_count, ambientOcclusion);
+        const bool added = g->owner->renderer->addScenePasses(*g->graph, c::toCpp(scene), c::toCpp(camera), c::toCpp(target), maps.data(), shadow_count, targets.data(), sampled_count,
+                                                              (effects & RASM_SCENE_EFFECT_AMBIENT_OCCLUSION) != 0, (effects & RASM_SCENE_EFFECT_ENVIRONMENT_SHADOWS) != 0);
         return added ? errors.result() : RASM_ERROR_FAILED;
     }
 }
@@ -514,7 +520,7 @@ rasm_result RASM_CALL rasm_render_graph_add_scene_passes(rasm_render_graph *grap
                                                          const rasm_render_target *sampled, uint32_t sampled_count)
 try
 {
-    return addScenePasses(graph, scene, camera, target, shadows, shadow_count, sampled, sampled_count, false, __func__);
+    return addScenePasses(graph, scene, camera, target, shadows, shadow_count, sampled, sampled_count, 0, __func__);
 }
 RASM_C_CATCH_RESULT
 
@@ -522,7 +528,15 @@ rasm_result RASM_CALL rasm_render_graph_add_occluded_scene_passes(rasm_render_gr
                                                                   const rasm_render_target *sampled, uint32_t sampled_count)
 try
 {
-    return addScenePasses(graph, scene, camera, target, shadows, shadow_count, sampled, sampled_count, true, __func__);
+    return addScenePasses(graph, scene, camera, target, shadows, shadow_count, sampled, sampled_count, RASM_SCENE_EFFECT_AMBIENT_OCCLUSION, __func__);
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_render_graph_add_scene_passes_with_effects(rasm_render_graph *graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow *shadows, uint32_t shadow_count,
+                                                                      const rasm_render_target *sampled, uint32_t sampled_count, uint32_t effects)
+try
+{
+    return addScenePasses(graph, scene, camera, target, shadows, shadow_count, sampled, sampled_count, effects, __func__);
 }
 RASM_C_CATCH_RESULT
 

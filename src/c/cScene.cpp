@@ -70,6 +70,11 @@ namespace
         return {.size = sizeof(rasm_ambient_occlusion), .radius = occlusion.radius, .strength = occlusion.strength};
     }
 
+    rasm_environment_shadows toC(const EnvironmentShadows &shadows)
+    {
+        return {.size = sizeof(rasm_environment_shadows), .distance = shadows.distance, .strength = shadows.strength};
+    }
+
     rasm_auto_exposure toC(const AutoExposure &settings)
     {
         return {.size = sizeof(rasm_auto_exposure),
@@ -765,6 +770,42 @@ try
     if (errors.result() != RASM_OK)
         return errors.result();
     return c::writeSized(occlusion, sizeof(rasm_ambient_occlusion), &values, sizeof(values), __func__, "occlusion") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_environment_shadows_init(rasm_environment_shadows *shadows, uint32_t size)
+try
+{
+    const rasm_environment_shadows defaults = toC(EnvironmentShadows{});
+    return c::initSized(shadows, size, sizeof(rasm_environment_shadows), &defaults, sizeof(defaults), __func__, "shadows");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_camera_environment_shadows(rasm_renderer *renderer, rasm_camera camera, const rasm_environment_shadows *shadows)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    rasm_environment_shadows values = toC(EnvironmentShadows{});
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::checkPointer(shadows, __func__, "shadows") ||
+        !c::readSized(shadows, sizeof(rasm_environment_shadows), &values, sizeof(values), __func__, "shadows"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setCameraEnvironmentShadows(c::toCpp(camera), {.distance = values.distance, .strength = values.strength});
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_camera_environment_shadows(rasm_renderer *renderer, rasm_camera camera, rasm_environment_shadows *shadows)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const rasm_environment_shadows values = toC(r->getCameraEnvironmentShadows(c::toCpp(camera)));
+    if (errors.result() != RASM_OK)
+        return errors.result();
+    return c::writeSized(shadows, sizeof(rasm_environment_shadows), &values, sizeof(values), __func__, "shadows") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 

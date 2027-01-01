@@ -249,10 +249,12 @@ namespace rasm
         glm::mat4                       projection                                                          = glm::mat4(1.0f);  // this frame's, without jitter
         glm::dvec3                      origin                                                              = glm::dvec3(0.0);  // this frame's render space
         OcclusionTargets                occlusionTargets                                                    = {};   // of the graph that runs
-        bool                            occluded                                                            = false;    // drawn with the RASM_OCCLUSION variants: its graph has the occlusion passes, and nothing turns them off this frame
+        bool                            occluded                                                            = false;    // drawn with the RASM_OCCLUSION variants, and its depth first: its graph has the occlusion passes, and nothing turns them off this frame
         bool                            fogged                                                              = false;    // its scene has fog: rasm.slang's, the sky's and the particles' pipelines are the RASM_FOG variants
         bool                            softShadows                                                         = false;    // one of its shadows has a lightSize: drawn with the RASM_SOFT_SHADOWS variants
         bool                            ambientOcclusion                                                    = false;    // this frame finds its occlusion and shades with it
+        uint32_t                        environmentGrid                                                     = UINT32_MAX;   // EnvironmentShadowGrids::grids: a shaded view reads it, and a depth-only one draws its map; UINT32_MAX: none
+        bool                            environmentShadowed                                                 = false;    // a shaded view that reads its grid this frame, with the RASM_OCCLUSION variants
         uint32_t                        preparedSync                                                        = UINT32_MAX;   // GpuScene::syncCount of the frame prepareSceneView last ran in
     };
 

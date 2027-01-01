@@ -179,6 +179,7 @@ namespace
         bool taa = false;
         bool bloom = false;
         bool occlusion = false; // ambient occlusion
+        bool environmentShadows = false;
         bool autoExposure = false;
         rasm::DebugView view = rasm::DebugView::NONE;
         uint32_t frames = 4;                 // rendered before the frame that is read
@@ -2490,6 +2491,10 @@ namespace
         {.name = "occlusion",     .build = buildSponza,        .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
          .metalFraction = 0.031},
         {.name = "occlusion_ortho", .build = buildHelmetOrtho, .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.014},
+        // The arcade's vaults see little of the sky. 66 frames ask every direction once; far away, the cells are the same.
+        {.name = "environment_shadows", .build = buildSponza,  .environmentShadows = true, .frames = 66, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249,
+         .metalThreshold = 16, .metalFraction = 0.031},
+        {.name = "environment_shadows_far", .build = buildSponza, .environmentShadows = true, .frames = 66, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "environment_shadows"},
         // The arcade is dark: its exposure goes up, by what its tiles measure. The brighter image shows more of sponza's
         // filtering differences: 2.64 % of the pixels past 16 levels on WARP, 3.3 % on an Apple M4.
         {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0274, .webgpuThreshold = 16, .webgpuFraction = 0.034, .metalThreshold = 16,
@@ -2831,7 +2836,7 @@ namespace
         for (uint32_t i = 0; i < shadowCount; ++i)
             if (!shadows[i].map.isValid())
                 return false;
-        if (!engine.addScenePasses(graph, content.scene, camera, sceneTarget, shadows, shadowCount, nullptr, 0, test.occlusion))
+        if (!engine.addScenePasses(graph, content.scene, camera, sceneTarget, shadows, shadowCount, nullptr, 0, test.occlusion, test.environmentShadows))
             return false;
         rasm::RenderTargetHandle resolved = sceneTarget;
         if (test.samples > 1)

@@ -301,7 +301,7 @@ namespace rasm
         const ShaderCaps caps = getShaderCaps(ctx, hasMeshShaderPipelines());
         std::vector<ShaderCompiler::Request> requests;
         // First, since the views draw with them in place of the others.
-        if (config.ambientOcclusion)
+        if (config.ambientOcclusion || config.environmentShadows)
         {
             listOcclusionShaders(config, motion, multisampled, caps, requests);
             warmedOcclusionVariants |= variant;
@@ -349,6 +349,7 @@ namespace rasm
         const std::string occlusion = readShaderFile(config, "passes/ambientOcclusion.slang");
         addCompute(requests, "ambientOcclusion", occlusion, "occlusionMain");
         addCompute(requests, "ambientOcclusionBlur", occlusion, "blurMain");
+        addCompute(requests, "environmentShadow", readShaderFile(config, "passes/environmentShadow.slang"), "cellsMain");
         addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), getTargetDefine(motion, false) + OCCLUSION_DEFINE, multisampled, caps);
     }
 

@@ -1436,6 +1436,13 @@ TEST_CASE("a program built with version 2.0 still gets a renderer config")
     REQUIRE(rasm_renderer_config_init(&config, 272) == RASM_OK);
     CHECK(config.ambient_occlusion == 7);
     CHECK(config.occlusion_min_draws == 1024);
+
+    // 2.8 added environment_shadows the same way.
+    static_assert(offsetof(rasm_renderer_config, environment_shadows) == 280);
+    config.environment_shadows = 7;
+    REQUIRE(rasm_renderer_config_init(&config, 280) == RASM_OK);
+    CHECK(config.environment_shadows == 7);
+    CHECK(config.ambient_occlusion == RASM_FALSE);
 }
 
 TEST_CASE("a program built with version 2.0 still gets a view")
@@ -1448,6 +1455,13 @@ TEST_CASE("a program built with version 2.0 still gets a view")
     CHECK(view.size == oldSize);
     CHECK(view.ambient_occlusion == 7);
     CHECK(rasm_view_init(&view, oldSize - 1) == RASM_ERROR_INVALID_ARGUMENT);
+
+    // 2.2 added ambient_occlusion and 2.8 environment_shadows, each after the padding at the end of the struct before.
+    static_assert(offsetof(rasm_view, environment_shadows) == 88);
+    view.environment_shadows = 7;
+    REQUIRE(rasm_view_init(&view, 88) == RASM_OK);
+    CHECK(view.ambient_occlusion == RASM_VIEW_TOGGLE_DEFAULT);
+    CHECK(view.environment_shadows == 7);
 }
 
 TEST_CASE("the shader_pack starts NULL")

@@ -115,6 +115,7 @@ namespace
         perspective.autoExposure = {.enabled = true, .minimum = 0.25f, .maximum = 4.0f, .brightenSeconds = 2.0f, .darkenSeconds = 0.5f};
         perspective.bloomStrength = 0.1f;
         perspective.ambientOcclusion = {.radius = 1.25f, .strength = 0.75f};
+        perspective.environmentShadows = {.distance = 20.0f, .strength = 0.5f};
         perspective.grid.enabled = true;
         perspective.grid.cellSize = 0.125;
         perspective.grid.subdivisions = 4;
@@ -209,6 +210,8 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.cameras[0].grid.cellSize == 0.125);
     CHECK(parsed.cameras[0].ambientOcclusion == AmbientOcclusion{.radius = 1.25f, .strength = 0.75f});
     CHECK(parsed.cameras[1].ambientOcclusion == AmbientOcclusion{});
+    CHECK(parsed.cameras[0].environmentShadows == EnvironmentShadows{.distance = 20.0f, .strength = 0.5f});
+    CHECK(parsed.cameras[1].environmentShadows == EnvironmentShadows{});
     CHECK(parsed.cameras[0].autoExposure == AutoExposure{.enabled = true, .minimum = 0.25f, .maximum = 4.0f, .brightenSeconds = 2.0f, .darkenSeconds = 0.5f});
     CHECK(parsed.cameras[1].autoExposure == AutoExposure{});
     CHECK(parsed.cameras[0].clipPlanes == makeClipBox(glm::dvec3(6370000.25, 0.1, -3.0), glm::dvec3(1.0, 2.0, 3.0)));
@@ -457,6 +460,8 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"bloomStrength": 2}]})", "bloomStrength"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"ambientOcclusion": {"radius": 0}}]})", "cameras[0].ambientOcclusion.radius"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"ambientOcclusion": {"strength": 1.5}}]})", "cameras[0].ambientOcclusion.strength"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"environmentShadows": {"distance": 0}}]})", "cameras[0].environmentShadows.distance"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"environmentShadows": {"strength": -0.5}}]})", "cameras[0].environmentShadows.strength"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"autoExposure": {"minimum": 0}}]})", "cameras[0].autoExposure.minimum"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"autoExposure": {"minimum": 2, "maximum": 1}}]})", "cameras[0].autoExposure.maximum"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"autoExposure": {"darkenSeconds": -1}}]})", "cameras[0].autoExposure.darkenSeconds"},

@@ -678,6 +678,7 @@ namespace rasm::c
             .hostImageCopy = config.host_image_copy != 0,
             .bloom = config.bloom != 0,
             .ambientOcclusion = config.ambient_occlusion != 0,
+            .environmentShadows = config.environment_shadows != 0,
             .ui = config.ui != 0,
             .antiAliasing = static_cast<AntiAliasing>(config.anti_aliasing),
             .presentMode = static_cast<PresentMode>(config.present_mode),
@@ -740,6 +741,7 @@ namespace rasm::c
             .present_mode = asNumber(config.presentMode),
             .occlusion_min_draws = config.occlusionMinDraws,
             .ambient_occlusion = config.ambientOcclusion ? RASM_TRUE : RASM_FALSE,
+            .environment_shadows = config.environmentShadows ? RASM_TRUE : RASM_FALSE,
         };
     }
 
@@ -996,7 +998,8 @@ namespace rasm::c
     bool checkView(const rasm_view &view, const char *function)
     {
         return checkEnum(view.bloom, RASM_VIEW_TOGGLE_ON + 1, function, "view->bloom") && checkEnum(view.anti_aliasing, RASM_ANTI_ALIASING_DEFAULT + 1, function, "view->anti_aliasing") &&
-               checkEnum(view.ambient_occlusion, RASM_VIEW_TOGGLE_ON + 1, function, "view->ambient_occlusion");
+               checkEnum(view.ambient_occlusion, RASM_VIEW_TOGGLE_ON + 1, function, "view->ambient_occlusion") &&
+               checkEnum(view.environment_shadows, RASM_VIEW_TOGGLE_ON + 1, function, "view->environment_shadows");
     }
 
     InputEvent toCpp(const rasm_input_event &event)
@@ -1170,6 +1173,7 @@ namespace rasm::c
                 .output = {.rect = toCpp(view.rect), .target = toCpp(view.target), .window = toCpp(view.window)},
                 .bloom = static_cast<ViewToggle>(view.bloom),
                 .ambientOcclusion = static_cast<ViewToggle>(view.ambient_occlusion),
+                .environmentShadows = static_cast<ViewToggle>(view.environment_shadows),
                 .antiAliasing = static_cast<AntiAliasing>(view.anti_aliasing)};
     }
 
@@ -1183,7 +1187,8 @@ namespace rasm::c
                 .window = toC(view.output.window),
                 .bloom = asNumber(view.bloom),
                 .anti_aliasing = asNumber(view.antiAliasing),
-                .ambient_occlusion = asNumber(view.ambientOcclusion)};
+                .ambient_occlusion = asNumber(view.ambientOcclusion),
+                .environment_shadows = asNumber(view.environmentShadows)};
     }
 
     rasm_window_info toC(const Window &window)

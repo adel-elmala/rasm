@@ -111,6 +111,7 @@ target_sources(rasm_renderer PRIVATE
     "renderer/autoExposure.cpp"
     "renderer/bloom.cpp"
     "renderer/environmentBake.cpp"
+    "renderer/environmentShadow.cpp"
     "renderer/frameStats.cpp"
     "renderer/geometryPool.cpp"
     "renderer/gpuScene.cpp"
