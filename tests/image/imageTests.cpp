@@ -964,6 +964,42 @@ namespace
         return built && content.sun.isValid();
     }
 
+    // The sun straight above, so it sees every wall exactly from its edge, and walls whose normal map leans up, so they
+    // catch its light: the one under the roof is dark. The one in the open also has a lamp nearly above it and a lantern
+    // near the ground. Nothing stands between them, so it is lit down to the ground, and the ground up to it.
+    bool buildSoftCorners(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const rasm::TextureHandle leaning = engine.createTexture({.name = "leaning normal", .width = 1, .height = 1, .format = rasm::Format::R8G8B8A8_UNORM});
+        const std::array<uint8_t, 4> texel = {218, 128, 218, 255};
+        const bool filled = leaning.isValid() && engine.getRenderContext().fillTexture(leaning, texel.data());
+        addGround(engine, assets, content, 20.0f, glm::vec3(0.6f));
+        const rasm::MaterialHandle stone = createColorMaterial(engine, glm::vec3(0.75f, 0.7f, 0.65f), 0.7f);
+        const rasm::MaterialHandle wall = createColorMaterial(engine, glm::vec3(0.75f, 0.7f, 0.65f), 0.7f);
+        rasm::Material values = engine.getMaterial(wall);
+        values.textures[static_cast<uint32_t>(rasm::PbrSlot::NORMAL)] = leaning;
+        engine.updateMaterial(wall, values);
+        const glm::quat straight(1.0f, 0.0f, 0.0f, 0.0f);
+        addEntity(engine, content, "open wall", assets.cube, wall, rasm::Transform{glm::vec3(-2.0f, 1.0f, 0.0f), straight, glm::vec3(3.0f, 2.0f, 0.5f)});
+        addEntity(engine, content, "covered wall", assets.cube, wall, rasm::Transform{glm::vec3(2.0f, 1.0f, 0.0f), straight, glm::vec3(3.0f, 2.0f, 0.5f)});
+        addEntity(engine, content, "roof", assets.cube, stone, rasm::Transform{glm::vec3(2.0f, 2.4f, 0.5f), straight, glm::vec3(3.4f, 0.1f, 2.5f)});
+        content.sun = engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(1.0f), glm::vec3(0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 1.0f);
+        addLight(engine, content, content.sun);
+        content.sunSize = glm::radians(1.0f);
+        const glm::vec3 lampPosition(-2.0f, 8.0f, 1.5f);
+        content.local[0] = engine.createLight(rasm::LightType::SPOT, glm::vec3(0.3f, 0.5f, 1.0f), lampPosition, glm::normalize(glm::vec3(-2.0f, 0.0f, 0.4f) - lampPosition), 150.0f, 30.0f,
+                                              glm::radians(9.0f), glm::radians(12.0f));
+        content.local[1] = engine.createLight(rasm::LightType::POINT, glm::vec3(1.0f, 0.6f, 0.3f), glm::vec3(-3.2f, 0.3f, 3.2f), glm::vec3(0.0f), 12.0f, 4.2f);
+        content.localCount = 2;
+        addLight(engine, content, content.local[0]);
+        addLight(engine, content, content.local[1]);
+        content.localSizes[0] = 0.2f;
+        content.localSizes[1] = 0.1f;
+        content.eye = glm::vec3(0.0f, 2.6f, 7.0f);
+        content.center = glm::vec3(0.0f, 0.9f, 0.0f);
+        content.fovY = 50.0f;
+        return filled && content.sun.isValid();
+    }
+
     // local_shadows' scene, whose shapes are all flat, without a normal on any vertex: the same image.
     bool buildFlatNormals(rasm::Engine &engine, const Assets &assets, Content &content)
     {
@@ -2464,6 +2500,7 @@ namespace
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
         {.name = "soft_shadows",  .build = buildSoftShadows,   .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "soft_shadows_far", .build = buildSoftShadows, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "soft_shadows"},
+        {.name = "soft_corners",  .build = buildSoftCorners,   .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "soft_nowhere",  .build = buildSoftNowhere,   .threshold = 1, .fraction = 0.0, .sameAs = "local_shadows"},
         // Hard texel edges everywhere, which lavapipe softens (C26): 3.2 % of the pixels past 16 levels on an Apple M4, but
         // 0.13 % past 48, where one quad with a wrong wrap mode or a wrongly lit dome is 0.7 % or more.

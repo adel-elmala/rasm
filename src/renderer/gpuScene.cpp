@@ -2145,13 +2145,13 @@ namespace rasm
         const ExportViewFrame *exportFrame = exports ? getExportViewFrame(*exports, view.scene, view.camera, view.renderTarget) : nullptr;
         view.exported = exportFrame != nullptr;
         view.clipped = !view.depthOnly && registry.cameras[view.camera.index].clipPlanes.count > 0;
-        // A debug view shows no light, and a cut of the clip planes would not open the depth, so what they cut away would
-        // still hide light.
-        view.occluded = view.occlusionTargets.depth.isValid() && !view.clipped && debugView == DebugView::NONE;
+        // A debug view shows no light (an export is drawn without it), and a cut of the clip planes would not open the
+        // depth, so what they cut away would still hide light.
+        const bool lit = !view.depthOnly && !view.clipped && (debugView == DebugView::NONE || view.exported);
+        view.occluded = lit && view.occlusionTargets.depth.isValid();
         // An orthographic camera is at no distance from what it shows, and a cut is a drawing.
-        view.fogged = registry.scenes[view.scene.index].fog.enabled && !view.depthOnly && !view.clipped && debugView == DebugView::NONE &&
-                      registry.cameras[view.camera.index].projection.type != CameraProjection::Type::ORTHOGRAPHIC;
-        view.softShadows = !view.depthOnly && !view.clipped && debugView == DebugView::NONE && std::any_of(view.shadows, view.shadows + view.shadowCount, isSoftShadow);
+        view.fogged = lit && registry.scenes[view.scene.index].fog.enabled && registry.cameras[view.camera.index].projection.type != CameraProjection::Type::ORTHOGRAPHIC;
+        view.softShadows = lit && std::any_of(view.shadows, view.shadows + view.shadowCount, isSoftShadow);
         if (exportFrame != nullptr && exportFrame->idle)
             return;
         if (drawList.draws.empty() || (drawList.staleSlots & (1u << frame)) != 0)

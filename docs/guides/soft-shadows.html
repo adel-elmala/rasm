@@ -419,7 +419,7 @@ const rasm::SceneShadow shadows[] = {
   <tr><td>Turn per pixel</td><td>Interleaved gradient noise. With TAA the frame's jitter changes it, so the noise goes away after some frames. Without TAA a fine grain stays.</td></tr>
   <tr><td>Slopes</td><td>The depth under each point follows the surface's own normal, in a cube too: there a point may lie on the next face.</td></tr>
   <tr><td>Off</td><td>Soft shadows are a variant of the surface shaders (<code>RASM_SOFT_SHADOWS</code>). A view without them runs the same code as before. The first view with them compiles the variant in the background. A shader pack can leave it out (<samp>--without soft-shadows</samp>).</td></tr>
-  <tr><td>Cost</td><td>On an M4 Pro at 1920 × 1080, per frame: 0.5 ms more for the real sun in <code>06_shadows</code>, 0.8 ms for a sun of 4°, and 2.2 ms for the moon, the lamp and the lantern of <code>07_lights</code> together. A caster that fills the image with edges costs the most; a place in full light or full shadow stops after the search.</td></tr>
+  <tr><td>Cost</td><td>On an M4 Pro at 1920 × 1080, per frame: 0.5 ms more for the real sun in <code>06_shadows</code>, 0.7 ms for a sun of 4°, and 2.1 ms for the moon, the lamp and the lantern of <code>07_lights</code> together. A caster that fills the image with edges costs the most; a place in full light or full shadow stops after the search.</td></tr>
   <tr><td>Plain edges</td><td>A view with clip planes or with a debug view draws every shadow with the narrow edge.</td></tr>
 </table>
 </div>

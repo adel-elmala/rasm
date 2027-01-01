@@ -70,7 +70,8 @@ float4 getGatherWeights(float2 f)
 }
 
 // How much the surface's depth in the map changes per texel, so a tap is compared with the surface under it, not with
-// the lookup's own point. normal is the surface's.
+// the lookup's own point. Only where that is nearer the light: what is farther from it than the lookup hides nothing, as
+// the floor in front of a lit wall, which the wall's plane goes under. normal is the surface's.
 float2 getDepthSlope(float4x4 shadowMatrix, float3 ndc, float w, float3 normal, float2 size)
 {
     float3 t                = normalize(cross(normal, abs(normal.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)));
@@ -79,8 +80,9 @@ float2 getDepthSlope(float4x4 shadowMatrix, float3 ndc, float w, float3 normal, 
     float3 dT               = (clipT.xyz - ndc * clipT.w) / w;
     float3 dB               = (clipB.xyz - ndc * clipB.w) / w;
     float det               = dT.x * dB.y - dT.y * dB.x;
-    // Seen from its edge by the light, a surface has no slope that a tap could follow.
-    float least             = 0.05 * length(dT.xy) * length(dB.xy);
+    // Seen from its edge by the light, a surface has no slope that a tap could follow. One of the two may point at the
+    // light and have no length in the map, never both.
+    float least             = 0.05 * max(dot(dT.xy, dT.xy), dot(dB.xy, dB.xy));
     det                     = abs(det) < least ? (det < 0.0 ? -least : least) : det;
     float2 slope            = float2(dT.z * dB.y - dB.z * dT.y, dB.z * dT.x - dT.z * dB.x) / det;
     return slope * float2(2.0, -2.0) / size;
@@ -108,7 +110,7 @@ float sampleSoftShadowMap(BindlessRawTexture shadowMap, float4x4 shadowMatrix, f
         float2 offset       = direction * (radius * (float(i) + 0.25) / float(BLOCKER_TAPS));
         float2 corner       = clamp(floor(texel + offset) + 1.0, 1.0, size - 1.0);
         float4 occluder     = shadowMap.Gather(corner / size * tile.xy + tile.zw);
-        float4 blocks       = float4(occluder > ndc.z + dot(slope, corner - 0.5 - texel));
+        float4 blocks       = float4(occluder > ndc.z + max(dot(slope, corner - 0.5 - texel), 0.0));
         blockers           += dot(blocks, float4(1.0));
         depthSum           += dot(blocks, occluder);
         direction           = mul(GOLDEN_TURN, direction);
@@ -128,7 +130,7 @@ float sampleSoftShadowMap(BindlessRawTexture shadowMap, float4x4 shadowMatrix, f
         float2 base         = floor(texel + offset);
         float2 corner       = clamp(base + 1.0, 1.0, size - 1.0);
         float4 occluder     = shadowMap.Gather(corner / size * tile.xy + tile.zw);
-        lit                += dot(float4(ndc.z + dot(slope, offset) >= occluder), getGatherWeights(texel + offset - base));
+        lit                += dot(float4(ndc.z + max(dot(slope, offset), 0.0) >= occluder), getGatherWeights(texel + offset - base));
         direction           = mul(GOLDEN_TURN, direction);
     }
     return lit / float(FILTER_TAPS);
@@ -161,9 +163,11 @@ float sampleSoftShadowCube(BindlessCubeTexture shadowCube, float4x4 faceProjecti
         float share         = search ? (float(i) + 0.25) / float(BLOCKER_TAPS) : sqrt((float(i - BLOCKER_TAPS) + 0.5) / float(FILTER_TAPS));
         float2 tap          = (st + direction * (radius * share / size)) * 2.0 - 1.0;
         float3 r            = CUBE_FORWARD[face] + CUBE_S[face] * tap.x + CUBE_T[face] * tap.y;
-        // The tap may lie on the next face. The surface's plane is at r times this.
+        // The tap may lie on the next face. The surface's plane is at r times along (behind the light: nowhere), and only
+        // what is nearer the light than the lookup can hide it, as in getDepthSlope.
         float facing        = dot(normal, r);
-        r                  *= clamp(plane / (abs(facing) < 1e-4 ? -1e-4 : facing), 0.5 * depth, 2.0 * depth);
+        float along         = plane / (abs(facing) < 1e-4 ? -1e-4 : facing);
+        r                  *= along > 0.0 ? clamp(along, 0.5 * depth, depth) : depth;
         uint tapFace        = getCubeFace(r);
         float tapDepth      = dot(r, CUBE_FORWARD[tapFace]);
         float tapZ          = getCubeDepth(faceProjection, tapDepth);
