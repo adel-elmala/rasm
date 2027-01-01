@@ -50,7 +50,7 @@ namespace rasm
             }
         }
 
-        addExposurePass(graph, source, camera);
+        addExposurePass(graph, source, bloom, camera);
         graph.addPass(
             "Tone Map",
             [source, bloom, target, window = output.window](PassBuilder &builder)

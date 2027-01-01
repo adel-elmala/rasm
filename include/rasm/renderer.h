@@ -293,8 +293,8 @@ namespace rasm
         void                        setCameraProjection(CameraHandle camera, CameraProjection projection);
         void                        setCameraController(CameraHandle camera, CameraController controller);
         void                        setCameraExposure(CameraHandle camera, float exposure);
-        // Finds the exposure from the image, in every view of the camera that is tone mapped. The limits are above 0, the
-        // times from 0 up. resetCameraHistory makes it take the next measurement at once.
+        // Finds the exposure from the image of the camera's first tone-mapped view, for all its views. The limits are above
+        // 0, the times from 0 up. resetCameraHistory makes it take the next measurement at once.
         void                        setCameraAutoExposure(CameraHandle camera, const AutoExposure& settings);
         // The share of bloom in the tone-mapped image, 0 to 1: at 0 the bloom passes dispatch nothing.
         void                        setCameraBloomStrength(CameraHandle camera, float strength);
@@ -307,7 +307,8 @@ namespace rasm
         // Cuts every shaded view of the camera, and its picks, by up to MAX_CLIP_PLANES planes (rasm/clipPlanes.h);
         // ClipPlanes{} cuts nothing. Shadows stay whole. Returns false, and keeps the planes it had, for an invalid camera or plane.
         bool                        setCameraClipPlanes(CameraHandle camera, const ClipPlanes& clip);
-        // The camera's next frame starts TAA over, without the frames before: call it on a camera cut.
+        // The camera's next frame starts TAA over, without the frames before, and auto exposure takes the next measurement
+        // at once: call it on a camera cut.
         void                        resetCameraHistory(CameraHandle camera);
         // Polls unless pollEvents ran, then moves the camera with its controller unless it is NONE or invalid. Returns
         // false when the frame must be skipped (minimized, swapchain out of date); then do not record anything or call endFrame.
@@ -614,9 +615,10 @@ namespace rasm
         void                        drawSky(uint32_t view);
         void                        drawGrid(uint32_t view);
         PipelineHandle              getToneMapPipeline(Format format, DebugView shown);
-        void                        addExposurePass(RenderGraph& graph, const RenderTargetHandle& source, CameraHandle camera);
+        void                        addExposurePass(RenderGraph& graph, const RenderTargetHandle& source, const RenderTargetHandle& bloom, CameraHandle camera);
         void                        recordExposure(const RenderTargetHandle& source, CameraHandle camera);
         void                        readExposures(uint32_t slot);
+        void                        finishExposureSubmit(bool submitted);
         void                        destroyExposureMeter(uint64_t cameraIndex);
         RenderTargetHandle          addTaaPass(RenderGraph& graph, const RenderTargetHandle& source, CameraHandle camera, RenderTargetHandle history, std::shared_ptr<TaaState> state);
         bool                        bloomPipelinesReady() const;

@@ -2510,8 +2510,8 @@ RASM_C_API rasm_result      RASM_CALL rasm_set_camera_ambient_occlusion(rasm_ren
 RASM_C_API rasm_result      RASM_CALL rasm_get_camera_ambient_occlusion(rasm_renderer* renderer, rasm_camera camera, rasm_ambient_occlusion* occlusion);
 RASM_C_API rasm_result      RASM_CALL rasm_render_graph_add_occluded_scene_passes(rasm_render_graph* graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow* shadows, uint32_t shadow_count, const rasm_render_target* sampled, uint32_t sampled_count);
 
-/* Auto exposure (both libraries): the camera finds its exposure from the image, in every view of it that is tone mapped,
- * and follows over time. rasm_set_camera_exposure still counts, on top of what it finds, and
+/* Auto exposure (both libraries): the camera finds its exposure from the image of its first tone-mapped view, for all its
+ * views, and follows over time. rasm_set_camera_exposure still counts, on top of what it finds, and
  * rasm_get_camera_shown_exposure gives both together. rasm_set_camera_auto_exposure refuses a minimum that is not above
  * 0, a maximum below it and a negative time, and the camera keeps what it had. rasm_reset_camera_history makes it take
  * the next measurement at once. */

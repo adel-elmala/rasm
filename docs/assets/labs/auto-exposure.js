@@ -127,11 +127,11 @@
             meanOut.set(mean.toPrecision(2));
             factorOut.set(`× ${metered.toPrecision(2)}  (${formatStops(Math.log2(metered))})`);
             subjectOut.set(`${Math.round(shown)}`, good || (place.value === "snow" && shown > 170) ? "ok" : "bad");
-            if (place.value === "room") note.set(good ? "The window is a tenth of the image and far brighter than the rest. In stops it counts no more than its area." : "The bright window pulls the mean up, and the room goes dark.", good ? "ok" : "bad");
+            if (place.value === "room") note.set(own.value !== 0 ? "Set the camera's own exposure back to 0: the meter should find the room by itself." : way.value === "mean" ? "The bright window pulls the mean up, and the room goes dark." : good ? "The window is a small part of the image, but far brighter than the rest. In stops it counts no more than its area." : "The limit holds the factor back, and the room stays dark.", own.value === 0 && good ? "ok" : "bad");
             else if (place.value === "night") note.set(shown > 100 ? "The road looks like a cloudy day. A meter does not know that it is night: the limit does." : "It still looks like night.", shown > 100 ? "bad" : "ok");
             else if (place.value === "snow") note.set(shown > 210 ? "White snow: you told the camera something it cannot measure." : "Gray snow. A meter thinks that every place is middle gray.", shown > 210 ? "ok" : "bad");
             else note.set(shown > 190 ? "Most of the image is black, so the meter asks for all the light it can get." : "The statue is as bright as it should be.", shown > 190 ? "bad" : "ok");
-            taskRoom.reach(place.value === "room" && good);
+            taskRoom.reach(place.value === "room" && own.value === 0 && good);
             taskSnow.reach(place.value === "snow" && shown > 210);
             taskStatue.reach(place.value === "statue" && shown >= 90 && shown <= 190);
         });

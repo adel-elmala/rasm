@@ -977,6 +977,7 @@ namespace rasm
         finishReadbackSubmit(presenting);
         finishPickSubmit(presenting);
         finishExportSubmit(presenting);
+        finishExposureSubmit(presenting);
         finishEnvironmentBakes();
         for (uint32_t i = 0; i < MAX_WINDOWS && presenting; ++i)
         {

@@ -32,6 +32,7 @@ namespace rasm
         bool            measured[MAX_FRAMES_IN_FLIGHT]      = {};       // the slot's frame ran the pass
         uint32_t        resets[MAX_FRAMES_IN_FLIGHT]        = {};       // Camera::historyResets in that frame
         uint32_t        seenResets                          = 0;
+        float           elapsed                             = 0.0f;     // seconds since the last measurement was read
         bool            started                             = false;    // a measurement has arrived since auto exposure went on
     };
 

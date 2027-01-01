@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace rasm
 {
@@ -85,7 +86,7 @@ namespace rasm
     // Before the tone map, in every graph with one: it measures the image the tone map is about to show. The frame leaves
     // it out while the camera's auto exposure is off, and where the image does not hold light (a debug view). A camera in
     // several views is measured in the first.
-    void Renderer::addExposurePass(RenderGraph &graph, const RenderTargetHandle &source, CameraHandle camera)
+    void Renderer::addExposurePass(RenderGraph &graph, const RenderTargetHandle &source, const RenderTargetHandle &bloom, CameraHandle camera)
     {
         std::vector<ExposureMeter> &meters = exposureMeters->cameras;
         if (meters.size() <= camera.index)
@@ -108,6 +109,9 @@ namespace rasm
             [&](PassBuilder &builder)
             {
                 builder.read(source);
+                // Only for the order: the bloom's passes share a GPU timer, which a pass between them would split.
+                if (bloom.isValid())
+                    builder.read(bloom);
                 builder.write(meter.tiles);
             },
             [this, source, camera](RenderContext &)
@@ -151,19 +155,29 @@ namespace rasm
         for (uint32_t i = 0; i < exposureMeters->cameras.size(); ++i)
         {
             ExposureMeter &meter = exposureMeters->cameras[i];
+            // Frames of other graphs measure other cameras, and their time counts too.
+            meter.elapsed += deltaTime;
             if (!meter.measured[slot])
                 continue;
             meter.measured[slot] = false;
+            const float elapsed = std::exchange(meter.elapsed, 0.0f);
             Camera &camera = registry.cameras[i];
             values.resize(METER_TILES);
             if (!camera.autoExposure.enabled || !ctx.readBuffer(meter.read[slot], values.data(), values.size() * sizeof(float)))
                 continue;
             const float metered = getMeteredExposure(values.data(), METER_TILES, camera.autoExposure);
             const bool cut = !meter.started || meter.resets[slot] != meter.seenResets;
-            camera.meteredExposure = cut ? metered : adaptExposure(camera.meteredExposure, metered, camera.autoExposure, deltaTime);
+            camera.meteredExposure = cut ? metered : adaptExposure(camera.meteredExposure, metered, camera.autoExposure, elapsed);
             meter.started = true;
             meter.seenResets = meter.resets[slot];
         }
+    }
+
+    // A dropped frame measured nothing: its slot's buffer holds an older image, or none.
+    void Renderer::finishExposureSubmit(bool submitted)
+    {
+        for (size_t i = 0; i < exposureMeters->cameras.size() && !submitted; ++i)
+            exposureMeters->cameras[i].measured[frameCount] = false;
     }
 
     void Renderer::destroyExposureMeter(uint64_t cameraIndex)

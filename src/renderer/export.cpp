@@ -522,6 +522,9 @@ namespace rasm
                 job->survey = weighted || !drawList.labelEntities.empty();
                 const uint64_t tiles = getTileCount(job->layout);
                 job->framesTotal = tiles * job->desc.samples + (job->survey ? tiles + MAX_FRAMES_IN_FLIGHT : 0);
+                // One exposure for all tiles: what auto exposure has found by now, with the scene loaded.
+                if (isLive(job->view.camera))
+                    registry.cameras[job->camera.index].meteredExposure = registry.cameras[job->view.camera.index].meteredExposure;
                 job->phase = job->survey ? ExportPhase::SURVEY : ExportPhase::TILES;
                 job->phaseFrames = 0;
                 job->tile = 0;
