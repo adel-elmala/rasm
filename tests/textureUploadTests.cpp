@@ -28,6 +28,18 @@ namespace
         return std::sqrt(x * x + y * y + z * z);
     }
 
+    // The share of a level's texels whose alpha reaches the cutoff.
+    float getCoverage(const TextureRaw &raw, uint32_t level, float cutoff)
+    {
+        uint64_t first = 0;
+        for (uint32_t i = 0; i < level; ++i)
+            first += raw.levelSizes[i];
+        uint32_t covered = 0;
+        for (uint64_t i = 0; i < raw.levelSizes[level]; i += 4)
+            covered += static_cast<float>(raw.levels[first + i + 3]) >= cutoff * 255.0f ? 1 : 0;
+        return static_cast<float>(covered) * 4.0f / static_cast<float>(raw.levelSizes[level]);
+    }
+
     // Two texels pointing along +x and two along +z: their mean points halfway between, at length 0.71.
     std::vector<unsigned char> makeNormalChecker()
     {
@@ -83,6 +95,59 @@ TEST_CASE("normal map mips are made unit length again")
     CHECK(mip[3] == 255);
     // Level 0 is the file's.
     CHECK(std::equal(pixels.begin(), pixels.end(), normals.levels.begin()));
+}
+
+TEST_CASE("a cut-out's mips keep its coverage")
+{
+    // Leaves of 4 x 4 texels on a third of the image: in the mean with the clear texels around them they fall under the cutoff.
+    std::mt19937 random(7);
+    std::vector<unsigned char> pixels(128 * 128 * 4, 90);
+    for (uint32_t y = 0; y < 128; y += 4)
+    {
+        for (uint32_t x = 0; x < 128; x += 4)
+        {
+            const unsigned char alpha = random() % 3 == 0 ? 255 : 0;
+            for (uint32_t i = 0; i < 16; ++i)
+                pixels[((y + i / 4) * 128 + x + i % 4) * 4 + 3] = alpha;
+        }
+    }
+    TextureRaw plain;
+    TextureRaw kept;
+    REQUIRE(rhi::buildTextureLevels(pixels.data(), 128, 128, Format::R8G8B8A8_SRGB, false, 8, plain));
+    REQUIRE(rhi::buildTextureLevels(pixels.data(), 128, 128, Format::R8G8B8A8_SRGB, false, 8, kept, 0.5f));
+
+    const float whole = getCoverage(kept, 0, 0.5f);
+    CHECK(whole == doctest::Approx(0.33f).epsilon(0.15));
+    CHECK(std::equal(pixels.begin(), pixels.end(), kept.levels.begin()));
+    for (uint32_t level = 1; level < 6; ++level)
+        CHECK(std::abs(getCoverage(kept, level, 0.5f) - whole) < 0.1f);
+    CHECK(getCoverage(plain, 4, 0.5f) < 0.1f);
+    // Only alpha changes.
+    for (size_t i = 0; i < kept.levels.size(); ++i)
+    {
+        if (i % 4 != 3 && kept.levels[i] != plain.levels[i])
+            FAIL("color " << i << " changed");
+    }
+
+    // An image with no holes has nothing to keep.
+    std::fill(pixels.begin(), pixels.end(), static_cast<unsigned char>(200));
+    REQUIRE(rhi::buildTextureLevels(pixels.data(), 128, 128, Format::R8G8B8A8_SRGB, false, 8, kept, 0.5f));
+    CHECK(kept.levels[kept.levels.size() - 1] == 200);
+}
+
+TEST_CASE("an image is cut out where its MASK materials say")
+{
+    const GLTFRaw raw = importMeshText(R"({"asset":{"version":"2.0"},"images":[{"uri":"a.png"},{"uri":"b.png"},{"uri":"c.png"}],
+        "textures":[{"source":0},{"source":1},{"source":2}],"materials":[
+        {"alphaMode":"MASK","alphaCutoff":0.3,"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,0.5]}},
+        {"alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":1}}},
+        {"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorTexture":{"index":1}}},
+        {"pbrMetallicRoughness":{"baseColorTexture":{"index":2}}}]})",
+                                       ".gltf");
+    REQUIRE(raw.model);
+    CHECK(getImageCutoff(*raw.model, 0) == doctest::Approx(0.6f));
+    CHECK(getImageCutoff(*raw.model, 1) == 0.0f);
+    CHECK(getImageCutoff(*raw.model, 2) == 0.0f);
 }
 
 TEST_CASE("a glTF's PNG images get their mips on import, renormalized in a normal slot")

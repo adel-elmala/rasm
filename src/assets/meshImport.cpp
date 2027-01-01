@@ -535,7 +535,7 @@ namespace rasm
                     const bool wide = format == Format::R16G16B16A16_UNORM;
                     const bool firstOfKind = std::none_of(work.targets.begin(), work.targets.end(), [wide](const GltfImageTarget &target)
                                                           { return (target.format == Format::R16G16B16A16_UNORM) == wide; });
-                    work.targets.push_back({.format = format, .normals = uses[i].slot == KtxSlot::NORMAL, .levels = levels});
+                    work.targets.push_back({.format = format, .normals = uses[i].slot == KtxSlot::NORMAL, .alphaCutoff = uses[i].slot == KtxSlot::COLOR ? getImageCutoff(model, source) : 0.0f, .levels = levels});
                     work.bytes += getLevelBytes(format, w, h, rhi::getFullMipCount(w, h)) + (firstOfKind ? rhi::getTextureLevelSize(format, w, h) : 0);
                     raw.imageLevels[key] = std::move(levels);
                 }
@@ -737,7 +737,7 @@ namespace rasm
             }
             const auto w = static_cast<uint32_t>(width);
             const auto h = static_cast<uint32_t>(height);
-            if (!rhi::buildTextureLevels(pixels, w, h, target.format, target.normals, rhi::getFullMipCount(w, h), *target.levels))
+            if (!rhi::buildTextureLevels(pixels, w, h, target.format, target.normals, rhi::getFullMipCount(w, h), *target.levels, target.alphaCutoff))
             {
                 spdlog::error("Failed to make the mips of glTF image '{}'.", work.name);
                 *target.levels = {};
@@ -799,6 +799,26 @@ namespace rasm
     uint64_t getImageLevelsKey(int image, KtxSlot slot)
     {
         return getKtxSlotKey(image, slot == KtxSlot::OCCLUSION ? KtxSlot::DATA : slot);
+    }
+
+    // Of two materials with other cutoffs, the first counts.
+    float getImageCutoff(const tinygltf::Model &model, int image)
+    {
+        float cutoff = 0.0f;
+        for (const tinygltf::Material &material : model.materials)
+        {
+            const int texture = material.pbrMetallicRoughness.baseColorTexture.index;
+            if (texture < 0 || texture >= static_cast<int>(model.textures.size()) || model.textures[texture].source != image)
+                continue;
+            if (material.alphaMode == "BLEND")
+                return 0.0f;
+            // The material's own alpha is multiplied in before the test.
+            const std::vector<double> &factor = material.pbrMetallicRoughness.baseColorFactor;
+            const double alpha = factor.size() == 4 ? factor[3] : 1.0;
+            if (material.alphaMode == "MASK" && cutoff == 0.0f && alpha > 0.0)
+                cutoff = static_cast<float>(material.alphaCutoff / alpha);
+        }
+        return cutoff;
     }
 
     int getBasisuSource(const tinygltf::Model &model, int textureIndex)

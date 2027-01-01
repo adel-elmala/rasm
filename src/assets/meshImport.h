@@ -25,6 +25,7 @@ namespace rasm
     {
         Format                          format      = Format::UNKNOWN;
         bool                            normals     = false;    // a normal map's levels are renormalized
+        float                           alphaCutoff = 0.0f;     // getImageCutoff
         std::shared_ptr<TextureRaw>     levels;                 // also in GLTFRaw::ktxImages or imageLevels; empty when it failed
     };
 
@@ -53,5 +54,8 @@ namespace rasm
     uint64_t    getKtxSlotKey(int image, KtxSlot slot);
     uint64_t    getKtxImageKey(int image, Format format);
     uint64_t    getImageLevelsKey(int image, KtxSlot slot);
+    // The alpha at which the MASK materials with this image as their base color cut it out, for buildTextureLevels. 0: none
+    // does, or a BLEND material also reads its alpha.
+    float       getImageCutoff(const tinygltf::Model& model, int image);
 }
 // clang-format on

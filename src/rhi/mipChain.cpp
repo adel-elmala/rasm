@@ -101,6 +101,81 @@ namespace rasm::rhi
             }
             return true;
         }
+
+        // How many of a level's samples have which alpha, in bins of a quarter of an 8-bit step. The samples are bilinear,
+        // as the GPU's, and 4 a texel along each side: the smallest levels have too few texels to count.
+        constexpr uint32_t ALPHA_BINS = 255 * 4 + 1;
+        constexpr uint32_t MAX_ALPHA_SAMPLES = 1024; // along each side
+
+        std::vector<uint32_t> countAlpha(const unsigned char *rgba, uint32_t width, uint32_t height)
+        {
+            std::vector<uint32_t> counts(ALPHA_BINS);
+            const uint32_t columns = std::min(width * 4, MAX_ALPHA_SAMPLES);
+            const uint32_t rows = std::min(height * 4, MAX_ALPHA_SAMPLES);
+            for (uint32_t row = 0; row < rows; ++row)
+            {
+                const float y = std::clamp((static_cast<float>(row) + 0.5f) * static_cast<float>(height) / static_cast<float>(rows) - 0.5f, 0.0f, static_cast<float>(height - 1));
+                const auto top = static_cast<uint32_t>(y);
+                const unsigned char *upper = rgba + static_cast<uint64_t>(top) * width * 4;
+                const unsigned char *lower = rgba + static_cast<uint64_t>(std::min(top + 1, height - 1)) * width * 4;
+                const float down = y - static_cast<float>(top);
+                for (uint32_t column = 0; column < columns; ++column)
+                {
+                    const float x = std::clamp((static_cast<float>(column) + 0.5f) * static_cast<float>(width) / static_cast<float>(columns) - 0.5f, 0.0f, static_cast<float>(width - 1));
+                    const auto left = static_cast<uint32_t>(x);
+                    const uint32_t right = std::min(left + 1, width - 1);
+                    const float across = x - static_cast<float>(left);
+                    const float a = static_cast<float>(upper[left * 4 + 3]) * (1.0f - across) + static_cast<float>(upper[right * 4 + 3]) * across;
+                    const float b = static_cast<float>(lower[left * 4 + 3]) * (1.0f - across) + static_cast<float>(lower[right * 4 + 3]) * across;
+                    ++counts[static_cast<uint32_t>((a * (1.0f - down) + b * down) * 4.0f)];
+                }
+            }
+            return counts;
+        }
+
+        // Coverage-preserving mips (Castano 2010): the mean of a leaf and the clear texels around it falls under the
+        // cutoff, so a tree would lose its leaves with the distance. The alpha that as many samples reach as level 0 has
+        // at the cutoff becomes the cutoff. levels[0] stays as it is.
+        void keepCoverage(unsigned char *level, uint32_t width, uint32_t height, uint32_t levelCount, float alphaCutoff)
+        {
+            const auto cutoffBin = static_cast<uint32_t>(std::ceil(alphaCutoff * 255.0f * 4.0f));
+            float share = 0.0f;
+            for (uint32_t i = 0; i < levelCount; ++i)
+            {
+                const uint64_t texels = static_cast<uint64_t>(width) * height;
+                const std::vector<uint32_t> counts = countAlpha(level, width, height);
+                uint64_t total = 0;
+                for (uint32_t count : counts)
+                    total += count;
+                if (i == 0)
+                {
+                    uint64_t covered = 0;
+                    for (uint32_t bin = cutoffBin; bin < ALPHA_BINS; ++bin)
+                        covered += counts[bin];
+                    share = static_cast<float>(covered) / static_cast<float>(total);
+                    if (covered == 0 || covered == total)
+                        return;
+                }
+                else
+                {
+                    // From the highest alpha down, as long as one more bin comes nearer to the share.
+                    const float wanted = share * static_cast<float>(total);
+                    uint32_t bin = ALPHA_BINS;
+                    float covered = 0.0f;
+                    while (bin > 1 && std::abs(covered + static_cast<float>(counts[bin - 1]) - wanted) <= std::abs(covered - wanted))
+                        covered += static_cast<float>(counts[--bin]);
+                    const float scale = static_cast<float>(cutoffBin) / static_cast<float>(bin);
+                    for (uint64_t texel = 0; texel < texels; ++texel)
+                    {
+                        unsigned char &alpha = level[texel * 4 + 3];
+                        alpha = static_cast<unsigned char>(std::min(static_cast<float>(alpha) * scale + 0.5f, 255.0f));
+                    }
+                }
+                level += texels * 4;
+                width = std::max(1u, width / 2);
+                height = std::max(1u, height / 2);
+            }
+        }
     }
 
     uint32_t getFullMipCount(uint32_t width, uint32_t height)
@@ -121,7 +196,7 @@ namespace rasm::rhi
 
     // The whole chain in one block, level 0 first, as fillTexture takes it: a worker makes it, so the main thread only
     // copies (P2).
-    bool buildTextureLevels(const void *pixels, uint32_t width, uint32_t height, Format format, bool normals, uint32_t levelCount, TextureRaw &raw)
+    bool buildTextureLevels(const void *pixels, uint32_t width, uint32_t height, Format format, bool normals, uint32_t levelCount, TextureRaw &raw, float alphaCutoff)
     {
         ZoneScoped;
 
@@ -135,6 +210,8 @@ namespace rasm::rhi
             raw = {};
             return false;
         }
+        if (alphaCutoff > 0.0f && alphaCutoff <= 1.0f && format != Format::R16G16B16A16_UNORM)
+            keepCoverage(raw.levels.data(), width, height, levelCount, alphaCutoff);
         raw.levelSizes.resize(levelCount);
         for (uint32_t level = 0; level < levelCount; ++level)
             raw.levelSizes[level] = levels[level].size;
