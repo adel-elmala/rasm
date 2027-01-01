@@ -1768,15 +1768,14 @@ namespace rasm
                     drawViewGlyphs(view);
                     drawPointResolve(view);
                     drawSky(view);
-                    drawWeighted(view);
                 }
             });
         // See-through draws go over everything the draw passes and the sky left, so a shaded view ends with them. The
         // pass is there even while the scene has no blend run, since the graph is fixed and the scene is not. The
         // culling view's ghosts come last, and read the visibility the late pass left. Before it, the labels' anchors
-        // are tested against the depth the draw passes left, so each label shows or hides whole. The weighted draws went
-        // into the view's weighted target at the end of its last draw pass (drawWeighted); after the grid, their composite
-        // and the additive draws go under the sorted ones, so labels and other ordered layers stay on top.
+        // are tested against the depth the draw passes left, so each label shows or hides whole. The weighted draws go
+        // into the view's weighted target just before the pass's rendering begins (drawWeighted); after the grid, their
+        // composite and the additive draws go under the sorted ones, so labels and other ordered layers stay on top.
         auto addTransparentPass = [&]()
         {
             if (depthOnly)
@@ -1819,7 +1818,6 @@ namespace rasm
                 [this, view](RenderContext &)
                 {
                     drawGrid(view);
-                    drawWeightedParticles(view);
                     drawWeightedComposite(view);
                     drawAdditive(view);
                     drawParticles(view, ParticleBlend::ADDITIVE);
@@ -1827,8 +1825,8 @@ namespace rasm
                     drawParticles(view, ParticleBlend::SORTED);
                     drawCullingGhosts(view);
                 });
-            // drawWeightedParticles ends the pass's rendering and begins it again, loading the depth (B43).
-            graph.passes.back().restartsRendering = true;
+            graph.passes.back().beforeRendering = [this, view](RenderContext &)
+            { drawWeighted(view); };
             graph.passes.back().isNeeded = [this, view]()
             { return drawsTransparent(gpuScene->views[view]); };
         };
@@ -1882,7 +1880,6 @@ namespace rasm
                 drawViewGlyphs(view);
                 drawPointResolve(view);
                 drawSky(view);
-                drawWeighted(view);
             });
         graph.passes.back().isNeeded = isLate;
         addTransparentPass();

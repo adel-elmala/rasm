@@ -38,6 +38,7 @@ namespace rasm
         RenderTargetHandle                  outputRenderTarget;
         uint32_t                            outputFace          = 0;    // of a cube target
         std::function<void(RenderContext&)> execute;
+        std::function<void(RenderContext&)> beforeRendering;            // records after the pass's barriers, before its rendering begins: a render pass of the renderer's own (Transparent's weighted draws)
         std::function<bool()>               isNeeded;                   // asked when its turn comes: false leaves the pass out of this frame, its attachments and barriers too; empty: always needed
         std::string                         timerName;                  // compute passes next to each other with one name share a GPU timer
         AttachmentOps                       attachmentOps;
@@ -47,7 +48,6 @@ namespace rasm
         WindowHandle                        window;                     // the swapchain's window: the main one when the graph has a renderer
         bool                                encodedSwapchain    = false;    // draws the swapchain through its UNORM view (AttachmentOps::encodedColor): the UI pass
         bool                                clearsOutput        = false;    // clears its output face whatever drew it before in the frame: a shadow view's first pass, on maps other views draw too
-        bool                                restartsRendering   = false;    // the renderer ends and begins its rendering inside it (the weighted particles of Transparent), so its depth is stored
         std::vector<TextureHandle>          readTextures;                   // tier B: the textures it reads this frame, which it binds as a group (RenderContext::setPassTextures)
 
         // For Sorting
@@ -138,6 +138,7 @@ namespace rasm
         bool                placeTransients();
         bool                transientLifetimes(const std::vector<uint32_t>& order);
         void                assignAttachmentOps(const std::vector<uint32_t>& order);
+        bool                isDepthUsed(uint32_t position) const;
         TextureHandle       createTexture(const TextureDesc& desc);
         BufferHandle        createBuffer(const BufferDesc& desc);
         void                read(uint32_t passIdx, TextureHandle h);

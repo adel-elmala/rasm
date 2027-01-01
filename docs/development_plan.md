@@ -205,7 +205,7 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
   - [x] Fog, by distance and height. (done 2027-01-01)
 - [x] Soft shadows whose blur grows with the distance to the caster. (done 2027-01-01)
 - [x] Coverage-preserving mips for cut-out materials (`D25`), and a TAA jitter that stays in its own graph (`D27`). (done 2027-01-01)
-- [ ] Passes that cost nothing when empty, for tiled GPUs such as the Mac's (`P13`, `P36`).
+- [x] Passes that cost nothing when empty, for tiled GPUs such as the Mac's (`P13`, `P36`). (done 2027-01-01)
 - [x] Animation a game needs: root turns (`D64`), empty socket nodes kept at import (`D66`). (done 2027-01-01)
 - [ ] A small playable game as an example:
   - [ ] A character, a level and a camera.

@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The mips of a cut-out texture keep how much of it shows, so leaves and fences no longer get thin at a distance (`D25`). Models must be cooked again for it.
 - Shadow maps are drawn without occlusion culling, which cost more than it saved in every scene measured. With `occlusionMinDraws`, a frame of Sponza takes 40 % less GPU time than in 0.3.0, one of FlightHelmet 60 % less, and one of 1,000 separate objects about 40 % less.
 - A directional light's shadow is drawn faster: a cascade's map takes only the objects whose shadow can reach the part of the view it serves. The picture does not change. The Bistro street takes 26 % less GPU time a frame.
+- Weighted see-through surfaces, glyphs and particles are drawn in one pass of their own, and a frame whose depth nothing reads does not store it. On a Mac, a frame full of smoke takes up to 2.5 % less GPU time (`P36`, `P13`). `RenderGraph::Pass::beforeRendering` takes the place of `restartsRendering`.
 - Shadow maps read less of each vertex: the Bistro street takes another 4 % less.
 - Opaque objects with plain materials (PBR, one UV set, no texture transform) are drawn by a shader without the code for the rest: 5 to 15 % less GPU time a frame in the scenes measured. It is chosen by itself, and the picture does not change.
 - A point cloud in an octree is drawn faster: its coarse nodes take the compute path too. All 10.65 million points of the Autzen scan take 3.6 ms a frame in place of 6.0 (Metal, M4 Pro). The picture does not change.
@@ -32,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- On Metal, every GPU time of a frame read 0 when one of its timers had nothing to measure, as in `38_particles`.
 - The simplified meshes that are drawn at a distance keep a surface's shading: folds in cloth and curved wood no longer turn smooth or blotchy close to the camera (`B65`). Models cooked with an earlier version must be cooked again.
 - With `EngineConfig::occlusionCulling` off, each view logged a wrong error about its depth (`B62`).
 - In Safari, picking found nothing and could drop the frame that asked: clicking a point in the viewer, and zooming toward the pointer, now work there as in Chrome (`B64`).

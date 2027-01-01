@@ -108,6 +108,8 @@ namespace
         const std::vector<uint32_t> &order() const { return executionOrder; }
         const rasm::Pass &pass(uint32_t passIdx) const { return passes[passIdx]; }
         bool isCompiled() const { return compiled; }
+        using RenderGraph::isDepthUsed;
+        void setNeeded(std::function<bool()> isNeeded) { passes.back().isNeeded = std::move(isNeeded); }
         bool hasFailed() const { return compileFailed; }
     };
 
@@ -734,6 +736,40 @@ TEST_CASE("the first pass that draws a target clears it, and each later one load
     CHECK(present.loadColor);
     CHECK_FALSE(present.loadDepth);
     CHECK_FALSE(present.storeDepth);
+}
+
+TEST_CASE("a pass stores its depth only in a frame that reads it")
+{
+    const rasm::RenderTargetHandle scene{1, 1};
+    bool culls = false;
+    bool blends = false;
+    TestGraph graph;
+    const auto draw = [&](rasm::PassBuilder &builder)
+    { builder.write(scene); };
+    graph.addPass("opaque", draw, [](rasm::RenderContext &) {});
+    graph.addComputePass(
+        "hi-z",
+        [&](rasm::PassBuilder &builder)
+        {
+            builder.readDepth(scene);
+            builder.write(rasm::BufferHandle{1, 1});
+        },
+        [](rasm::RenderContext &) {});
+    graph.setNeeded([&]()
+                    { return culls; });
+    graph.addPass("transparent", draw, [](rasm::RenderContext &) {});
+    graph.setNeeded([&]()
+                    { return blends; });
+    graph.compile();
+    REQUIRE(graph.isCompiled());
+    CHECK(graph.pass(0).attachmentOps.storeDepth);
+    CHECK_FALSE(graph.isDepthUsed(0));
+    culls = true;
+    CHECK(graph.isDepthUsed(0));
+    culls = false;
+    blends = true;
+    CHECK(graph.isDepthUsed(0));
+    CHECK_FALSE(graph.isDepthUsed(2));
 }
 
 TEST_CASE("each face of a cube target clears in its first pass, and only the cube's first pass may drop the other faces")
