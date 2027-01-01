@@ -43,7 +43,7 @@ jobs:
   #   web               the web preset: the renderer without Vulkan and examples 21, 24, 28 and 40 as pages, once per way to wait (JSPI and
   #                     Asyncify). It only builds.
   #   web-chrome        the pages in headless Chrome on lavapipe, against the frames the linux job's native programs drew.
-  # The image test jobs build only rasm_image_tests (and the DXIL pack). Every Windows job configures with the same
+  # The image test jobs build only rasm_image_tests (the D3D12 ones also the DXIL pack, and the first of them the example game). Every Windows job configures with the same
   # options, so they compile the same objects: the release jobs share windows-release's ccache, saved on main.
   build:
     name: ${{ matrix.name }}
@@ -209,7 +209,7 @@ jobs:
           key: dxil-pack-${{ steps.compilers.outputs.stamp }}-${{ hashFiles('CMakeLists.txt', 'shaders/**', 'src/renderer/shaderCompiler.cpp', 'src/renderer/slangCompiler.cpp') }}
           restore-keys: dxil-pack-${{ steps.compilers.outputs.stamp }}-
 
-      # The d3d12-warp jobs build only the image tests and example 34's DXIL shader pack (RASM_EXAMPLE_DXIL_PACK): every
+      # The d3d12-warp jobs build the image tests, for the first one the example game, and example 34's DXIL shader pack (RASM_EXAMPLE_DXIL_PACK): every
       # shader of the warm-up list compiled to DXIL, shader model 6.6, by the DXC that RASM_D3D12 puts beside rasm-cook,
       # with its structs checked against the C++ ones (development plan, phase 6), in a rasm-cook process per hardware
       # thread. The D3D12 image tests read their shaders from it. The webgpu jobs build only the image tests.

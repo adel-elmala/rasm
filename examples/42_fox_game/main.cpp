@@ -414,5 +414,6 @@ int main(int argc, char **argv)
         setShadows(view, game, scenery, sun, effects);
         engine.render(&view, 1);
     }
-    return exampleExit(args);
+    const int result = exampleExit(args);
+    return wavPath != nullptr && !sounds->isFileWhole() ? 1 : result;
 }

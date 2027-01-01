@@ -174,8 +174,8 @@ RasmLab.register("ears", function (lab) {
         const ahead = (at.y - shade.y) / METER;
         const distance = Math.hypot(x, ahead);
         const volume = NEAR / Math.max(distance, NEAR);
-        const speakers = [-Math.SQRT1_2, Math.SQRT1_2].map(function (side) {
-            const dot = distance > 0.001 ? (x * side + ahead * Math.SQRT1_2) / distance : 1;
+        const speakers = [-1, 1].map(function (side) {
+            const dot = distance > 0.001 ? x * side / distance : 1;
             return volume * Math.max((1 + dot) / 2, FLOOR);
         });
         speakers.forEach(function (value, i) {
@@ -189,10 +189,10 @@ RasmLab.register("ears", function (lab) {
         const fromFox = Math.hypot(shade.x - FOX.x, shade.y - FOX.y) / METER;
         const ratio = speakers[1] / speakers[0];
         if (place.value === "camera" && fromFox < 1) note.set("It touches the fox, and it sounds as if it were far away: the camera is.", "bad");
-        else if (Math.max(speakers[0], speakers[1]) < 0.26 * volume && distance > 0.1) note.set("It is behind you. Both ears get the least they can, and nothing says left or right.", "bad");
+        else if (ahead < 0 && ratio < 1.15 && ratio > 0.87) note.set("It is behind you, and both ears hear the same as if it were in front.", "bad");
         else if (ratio > 2.5 || ratio < 0.4) note.set(`It is clearly on the ${ratio > 1 ? "right" : "left"}.`, "ok");
         else if (ratio > 1.15 || ratio < 0.87) note.set(`A little to the ${ratio > 1 ? "right" : "left"}.`, "ok");
-        else note.set("Both ears hear the same. It is on the line you look along.", "ok");
+        else note.set("Both ears hear the same. It is in front of you.", "ok");
         taskSide.reach(ratio >= 4);
         taskCamera.reach(fromFox < 1 && Math.max(speakers[0], speakers[1]) < 0.4);
     });

@@ -391,16 +391,11 @@ TEST_CASE("fox game: its sounds fit, end in silence or repeat without a click")
         const std::vector<float> sound = makeSound(static_cast<SoundId>(i));
         REQUIRE(sound.size() > SAMPLE_RATE / 20);
         float highest = 0.0f;
-        float step = 0.0f; // the largest from one sample to the next
-        for (size_t k = 0; k < sound.size(); ++k)
-        {
-            highest = std::max(highest, std::abs(sound[k]));
-            if (k > 0)
-                step = std::max(step, std::abs(sound[k] - sound[k - 1]));
-        }
+        for (float sample : sound)
+            highest = std::max(highest, std::abs(sample));
         CHECK(highest == doctest::Approx(0.9f));
         if (isLoop(static_cast<SoundId>(i)))
-            CHECK(std::abs(sound.front() - sound.back()) <= step);
+            CHECK(std::abs(sound.front() - sound.back()) <= 0.05f);
         else
             CHECK(sound.back() == 0.0f);
     }

@@ -14,6 +14,7 @@ namespace
 {
     constexpr float NEAR_DISTANCE = 1.5f; // m: as loud as it gets; twice as far is half as loud
     constexpr uint32_t STEP_VOICES = 4;   // a step may begin while the last ones still sound
+    constexpr float MASTER_VOLUME = 0.9f; // the sum of all sounds stays under 1 when a shade is at the fox's ear and catches it
     // Each lantern's chime is the next note of this scale.
     constexpr float LANTERN_NOTES[LANTERN_COUNT] = {1.0f, 9.0f / 8.0f, 5.0f / 4.0f, 3.0f / 2.0f, 5.0f / 3.0f};
 
@@ -53,6 +54,7 @@ struct GameSounds::Impl
     bool muted = false;
 
     bool writes = false;
+    bool failed = false; // the file misses a part
     ma_encoder file;
     double unwritten = 0.0; // samples
     std::vector<float> mix;
@@ -78,6 +80,8 @@ namespace
     {
         ma_sound_set_fade_in_pcm_frames(&voice.sound, volume, volume, 1);
         ma_sound_set_pitch(&voice.sound, pitch);
+        // A sound that ran out still counts as playing until the next block, which would end the new start with it.
+        ma_sound_stop(&voice.sound);
         ma_sound_seek_to_pcm_frame(&voice.sound, 0);
         ma_sound_start(&voice.sound);
     }
@@ -98,6 +102,7 @@ GameSounds::GameSounds(const Game &game, const char *wavPath)
     config.channels = 2;
     config.sampleRate = SAMPLE_RATE;
     config.noDevice = wavPath != nullptr;
+    config.noAutoStart = MA_TRUE;
     if (ma_engine_init(&config, &impl.engine) != MA_SUCCESS)
     {
         std::fprintf(stderr, "No sound: no audio device could be opened.\n");
@@ -153,6 +158,13 @@ GameSounds::GameSounds(const Game &game, const char *wavPath)
         create(impl.breaths[i], SoundId::SHADE_BREATH, true);
     }
     impl.before = game;
+    // A sound keeps one fade that waits for the next block, and the loops' first one, to silence, would be replaced by the
+    // first update's, which starts at the volume the loop has: 1. So a few samples are mixed before anyone listens.
+    float unheard[2 * 64];
+    ma_engine_read_pcm_frames(&impl.engine, unheard, std::size(unheard) / 2, nullptr);
+    ma_engine_set_volume(&impl.engine, MASTER_VOLUME);
+    if (wavPath == nullptr)
+        ma_engine_start(&impl.engine);
 }
 
 GameSounds::~GameSounds()
@@ -171,6 +183,9 @@ void GameSounds::update(const Game &game, const FollowCamera &camera, uint32_t s
     if (!mImpl)
         return;
     Impl &impl = *mImpl;
+    // The game started again: what is different now did not happen.
+    if (game.seconds < impl.before.seconds)
+        impl.before = game;
     const Game &before = impl.before;
 
     // The ears are at the fox and not at the camera, so what is near the fox is loud. They look where the camera looks, so
@@ -209,13 +224,13 @@ void GameSounds::update(const Game &game, const FollowCamera &camera, uint32_t s
         if (chases && before.shades[i].state == ShadeState::PATROL)
         {
             setPosition(impl.notices[i], mouth);
-            play(impl.notices[i], 0.9f, 1.0f);
+            play(impl.notices[i], 0.7f, 1.0f);
         }
         // Both follow in about a fifth of a second. A voice that jumps sounds like a mistake.
         const float part = 1.0f - std::exp(-seconds / 0.2f);
         impl.free[i] += ((castRay(game.level.boxes, mouth, ears, 0.0f) == 1.0f ? 1.0f : 0.0f) - impl.free[i]) * part;
         impl.chase[i] += ((chases ? 1.0f : 0.0f) - impl.chase[i]) * part;
-        const float volume = shade.strength * (0.45f + 0.55f * impl.chase[i]);
+        const float volume = shade.strength * (0.3f + 0.25f * impl.chase[i]);
         setPosition(impl.hums[i], mouth);
         setPosition(impl.breaths[i], mouth);
         setVolume(impl.hums[i], volume);
@@ -224,7 +239,7 @@ void GameSounds::update(const Game &game, const FollowCamera &camera, uint32_t s
         ma_sound_set_pitch(&impl.breaths[i].sound, 1.0f + 0.35f * impl.chase[i]);
     }
     if (game.caught > 0.0f && before.caught == 0.0f)
-        play(impl.caught, 0.8f, 1.0f);
+        play(impl.caught, 0.6f, 1.0f);
 
     setVolume(impl.stone, game.gateOpen > 0.0f && game.gateOpen < 1.0f ? 0.9f : 0.0f);
     if (game.won && !before.won)
@@ -242,7 +257,14 @@ void GameSounds::update(const Game &game, const FollowCamera &camera, uint32_t s
     impl.written.resize(2 * count);
     ma_engine_read_pcm_frames(&impl.engine, impl.mix.data(), count, nullptr);
     ma_pcm_f32_to_s16(impl.written.data(), impl.mix.data(), 2 * count, ma_dither_mode_none);
-    ma_encoder_write_pcm_frames(&impl.file, impl.written.data(), count, nullptr);
+    ma_uint64 done = 0;
+    ma_encoder_write_pcm_frames(&impl.file, impl.written.data(), count, &done);
+    impl.failed = impl.failed || done != count;
+}
+
+bool GameSounds::isFileWhole() const
+{
+    return mImpl && mImpl->writes && !mImpl->failed;
 }
 
 void GameSounds::toggleMute()
@@ -250,5 +272,5 @@ void GameSounds::toggleMute()
     if (!mImpl)
         return;
     mImpl->muted = !mImpl->muted;
-    ma_engine_set_volume(&mImpl->engine, mImpl->muted ? 0.0f : 1.0f);
+    ma_engine_set_volume(&mImpl->engine, mImpl->muted ? 0.0f : MASTER_VOLUME);
 }

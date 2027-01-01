@@ -22,6 +22,7 @@ public:
     // Once a frame, after the game and the camera. steps: the paws that came down since the start, day: 0 to 1.
     void                    update(const Game& game, const FollowCamera& camera, uint32_t steps, float day, float seconds);
     void                    toggleMute();
+    bool                    isFileWhole() const;                    // with a path: every sound until now is in the file
 
 private:
     struct Impl;
