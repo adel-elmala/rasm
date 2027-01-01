@@ -2449,14 +2449,15 @@ namespace
         {.name = "fog",           .build = buildFog,           .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "fog_far",       .build = buildFog,           .time = 2.0, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "fog"},
         {.name = "fog_clear",     .build = buildClearFog,      .time = 2.0, .threshold = 1, .fraction = 0.0, .sameAs = "particles"},
-        // With ambient occlusion and TAA: the variant with all of them.
-        {.name = "fog_occlusion", .build = buildSmokySponza,   .taa = true, .occlusion = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249,
-         .metalThreshold = 16, .metalFraction = 0.031},
         {.name = "export_fog",    .build = buildFog,           .time = 2.0, .exportTile = 128},
         {.name = "export_fog_single", .build = buildFog,       .time = 2.0, .sameAs = "export_fog", .exportTile = 4096},
         {.name = "particles_taa", .build = buildParticles,     .taa = true, .frames = 16, .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0014},
         {.name = "particles_determinism", .build = buildParticlesAgain, .time = 2.0, .threshold = 0, .fraction = 0.0, .sameAs = "particles"},
         {.name = "particles_alone", .build = buildParticlesAlone, .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0011},
+        // With ambient occlusion and TAA: the variant with all of them. Not between the particle tests, which share a scene: its time of 0 would
+        // turn their clock back.
+        {.name = "fog_occlusion", .build = buildSmokySponza,   .taa = true, .occlusion = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249,
+         .metalThreshold = 16, .metalFraction = 0.031},
         // Decals projected from oriented boxes: albedo, normal and ORM maps, priority, the angle fade, an entity that
         // takes none, mips from the surface's own derivatives at a grazing angle.
         {.name = "decals",        .build = buildDecals, .d3d12Threshold = 16, .d3d12Fraction = 0.0022},
