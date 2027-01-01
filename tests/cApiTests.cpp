@@ -1423,6 +1423,25 @@ TEST_CASE("a program built with version 2.0 still gets a renderer config")
     CHECK(config.present_mode == RASM_PRESENT_MODE_FIFO);
     CHECK(config.occlusion_min_draws == 7);
     CHECK(rasm_renderer_config_init(&config, oldSize - 1) == RASM_ERROR_INVALID_ARGUMENT);
+
+    // 2.2 added ambient_occlusion, after a padding word: 2.1's struct ended in 4 bytes no program sets.
+    static_assert(offsetof(rasm_renderer_config, ambient_occlusion) == 272);
+    config.ambient_occlusion = 7;
+    REQUIRE(rasm_renderer_config_init(&config, 272) == RASM_OK);
+    CHECK(config.ambient_occlusion == 7);
+    CHECK(config.occlusion_min_draws == 1024);
+}
+
+TEST_CASE("a program built with version 2.0 still gets a view")
+{
+    constexpr uint32_t oldSize = offsetof(rasm_view, ambient_occlusion);
+    static_assert(oldSize == 80);
+    rasm_view view;
+    view.ambient_occlusion = 7;
+    REQUIRE(rasm_view_init(&view, oldSize) == RASM_OK);
+    CHECK(view.size == oldSize);
+    CHECK(view.ambient_occlusion == 7);
+    CHECK(rasm_view_init(&view, oldSize - 1) == RASM_ERROR_INVALID_ARGUMENT);
 }
 
 TEST_CASE("the shader_pack starts NULL")

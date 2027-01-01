@@ -284,9 +284,10 @@ float4 shadePBR(PBRInfo pbrInfo)
     }
 
     // 5. The light from around the scene: the environment's (image-based lighting), or without one a small constant.
-    // Neither is shadowed, but what the view's ambient occlusion finds around the surface hides a share of it. A
-    // see-through surface is not in the depth it is found from.
-#if !defined(RASM_ALPHA_BLEND)
+    // Neither is shadowed, but what the view's ambient occlusion finds around the surface hides a share of it. Only a
+    // view with it compiles this (RASM_OCCLUSION): the registers alone cost the others 1 % of a frame. A see-through
+    // surface is not in the depth it is found from.
+#if defined(RASM_OCCLUSION) && !defined(RASM_ALPHA_BLEND)
     ao = min(ao, getScreenOcclusion(scene, pbrInfo.pixel, -mul((*scene).view, float4(position, 1.0)).z));
 #endif
     float3 ambient = float3(0.03) * diffuseColor * ao;

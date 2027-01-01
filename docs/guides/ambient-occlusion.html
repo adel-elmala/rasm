@@ -543,6 +543,7 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
   <tr><td>Depth</td><td><code>Renderer::drawSceneView</code> with the depth-only pipelines of the <a href="shadow-mapping.html">shadow maps</a>, alpha test and meshlets included</td></tr>
   <tr><td>Shaders</td><td><code>occlusionMain</code> and <code>blurMain</code> in <code>shaders/passes/ambientOcclusion.slang</code>; <code>getScreenOcclusion</code> in <code>shaders/lib/ambientOcclusion.slang</code>, called by <code>shadePBR</code></td></tr>
   <tr><td>Parameters</td><td><code>SceneData::occlusionTexture</code>, <code>occlusionRadius</code>, <code>occlusionStrength</code>, <code>occlusionPixelsPerUnit</code></td></tr>
+  <tr><td>Shader variant</td><td><code>RASM_OCCLUSION</code>: a view without occlusion draws with shaders that do not read it, and pays nothing</td></tr>
   <tr><td>Example</td><td><code>examples/08_ibl/main.cpp</code>, and <samp>--ao on</samp> in the examples that draw with <code>render</code></td></tr>
 </table>
 </div>

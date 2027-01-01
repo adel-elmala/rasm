@@ -582,6 +582,7 @@ namespace rasm
         uint32_t                                                    warmedSceneVariants                     = 0;
         uint32_t                                                    warmedDebugVariants                     = 0;
         uint32_t                                                    warmedClipVariants                      = 0;
+        uint32_t                                                    warmedOcclusionVariants                 = 0;
         bool                                                        clipPlanesUsed                          = false;    // a camera has had clip planes
 
     private:
@@ -594,6 +595,7 @@ namespace rasm
         void                        warmScenePipelines(bool motion, bool multisampled, bool exported, bool first);
         void                        warmDebugPipelines(bool motion);
         void                        warmClipPipelines();
+        void                        warmOcclusionPipelines(bool motion, bool multisampled);
         bool                        hasMeshShaderPipelines() const;
         EnvironmentHandle           createEnvironment(const std::string& name);
         bool                        setEnvironmentImage(EnvironmentHandle environment, const std::string& name, const EnvironmentRaw& raw);

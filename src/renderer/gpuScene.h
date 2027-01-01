@@ -54,6 +54,7 @@ namespace rasm
     // The cull phases of cull.slang.
     constexpr uint32_t                  CULL_EARLY                                                          = 0;
     constexpr uint32_t                  CULL_LATE                                                           = 1;
+    constexpr uint32_t                  CULL_UNCOUNTED                                                      = 2;        // or'ed to a task draw's phase: its meshlets were counted in another pass
 
     // What the scene views of one shadow share (addShadowPasses): one pass culls them all, its dispatches side by side, and
     // one pass draws a directional light's cascades.
@@ -248,6 +249,7 @@ namespace rasm
         glm::mat4                       projection                                                          = glm::mat4(1.0f);  // this frame's, without jitter
         glm::dvec3                      origin                                                              = glm::dvec3(0.0);  // this frame's render space
         OcclusionTargets                occlusionTargets                                                    = {};   // of the graph that runs
+        bool                            occluded                                                            = false;    // drawn with the RASM_OCCLUSION variants: its graph has the occlusion passes, and nothing turns them off this frame
         bool                            ambientOcclusion                                                    = false;    // this frame finds its occlusion and shades with it
         uint32_t                        preparedSync                                                        = UINT32_MAX;   // GpuScene::syncCount of the frame prepareSceneView last ran in
     };
@@ -309,6 +311,7 @@ namespace rasm
         BufferHandle                    sceneData[MAX_FRAMES_IN_FLIGHT]                                     = {};
         ShadedPipelines                 shaded[2 * SAMPLE_VARIANTS + 1]                                     = {};       // by log2 of the target's samples, then MOTION_VARIANT, then EXPORT_VARIANTS
         ShadedPipelines                 clipShaded[2 * SAMPLE_VARIANTS + 1]                                 = {};       // the same for a view with clip planes: rasm.slang's are the RASM_CLIP variants
+        ShadedPipelines                 occlusionShaded[2 * SAMPLE_VARIANTS + 1]                            = {};       // the same for a view with ambient occlusion: the RASM_OCCLUSION variants
         PipelineHandle                  depthPipeline                                                       = {};
         PipelineHandle                  depthMaskPipeline                                                   = {};
         PipelineHandle                  depthMeshPipeline                                                   = {};

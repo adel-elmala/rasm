@@ -121,6 +121,8 @@ namespace rasm::c
 
     // The size of rasm_renderer_config in 2.0: what comes after it is optional.
     constexpr size_t        RENDERER_CONFIG_MIN_SIZE = offsetof(rasm_renderer_config, occlusion_min_draws);
+    // And of rasm_view.
+    constexpr size_t        VIEW_MIN_SIZE           = offsetof(rasm_view, ambient_occlusion);
 
     // A sized struct: source's first size bytes over target, which holds the defaults. Refuses null and a size under
     // minSize: the struct's size in version 2.0, so its sizeof until a field is added. A field that would land in the

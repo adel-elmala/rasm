@@ -111,14 +111,13 @@ namespace rasm
             { recordAmbientOcclusion(viewIndex, gpuScene->occlusionBlurPipeline, ctx.getRenderTargetTexture(targets.occlusion), targets.blurred); });
     }
 
-    // Whether the view finds its occlusion this frame, and what its shaders read of it. A debug view shows no light, and
-    // a cut of the clip planes would not open the depth, so what they cut away would still hide light.
+    // Whether the view finds its occlusion this frame, and what its shaders read of it.
     bool Renderer::prepareAmbientOcclusion(uint32_t viewIndex, gfx::SceneData &sceneData)
     {
         const SceneView &view = gpuScene->views[viewIndex];
         sceneData.occlusionTexture = INVALID_TEXTURE_INDEX;
         const AmbientOcclusion &settings = registry.cameras[view.camera.index].ambientOcclusion;
-        if (!view.occlusionTargets.depth.isValid() || settings.strength <= 0.0f || view.clipped || view.debugView != DebugView::NONE || !gpuScene->depthPipeline.isValid())
+        if (!view.occluded || settings.strength <= 0.0f || !gpuScene->depthPipeline.isValid())
             return false;
         if (!gpuScene->occlusionPipeline.isValid() || !gpuScene->occlusionBlurPipeline.isValid())
         {

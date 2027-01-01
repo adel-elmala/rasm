@@ -199,7 +199,7 @@ void blurMain(uint3 id : SV_DispatchThreadID)
     {
         float3 position     = space.getPoint(float2(texel) + 0.5, center.g);
         float3 normal       = decodeNormal(center.ba);
-        float tolerance     = 1.0 / (0.1 * (*pc.scene).occlusionRadius + 2e-3 * center.g);
+        float tolerance     = 1.0 / (0.1 * (*pc.scene).occlusionRadius + 2e-3 * abs(center.g));
         float sum           = 0.0;
         float weights       = 0.0;
         for (int y = -2; y <= 2; ++y)

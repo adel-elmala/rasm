@@ -148,7 +148,7 @@ class RendererConfig(Structure):
                 ("geometry_pool_points", c_uint32), ("compute_points", c_uint32), ("shader_threads", c_uint32),
                 ("shader_pack", c_char_p), ("shader_pack_only", c_uint32), ("shader_record", c_char_p),
                 ("max_particles", c_uint32), ("present_mode", c_uint32),
-                ("occlusion_min_draws", c_uint32), ("ambient_occlusion", c_uint32)]
+                ("occlusion_min_draws", c_uint32), ("padding0", c_uint32), ("ambient_occlusion", c_uint32)]
 
 
 class Vertex(Structure):

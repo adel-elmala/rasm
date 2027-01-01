@@ -342,6 +342,7 @@ typedef struct rasm_renderer_config
     uint32_t                        max_particles;                             /* the particle pool of every emitter, 32 B each, twice, made at the first emitter; 262144 by default */
     rasm_present_mode               present_mode;                              /* RASM_PRESENT_MODE_FIFO (vsync) by default; no effect headless */
     uint32_t                        occlusion_min_draws;                       /* a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling, and so does one where it hides next to nothing, for 32 frames at a time; 1024 by default, 0: never skipped */
+    uint32_t                        padding0;                                  /* never read */
     rasm_bool                       ambient_occlusion;                         /* corners and contacts get less of the light from all around, found from each view's depth (RASM_FALSE by default); rasm_set_camera_ambient_occlusion sets how */
 } rasm_renderer_config;
 

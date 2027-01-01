@@ -191,9 +191,6 @@ namespace rasm
         addCompute(requests, "animation attach", readShaderFile(config, "passes/animate.slang"), "attachMain");
         addCompute(requests, "skin", readShaderFile(config, "passes/skin.slang"), "skinMain");
         addCompute(requests, "labelDepth", readShaderFile(config, "passes/labelDepth.slang"), "labelDepthMain");
-        const std::string occlusion = readShaderFile(config, "passes/ambientOcclusion.slang");
-        addCompute(requests, "ambientOcclusion", occlusion, "occlusionMain");
-        addCompute(requests, "ambientOcclusionBlur", occlusion, "blurMain");
         const std::string bloom = readShaderFile(config, "passes/bloom.slang");
         addCompute(requests, "bloomFirstDownsample", bloom, "firstDownsampleMain");
         addCompute(requests, "bloomDownsample", bloom, "downsampleMain");
@@ -257,6 +254,8 @@ namespace rasm
             {
                 listSceneShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
                 listClipShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
+                if (kind < 4)
+                    listOcclusionShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, caps, requests);
             }
             for (const bool motion : {false, true})
             {
@@ -272,12 +271,20 @@ namespace rasm
     {
         ZoneScoped;
 
-        std::vector<ShaderCompiler::Request> requests;
-        listWarmupShaders(config, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
         const AntiAliasing antiAliasing = config.antiAliasing;
         const bool motion = antiAliasing == AntiAliasing::TAA;
         const bool multisampled = antiAliasing == AntiAliasing::MSAA_2X || antiAliasing == AntiAliasing::MSAA_4X || antiAliasing == AntiAliasing::MSAA_8X;
-        warmedSceneVariants |= 1u << ((motion ? 2u : 0u) + (multisampled ? 1u : 0u));
+        const uint32_t variant = 1u << ((motion ? 2u : 0u) + (multisampled ? 1u : 0u));
+        const ShaderCaps caps = getShaderCaps(ctx, hasMeshShaderPipelines());
+        std::vector<ShaderCompiler::Request> requests;
+        // First, since the views draw with them in place of the others.
+        if (config.ambientOcclusion)
+        {
+            listOcclusionShaders(config, motion, multisampled, caps, requests);
+            warmedOcclusionVariants |= variant;
+        }
+        listWarmupShaders(config, caps, requests);
+        warmedSceneVariants |= variant;
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), false);
     }
 
@@ -314,6 +321,16 @@ namespace rasm
     void listClipShaders(const RendererConfig &config, bool motion, bool multisampled, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
         addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), getTargetDefine(motion, exported) + CLIP_DEFINE, multisampled, caps);
+    }
+
+    // What a view with ambient occlusion draws with in place of listSceneShaders' surfaces, and the two passes that find
+    // it. An export's view has none.
+    void listOcclusionShaders(const RendererConfig &config, bool motion, bool multisampled, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    {
+        const std::string occlusion = readShaderFile(config, "passes/ambientOcclusion.slang");
+        addCompute(requests, "ambientOcclusion", occlusion, "occlusionMain");
+        addCompute(requests, "ambientOcclusionBlur", occlusion, "blurMain");
+        addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), getTargetDefine(motion, false) + OCCLUSION_DEFINE, multisampled, caps);
     }
 
     // Queued once per kind of scene target, at startup for the configured anti-aliasing and when a view of another kind is
@@ -356,6 +373,22 @@ namespace rasm
         }
         if (!requests.empty())
             shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
+    }
+
+    // Queued once per kind of scene target, at startup with RendererConfig::ambientOcclusion, else first when the first
+    // view with ambient occlusion is made.
+    void Renderer::warmOcclusionPipelines(bool motion, bool multisampled)
+    {
+        ZoneScoped;
+
+        const uint32_t variant = 1u << ((motion ? 2u : 0u) + (multisampled ? 1u : 0u));
+        if ((warmedOcclusionVariants & variant) != 0)
+            return;
+        warmedOcclusionVariants |= variant;
+
+        std::vector<ShaderCompiler::Request> requests;
+        listOcclusionShaders(config, motion, multisampled, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 
     // A debug view's shaders, for scene targets with a motion target or without (an export's view draws no debug view), or

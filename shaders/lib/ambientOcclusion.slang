@@ -9,7 +9,7 @@
 static const float OCCLUSION_FAR = 60000.0;     // the view depth where nothing was drawn, near a half float's largest
 
 // The occlusion at a pixel of the view: the mean of the four texels around it, where a texel on another surface counts
-// next to nothing. viewDepth is the surface's own. A surface that is not in the texture (a glyph, or a draw that came
+// next to nothing. viewDepth is the surface's own, below 0 behind an orthographic camera. A surface that is not in the texture (a glyph, or a draw that came
 // into view in this frame) matches none of them, and the small weight of 1 makes it open.
 float getScreenOcclusion(GpuPtr<SceneData> scene, float2 pixel, float viewDepth)
 {
@@ -18,11 +18,14 @@ float getScreenOcclusion(GpuPtr<SceneData> scene, float2 pixel, float viewDepth)
     if (!hasTexture(index))
         return 1.0;
     BindlessTexture occlusion = getTexture(index);
-    int2 last       = int2((*scene).viewportWidth + 1, (*scene).viewportHeight + 1) / 2 - 1;
-    float2 position = pixel * 0.5 - 0.5;
+    uint width, height;
+    occlusion.GetDimensions(width, height);
+    // By the texture's own size: a target that was resized since its graph was built is not twice as large.
+    int2 last       = int2(int(width), int(height)) - 1;
+    float2 position = pixel * float2(float(width), float(height)) / float2(float((*scene).viewportWidth), float((*scene).viewportHeight)) - 0.5;
     int2 corner     = int2(floor(position));
     float2 f        = position - float2(corner);
-    float tolerance = 0.02 * (*scene).occlusionRadius + 1e-4 * viewDepth + slope;
+    float tolerance = 0.02 * (*scene).occlusionRadius + 1e-4 * abs(viewDepth) + slope;
     float sum       = 1e-3;
     float weights   = 1e-3;
     DXIL_UNROLL
