@@ -89,7 +89,7 @@ if (RASM_VULKAN)
     target_sources(rasm_tests PRIVATE "vulkanUtilsTests.cpp")
 endif()
 # The rules of the game in examples/42_fox_game.
-target_sources(rasm_tests PRIVATE "foxGameTests.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/followCamera.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/game.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/level.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/shades.cpp")
+target_sources(rasm_tests PRIVATE "foxGameTests.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/followCamera.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/game.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/level.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/shades.cpp" "${PROJECT_SOURCE_DIR}/examples/42_fox_game/synth.cpp")
 target_include_directories(rasm_tests PRIVATE "${PROJECT_SOURCE_DIR}/examples/42_fox_game")
 # The viewer's coordinate systems, map tiles and ground, without its web reader.
 target_sources(rasm_tests PRIVATE "viewer/coordinateSystemTests.cpp" "viewer/cutTests.cpp" "viewer/mapGroundTests.cpp" "viewer/mapHeightsTests.cpp" "viewer/mapTilesTests.cpp" "viewer/measureTests.cpp" "viewer/pointCounterTests.cpp" "viewer/scanColorsTests.cpp" "viewer/shareLinkTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/coordinateSystem.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/cut.cpp"

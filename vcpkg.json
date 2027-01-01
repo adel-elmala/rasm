@@ -53,6 +53,15 @@
                 "imgui"
             ]
         },
+        "examples": {
+            "description": "The examples (CMake option RASM_BUILD_EXAMPLES): miniaudio for the sound of 42_fox_game, never part of RASM's libraries",
+            "dependencies": [
+                {
+                    "name": "miniaudio",
+                    "platform": "!emscripten"
+                }
+            ]
+        },
         "viewer": {
             "description": "The point cloud viewer (CMake option RASM_BUILD_VIEWER): curl on Windows; macOS and Linux have the system's",
             "dependencies": [
