@@ -676,7 +676,9 @@ namespace rasm
                                      {"occlusionTexture", offsetof(gfx::SceneData, occlusionTexture)},
                                      {"occlusionRadius", offsetof(gfx::SceneData, occlusionRadius)},
                                      {"occlusionStrength", offsetof(gfx::SceneData, occlusionStrength)},
-                                     {"occlusionPixelsPerUnit", offsetof(gfx::SceneData, occlusionPixelsPerUnit)}});
+                                     {"occlusionPixelsPerUnit", offsetof(gfx::SceneData, occlusionPixelsPerUnit)},
+                                     {"occlusionDepthTexture", offsetof(gfx::SceneData, occlusionDepthTexture)},
+                                     {"occlusionPadding", offsetof(gfx::SceneData, occlusionPadding)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
                                     {{"centerHigh", offsetof(gfx::Decal, centerHigh)},

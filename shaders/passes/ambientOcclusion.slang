@@ -6,9 +6,9 @@
 // found from the view's depth alone, at half its size. occlusionMain is GTAO (Jimenez et al., "Practical Real-Time
 // Strategies for Accurate Indirect Occlusion", 2016): through each pixel it cuts the scene with a few planes that hold
 // the view direction, walks along each cut both ways to find how high the scene rises (the horizons), and integrates
-// the cosine-weighted light between them. The cuts turn and the steps shift from pixel to pixel in a 4x4 pattern, and
-// blurMain averages that pattern away without mixing surfaces.
-// pc.firstDraw is the texture a pass reads, pc.argument the storage slot of its target.
+// the cosine-weighted light between them, and its mean direction (the bent normal). The cuts turn and the steps shift from
+// pixel to pixel in a 4x4 pattern, and blurMain averages that pattern away without mixing surfaces.
+// pc.firstDraw is the occlusion a pass reads, pc.argument the storage slot of its target.
 
 static const uint   SLICES              = 2;
 static const uint   STEPS               = 4;        // on each side of a slice
@@ -45,16 +45,6 @@ struct ViewSpace
     }
 };
 
-float2 encodeNormal(float3 n)
-{
-    return n.xy;            // a normal in view space faces the camera, so its z is the rest of its length
-}
-
-float3 decodeNormal(float2 e)
-{
-    return float3(e, sqrt(saturate(1.0 - dot(e, e))));
-}
-
 float3 loadPoint(ViewSpace space, BindlessTexture depth, int2 texel, int2 last)
 {
     int2 at = clamp(texel, int2(0), last);
@@ -83,14 +73,22 @@ float integrateArc(float h, float n, float cosN)
     return 0.25 * (cosN + 2.0 * h * sin(n) - cos(2.0 * h - n));
 }
 
-float getOcclusion(ViewSpace space, BindlessTexture depth, int2 texel, int2 last, float3 position, float3 normal)
+// The same light's mean direction in the slice's plane, not normalized: x along the slice, y along the view direction.
+float2 integrateDirection(float h0, float h1, float n)
+{
+    return float2(6.0 * (sin(h0 - n) + sin(h1 - n)) - sin(3.0 * h0 - n) - sin(3.0 * h1 - n) + 16.0 * sin(n) - 3.0 * (sin(h0 + n) + sin(h1 + n)),
+                  8.0 * cos(n) - cos(3.0 * h0 - n) - cos(3.0 * h1 - n) - 3.0 * (cos(h0 + n) + cos(h1 + n))) / 12.0;
+}
+
+// x: the share of the light that arrives. yz: how its mean direction leans away from the normal (getLeanFrame).
+float3 getOcclusion(ViewSpace space, BindlessTexture depth, int2 texel, int2 last, float3 position, float3 normal)
 {
     float3 v            = space.getViewDirection(position);
     float w             = space.projection[3][2] * position.z + space.projection[3][3];
     float pixelsPerUnit = (*pc.scene).occlusionPixelsPerUnit / w;
     float pixels        = min((*pc.scene).occlusionRadius * pixelsPerUnit, MAX_RADIUS_PIXELS);
     if (pixels < MIN_RADIUS_PIXELS)
-        return 1.0;
+        return float3(1.0, 0.0, 0.0);
     float radius        = pixels / pixelsPerUnit;
     float fadeScale     = 1.0 / (radius * (1.0 - FADE_START));
 
@@ -99,13 +97,14 @@ float getOcclusion(ViewSpace space, BindlessTexture depth, int2 texel, int2 last
     float shift         = float((texel.y - texel.x) & 3) * 0.25 + 0.125;
 
     float visibility    = 0.0;
+    float3 open         = float3(0.0);
     for (uint slice = 0; slice < SLICES; ++slice)
     {
         float angle         = (float(slice) + turn) * (2.0 * HALF_PI / float(SLICES));
         float2 direction    = float2(cos(angle), sin(angle));
         // The slice's plane holds v and the direction on the screen; the normal is projected into it.
         float3 along        = float3(direction, 0.0);
-        along               = along - v * dot(along, v);
+        along               = normalize(along - v * dot(along, v));
         float3 axis         = normalize(cross(along, v));
         float3 projected    = normal - axis * dot(normal, axis);
         float length2       = dot(projected, projected);
@@ -144,8 +143,14 @@ float getOcclusion(ViewSpace space, BindlessTexture depth, int2 texel, int2 last
         float h0            = -acos(clamp(horizon.x, -1.0, 1.0));
         float h1            = acos(clamp(horizon.y, -1.0, 1.0));
         visibility          += projectedLength * (integrateArc(h0, n, cosN) + integrateArc(h1, n, cosN));
+        float2 mean         = integrateDirection(h0, h1, n);
+        open                += projectedLength * (along * mean.x + v * mean.y);
     }
-    return lerp(1.0, saturate(visibility / float(SLICES)), (*pc.scene).occlusionStrength);
+    float strength      = (*pc.scene).occlusionStrength;
+    open                = normalize(open + normal * 1e-4);
+    float3 x, y;
+    getLeanFrame(normal, x, y);
+    return float3(lerp(1.0, saturate(visibility / float(SLICES)), strength), float2(dot(open, x), dot(open, y)) * strength);
 }
 
 ViewSpace getViewSpace(uint width, uint height)
@@ -164,7 +169,7 @@ void occlusionMain(uint3 id : SV_DispatchThreadID)
     getStorageImage(pc.argument).GetDimensions(width, height, layers);
     if (id.x >= width || id.y >= height)
         return;
-    BindlessTexture depth   = getTexture(pc.firstDraw);
+    BindlessTexture depth   = getTexture((*pc.scene).occlusionDepthTexture);
     ViewSpace space         = getViewSpace(width, height);
     int2 texel              = int2(id.xy);
     int2 last               = int2(int(width), int(height)) - 1;
@@ -175,7 +180,8 @@ void occlusionMain(uint3 id : SV_DispatchThreadID)
         float viewDepth     = space.getDepth(d);
         float3 position     = space.getPoint(float2(texel) + 0.5, viewDepth);
         float3 normal       = getNormal(space, depth, texel, last, position);
-        result              = float4(getOcclusion(space, depth, texel, last, position, normal), min(viewDepth, OCCLUSION_FAR), encodeNormal(normal));
+        float3 occlusion    = getOcclusion(space, depth, texel, last, position, normal);
+        result              = float4(occlusion.x, min(viewDepth, OCCLUSION_FAR), occlusion.yz);
     }
     getStorageImage(pc.argument)[uint3(id.xy, 0)] = result;
 }
@@ -191,6 +197,7 @@ void blurMain(uint3 id : SV_DispatchThreadID)
     if (id.x >= width || id.y >= height)
         return;
     BindlessTexture source  = getTexture(pc.firstDraw);
+    BindlessTexture depth   = getTexture((*pc.scene).occlusionDepthTexture);
     ViewSpace space         = getViewSpace(width, height);
     int2 texel              = int2(id.xy);
     int2 last               = int2(int(width), int(height)) - 1;
@@ -198,23 +205,23 @@ void blurMain(uint3 id : SV_DispatchThreadID)
     if (center.g < OCCLUSION_FAR)
     {
         float3 position     = space.getPoint(float2(texel) + 0.5, center.g);
-        float3 normal       = decodeNormal(center.ba);
+        float3 normal       = getNormal(space, depth, texel, last, loadPoint(space, depth, texel, last));
         float tolerance     = 1.0 / (0.1 * (*pc.scene).occlusionRadius + 2e-3 * abs(center.g));
-        float sum           = 0.0;
+        float3 sum          = float3(0.0);
         float weights       = 0.0;
         for (int y = -2; y <= 2; ++y)
         {
             for (int x = -2; x <= 2; ++x)
             {
                 int2 at         = clamp(texel + int2(x, y), int2(0), last);
-                float2 other    = source.Load(int3(at, 0)).rg;
+                float4 other    = source.Load(int3(at, 0));
                 float off       = abs(dot(normal, space.getPoint(float2(at) + 0.5, other.g) - position));
                 float weight    = (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0) * saturate(1.0 - off * tolerance);
-                sum             += other.r * weight;
+                sum             += other.rba * weight;
                 weights         += weight;
             }
         }
-        center.r            = weights > 0.0 ? sum / weights : center.r;
+        center.rba          = weights > 0.0 ? sum / weights : center.rba;
     }
     getStorageImage(pc.argument)[uint3(id.xy, 0)] = center;
 }

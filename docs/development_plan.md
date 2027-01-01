@@ -197,7 +197,8 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
 
 - [ ] Light that is blocked (`D23`):
   - [x] Ambient occlusion. (done 2027-01-01)
-  - [ ] Specular occlusion and shadowed environment light.
+  - [x] Specular occlusion. (done 2027-01-01)
+  - [ ] Shadowed environment light.
 - [ ] Auto exposure.
 - [ ] Sky and fog, for a game level and a map's horizon:
   - [ ] The sky, as an atmosphere.

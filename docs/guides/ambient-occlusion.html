@@ -477,7 +477,7 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 236" role="img" aria-label="Cull 1 writes the visible draws. AO Depth draws them into a half-size depth target. AO reads that depth and writes the occlusion, the view depth and the normal. AO Blur reads them and writes the blurred target. Scene 1 draws the same visible draws at full size, and shadePBR reads four texels of the blurred target for each pixel.">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Cull 1 writes the visible draws. AO Depth draws them into a half-size depth target. AO reads that depth and writes the occlusion, the view depth and the lean. AO Blur reads them and writes the blurred target. Scene 1 draws the same visible draws at full size, and shadePBR reads four texels of the blurred target for each pixel.">
     <rect x="10" y="30" width="120" height="52" rx="6" class="gpu"/><text x="70" y="52" class="mid mono">Cull 1</text><text x="70" y="70" class="mid small">visible draws</text>
     <rect x="160" y="30" width="130" height="52" rx="6" class="gpu"/><text x="225" y="52" class="mid mono">AO Depth</text><text x="225" y="70" class="mid small">those draws, no color</text>
     <rect x="320" y="30" width="130" height="52" rx="6" class="gpu"/><text x="385" y="52" class="mid mono">AO</text><text x="385" y="70" class="mid small">2 cuts of 4 steps</text>
@@ -485,7 +485,7 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
     <rect x="630" y="30" width="120" height="52" rx="6" class="shader"/><text x="690" y="52" class="mid mono">Scene 1</text><text x="690" y="70" class="mid small">full size</text>
     <line x1="130" y1="56" x2="158" y2="56" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="160" y="136" width="130" height="44" rx="6" class="mem"/><text x="225" y="155" class="mid small">depth</text><text x="225" y="171" class="mid small mono">D32_SFLOAT</text>
-    <rect x="320" y="136" width="130" height="44" rx="6" class="mem"/><text x="385" y="155" class="mid small">occlusion, depth,</text><text x="385" y="171" class="mid small">normal (RGBA16F)</text>
+    <rect x="320" y="136" width="130" height="44" rx="6" class="mem"/><text x="385" y="155" class="mid small">occlusion, depth,</text><text x="385" y="171" class="mid small">lean (RGBA16F)</text>
     <rect x="480" y="136" width="120" height="44" rx="6" class="mem"/><text x="540" y="155" class="mid small">the same,</text><text x="540" y="171" class="mid small">blurred</text>
     <line x1="225" y1="82" x2="225" y2="134" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <line x1="385" y1="82" x2="385" y2="134" class="arrow gpu" marker-end="url(#ah-gpu)"/>
@@ -498,7 +498,7 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
     <path d="M70,82V212H744V86" class="arrow dashed" marker-end="url(#ah)"/>
     <text x="380" y="206" class="mid small">the same draws again: no second culling</text>
   </svg>
-  <figcaption>The targets live in the graph and share memory with others that are not in use at the same time. In a target with several samples or with TAA's jitter the passes are the same.</figcaption>
+  <figcaption>The <b>lean</b> says to which side a surface is open. The targets live in the graph and share memory with others that are not in use at the same time. In a target with several samples or with TAA's jitter the passes are the same.</figcaption>
 </figure>
 
 <h3>What it costs</h3>
@@ -509,10 +509,10 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
 <table>
   <tr><th>Pass</th><th>Sponza</th><th>Bistro</th><th>It grows with</th></tr>
   <tr><td><code class="lang-text">AO Depth</code></td><td>0.07 ms</td><td>0.85 ms</td><td>the triangles in view</td></tr>
-  <tr><td><code class="lang-text">AO</code></td><td>0.25 ms</td><td>0.25 ms</td><td>the image's size</td></tr>
-  <tr><td><code class="lang-text">AO Blur</code></td><td>0.11 ms</td><td>0.11 ms</td><td>the image's size</td></tr>
-  <tr><td>reading it while shading</td><td>0.09 ms</td><td>0.12 ms</td><td>the image's size</td></tr>
-  <tr><td><b>The whole frame</b></td><td><b>1.34 → 1.87 ms</b></td><td><b>5.11 → 6.44 ms</b></td><td></td></tr>
+  <tr><td><code class="lang-text">AO</code></td><td>0.29 ms</td><td>0.29 ms</td><td>the image's size</td></tr>
+  <tr><td><code class="lang-text">AO Blur</code></td><td>0.13 ms</td><td>0.13 ms</td><td>the image's size</td></tr>
+  <tr><td>reading it while shading</td><td>0.14 ms</td><td>0.22 ms</td><td>the image's size</td></tr>
+  <tr><td><b>The whole frame</b></td><td><b>1.34 → 1.97 ms</b></td><td><b>5.11 → 6.60 ms</b></td><td></td></tr>
 </table>
 </div>
 
@@ -527,7 +527,7 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
   <tr><td>Radius</td><td><code>AmbientOcclusion::radius</code>, 0.5 world units by default, at most 96 half-size pixels. The fade starts at 40 % of it. Below 1.5 pixels nothing is searched: far surfaces are open.</td></tr>
   <tr><td>Strength</td><td><code>AmbientOcclusion::strength</code>, 0 to 1. At 0 the passes do nothing.</td></tr>
   <tr><td>Plane</td><td>A point counts whole from 1/16 (3.6°) above the surface's plane, and less below.</td></tr>
-  <tr><td>Which light</td><td>The environment's light, diffuse and specular alike, or the constant ambient light without an environment (<code>D23</code>). The smaller of it and the material's occlusion texture counts.</td></tr>
+  <tr><td>Which light</td><td>The environment's light, or the constant ambient light without an environment. The smaller of it and the material's occlusion texture counts for the diffuse part. The reflection gets a share of its own: <a href="specular-occlusion.html">specular occlusion</a>.</td></tr>
   <tr><td>Not covered</td><td>See-through materials, points, lines, labels and glyphs: they hide nothing and get nothing. Views with <a href="clipping-planes.html">clip planes</a>, <a href="debug-views.html">debug views</a> and <a href="tiled-export.html">exports</a> have no occlusion.</td></tr>
   <tr><td>Occlusion culling</td><td>The depth holds what the early cull kept. An object that comes into view hides no light in its first frame.</td></tr>
 </table>
@@ -542,7 +542,7 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
   <tr><td>Passes</td><td><code>Renderer::addAmbientOcclusionPasses</code>, <code>Renderer::createOcclusionTargets</code>, <code>Renderer::prepareAmbientOcclusion</code> in <code>src/renderer/ambientOcclusion.cpp</code></td></tr>
   <tr><td>Depth</td><td><code>Renderer::drawSceneView</code> with the depth-only pipelines of the <a href="shadow-mapping.html">shadow maps</a>, alpha test and meshlets included</td></tr>
   <tr><td>Shaders</td><td><code>occlusionMain</code> and <code>blurMain</code> in <code>shaders/passes/ambientOcclusion.slang</code>; <code>getScreenOcclusion</code> in <code>shaders/lib/ambientOcclusion.slang</code>, called by <code>shadePBR</code></td></tr>
-  <tr><td>Parameters</td><td><code>SceneData::occlusionTexture</code>, <code>occlusionRadius</code>, <code>occlusionStrength</code>, <code>occlusionPixelsPerUnit</code></td></tr>
+  <tr><td>Parameters</td><td><code>SceneData::occlusionTexture</code>, <code>occlusionRadius</code>, <code>occlusionStrength</code>, <code>occlusionPixelsPerUnit</code>, <code>occlusionDepthTexture</code></td></tr>
   <tr><td>Shader variant</td><td><code>RASM_OCCLUSION</code>: a view without occlusion draws with shaders that do not read it, and pays nothing</td></tr>
   <tr><td>Example</td><td><code>examples/08_ibl/main.cpp</code>, and <samp>--ao on</samp> in the examples that draw with <code>render</code></td></tr>
 </table>
