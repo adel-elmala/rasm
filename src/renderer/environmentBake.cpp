@@ -24,7 +24,6 @@ namespace rasm
         constexpr glm::uvec2 SKY_TABLE_SIZES[SKY_TABLES] = {{256, 64}, {32, 33}, {192, 128}};
         constexpr const char *SKY_TABLE_NAMES[SKY_TABLES] = {"skyTransmittance", "skyScattering", "skyView"};
         constexpr const char *SKY_TABLE_ENTRY_POINTS[SKY_TABLES] = {"transmittanceMain", "scatteringMain", "skyViewMain"};
-        constexpr uint32_t SKY_VIEW_TABLE = 2;
         constexpr double GROUND_RADIUS = 6360.0;
         constexpr float MIN_HEIGHT = 0.001f;
         constexpr float SUN_RADIUS = 0.004675f;

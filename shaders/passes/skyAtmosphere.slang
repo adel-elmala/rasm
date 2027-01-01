@@ -19,7 +19,10 @@ ConstantBuffer<SkyPushConstants> pc;
 
 static const uint   SKY_STEPS           = 32;
 static const uint   SCATTERING_STEPS    = 20;
+static const uint   TRANSMITTANCE_STEPS = 40;
 static const uint   SCATTERING_SIDE     = 8;        // directions per side of the sphere's square: 64 in all
+
+static const float  MAX_HALF            = 65504.0;  // the tables' half floats: a brighter value would be infinite, and spread through the filters
 
 struct March
 {
@@ -28,14 +31,17 @@ struct March
 };
 
 // The sun's light that the air along a ray sends to its start, and the ground's at its end. isotropic: the first
-// scattering alone, the same to every side, for the table of the later ones.
-March march(SkyParams params, float height, float3 direction, float3 sunDirection, uint steps, bool isotropic)
+// scattering alone, the same to every side, for the table of the later ones. ground: the ray ends on the ground, which the
+// caller says, since right at the horizon the direction's float can't.
+March march(SkyParams params, float height, float3 direction, bool ground, float3 sunDirection, uint steps, bool isotropic)
 {
     March result    = { float3(0.0), float3(0.0) };
     float up        = direction.y;
     float start     = height > AIR_HEIGHT ? getSphereDistance(height, up, AIR_HEIGHT, true) : 0.0;
-    bool ground     = up < getHorizonCosine(height);
-    float end       = ground ? getSphereDistance(height, up, 0.0, true) : getSphereDistance(height, up, AIR_HEIGHT, false);
+    float end       = getSphereDistance(height, up, ground ? 0.0 : AIR_HEIGHT, ground);
+    // A ray that the float lets just miss the ground ends where it comes closest.
+    if (ground && end < 0.0)
+        end         = -(GROUND_RADIUS + height) * up;
     if (start < 0.0 || end <= start)
         return result;
 
@@ -101,8 +107,13 @@ void transmittanceMain(uint3 id : SV_DispatchThreadID)
     up                  = clamp(up, -1.0, 1.0);
 
     float3 depth        = float3(0.0);
-    for (uint i = 0; i < 40; ++i)
-        depth += getMedium(getHeightAlong(height, up, distance * (float(i) + 0.5) / 40.0), params.haze).extinction * (distance / 40.0);
+    for (uint i = 0; i < TRANSMITTANCE_STEPS; ++i)
+    {
+        // Short steps near the start, as in march: the dust is in the lowest 1.2 km.
+        float from      = float(i) / float(TRANSMITTANCE_STEPS);
+        float to        = float(i + 1) / float(TRANSMITTANCE_STEPS);
+        depth          += getMedium(getHeightAlong(height, up, distance * 0.5 * (from * from + to * to)), params.haze).extinction * (distance * (to * to - from * from));
+    }
     getStorageImage(pc.target)[uint3(id.xy, 0)] = float4(exp(-depth), 1.0);
 }
 
@@ -131,7 +142,7 @@ void scatteringMain(uint3 id : SV_DispatchThreadID)
         float cosine    = 1.0 - 2.0 * square.y;
         float sine      = sqrt(1.0 - cosine * cosine);
         float turn      = 2.0 * ATMOSPHERE_PI * square.x;
-        March found     = march(params, height, float3(sine * cos(turn), cosine, sine * sin(turn)), sunDirection, SCATTERING_STEPS, true);
+        March found     = march(params, height, float3(sine * cos(turn), cosine, sine * sin(turn)), cosine < getHorizonCosine(height), sunDirection, SCATTERING_STEPS, true);
         light          += found.light / count;
         share          += found.share / count;
         onGround       += found.light * max(cosine, 0.0) * (4.0 * ATMOSPHERE_PI / count);
@@ -149,7 +160,9 @@ void skyViewMain(uint3 id : SV_DispatchThreadID)
     float sine          = sin(angles.y);
     float3 direction    = float3(sine * angles.x, cos(angles.y), sine * sqrt(max(1.0 - angles.x * angles.x, 0.0)));
     float3 sun          = float3(length(params.sunDirection.xz), params.sunDirection.y, 0.0);
-    getStorageImage(pc.target)[uint3(id.xy, 0)] = float4(march(params, params.height, direction, sun, SKY_STEPS, false).light * params.sunIntensity, 1.0);
+    // The lower half of the rows looks at the ground, its first row too, which is exactly at the horizon.
+    float3 light        = march(params, params.height, direction, id.y >= SKY_VIEW_SIZE.y / 2, sun, SKY_STEPS, false).light * params.sunIntensity;
+    getStorageImage(pc.target)[uint3(id.xy, 0)] = float4(min(light, MAX_HALF), 1.0);
 }
 
 // The cube the scene's light is filtered from. Without the sun's disk, which a directional light stands for.

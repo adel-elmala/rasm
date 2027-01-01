@@ -1137,6 +1137,16 @@ namespace rasm
                     !readOptional(*atmosphere, reader, "altitude", sky.altitude) || !readOptional(*atmosphere, reader, "haze", sky.haze) ||
                     !readOptional(*atmosphere, reader, "groundColor", sky.groundColor) || !readOptional(*atmosphere, reader, "sunDisk", sky.sunDisk))
                     return false;
+                if (!(glm::length(sky.sunDirection) > 0.0f))
+                    return fail(reader, "sunDirection", "must not be 0");
+                if (!(sky.sunIntensity >= 0.0f))
+                    return fail(reader, "sunIntensity", "must be 0 or more");
+                if (!(sky.altitude >= 0.0f))
+                    return fail(reader, "altitude", "must be 0 or more");
+                if (!(sky.haze >= 0.0f))
+                    return fail(reader, "haze", "must be 0 or more");
+                if (!glm::all(glm::greaterThanEqual(sky.groundColor, glm::vec3(0.0f))) || !glm::all(glm::lessThanEqual(sky.groundColor, glm::vec3(1.0f))))
+                    return fail(reader, "groundColor", "must be from 0 to 1");
                 reader.section = "environment";
             }
             SceneEnvironment &environment = data.environment;

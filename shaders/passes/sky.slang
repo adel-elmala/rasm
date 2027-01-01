@@ -43,7 +43,7 @@ float3 getSkyColor(float3 direction)
     float3 color    = getTexture((*pc.scene).skyView).SampleLevel(getSkyViewUV(direction, sun, horizon), 0.0).rgb;
     // The disk, with an edge a pixel wide. Its angle from the chord: an acos near 1 has no precision left.
     float angle     = 2.0 * asin(min(0.5 * length(direction - sun), 1.0));
-    float disk      = saturate((SUN_RADIUS - angle) / max(fwidth(angle), 1e-6) + 0.5);
+    float disk      = saturate((SUN_RADIUS - angle) / max(pixelChange(angle), 1e-6) + 0.5);
     return direction.y > cos(horizon) ? color + (*pc.scene).sunDiskColor * disk : color;
 }
 
@@ -68,7 +68,8 @@ float4 fragMain(VSOutput input) : SV_TARGET
     // The view matrix's 3x3 is a rotation, so its transpose turns view space back into world space.
     float3 direction    = normalize(mul(transpose((float3x3)(*pc.scene).view), viewRay));
     float3 color        = getSkyColor(toEnvironment(direction, (*pc.scene).environmentRotation, (*pc.scene).environmentOrientation));
-    float4 sky          = float4(color * (*pc.scene).environmentIntensity, 1.0);
+    // The sun's disk may be brighter than the target's half floats hold.
+    float4 sky          = float4(min(color * (*pc.scene).environmentIntensity, 65504.0), 1.0);
 #if defined(RASM_MOTION_VECTORS)
     // A direction has w = 0, so the camera's move drops out and only its turn moves the sky. An orthographic camera
     // shows one direction at every pixel, so its sky has no motion.

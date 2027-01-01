@@ -972,13 +972,15 @@ namespace rasm
         }
         closeBatch(QueueType::COMPUTE);
         closeBatch(QueueType::GRAPHICS);
+        const uint64_t lastFrameFenceValue = frameFenceValue;
         const bool presenting = submitBatches();
         ctx.tagReleases({.fence = frameFence, .value = frameFenceValue}, {.fence = computeFence, .value = computeFenceValue});
         finishReadbackSubmit(presenting);
         finishPickSubmit(presenting);
         finishExportSubmit(presenting);
         finishExposureSubmit(presenting);
-        finishEnvironmentBakes(presenting);
+        // A bake is in the frame's first graphics batch, which may be on the GPU where a later batch failed.
+        finishEnvironmentBakes(frameFenceValue != lastFrameFenceValue);
         for (uint32_t i = 0; i < MAX_WINDOWS && presenting; ++i)
         {
             if (!windowFrames[i].acquired)

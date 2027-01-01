@@ -452,6 +452,9 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "environment": {"intensity": -1}})", "environment.intensity"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"path": "a.hdr", "atmosphere": {}}})", "environment.atmosphere"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"haze": "much"}}})", "environment.atmosphere.haze"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"haze": -1}}})", "environment.atmosphere.haze"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"sunDirection": [0, 0, 0]}}})", "environment.atmosphere.sunDirection"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"groundColor": [0.3, 2, 0.3]}}})", "environment.atmosphere.groundColor"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"path": "../sky.hdr"}})", "environment.path"},
     };
     for (const Case &item : cases)

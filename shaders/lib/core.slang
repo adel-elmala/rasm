@@ -541,7 +541,7 @@ struct SceneDataRows
 };
 
 #if defined(RASM_METAL)
-// On Metal GpuPtr's Load<T> writes out a load of each of SceneData's 670 words for each (*scene).field, and Apple's
+// On Metal GpuPtr's Load<T> writes out a load of each of SceneData's words for each (*scene).field, and Apple's
 // compiler reads them all: 4 s for the viewer's first frame (P58). bit_cast leaves the field's words, as on WGSL (P54).
 [ForceInline] __prefix SceneData operator*(GpuPtr<SceneData> p)
 {

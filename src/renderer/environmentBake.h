@@ -52,6 +52,7 @@ namespace rasm
     static_assert(ENVIRONMENT_STORAGE_SLOT + getMipCount(ENVIRONMENT_MAX_CUBE_SIZE) + SPECULAR_MIPS + 1 <= RESERVED_STORAGE_IMAGES,
                   "a bake needs a storage slot for each mip it writes");
     constexpr uint32_t          SKY_TABLES                  = 3;        // transmittance, scattering, sky view
+    constexpr uint32_t          SKY_VIEW_TABLE              = 2;
     constexpr uint32_t          SKY_STORAGE_SLOT            = RESERVED_STORAGE_IMAGES - SKY_TABLES;
     static_assert(ENVIRONMENT_STORAGE_SLOT + getMipCount(SKY_CUBE_SIZE) + SPECULAR_MIPS + 1 <= SKY_STORAGE_SLOT, "a sky's tables need storage slots of their own");
 

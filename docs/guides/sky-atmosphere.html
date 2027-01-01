@@ -426,10 +426,7 @@
 EnvironmentHandle sky = engine.createSky(desc);
 engine.setSceneEnvironment(scene, {.environment = sky});
 
-LightHandle sun = engine.createLight({.type = LightType::DIRECTIONAL,
-                                      .direction = -desc.sunDirection,
-                                      .color = getSunColor(desc),
-                                      .intensity = desc.sunIntensity});
+LightHandle sun = engine.createLight(LightType::DIRECTIONAL, getSunColor(desc), glm::dvec3(0.0), -desc.sunDirection, desc.sunIntensity);
 
 desc.sunDirection = getSunDirection(hour); // later: the sun has moved
 engine.updateSky(sky, desc);</code></pre>
