@@ -55,7 +55,7 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 - Four graphics backends behind one interface: Vulkan, Direct3D 12, Metal 4 and WebGPU. Every example runs on all four.
 
 **Rendering**
-- Physically based materials (glTF metallic-roughness with alpha modes, texture transforms and vertex colors) and image-based lighting from HDR environments, with ambient and specular occlusion.
+- Physically based materials (glTF metallic-roughness with alpha modes, texture transforms and vertex colors) and image-based lighting from HDR environments or a sky computed for any hour, with ambient and specular occlusion.
 - Cascaded shadow maps for directional lights, and shadows for spot and point lights.
 - Clustered forward lighting: 16K lights by default, and more if you raise the limit.
 - HDR rendering with AgX tone mapping, exposure (set, or found from the image), bloom, MSAA and TAA.
@@ -230,6 +230,7 @@ The [`examples/`](examples) folder has 41 programs, each built around one featur
 | [`29_point_streaming`](examples/29_point_streaming) | An 8M-point LiDAR scan streamed under a memory budget |
 | [`30_glyphs`](examples/30_glyphs) | A vector field drawn with instanced arrows and streamlines |
 | [`40_web_model`](examples/40_web_model) | A glTF model you can turn, in a window or in a web page that fetches it |
+| [`41_sky`](examples/41_sky) | A day in a valley, under a sky computed from the sun's direction |
 
 ## Documentation
 

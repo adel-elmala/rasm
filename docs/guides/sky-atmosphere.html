@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Sky from Physics · RASM</title>
+<meta name="description" content="Why the sky is blue and the sunset red, and how a renderer computes it: Rayleigh, Mie and ozone, the way of light through the air, the sum along a view ray, light that is scattered again, and the three small tables that make it cheap. A worked example. Then how RASM does it.">
+<meta name="rasm-sources" content="include/rasm/sky.h src/scene/sky.cpp shaders/lib/atmosphere.slang shaders/passes/skyAtmosphere.slang shaders/passes/sky.slang src/renderer/environmentBake.h src/renderer/environmentBake.cpp examples/41_sky/main.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/sky-atmosphere.js"></script>
+</head>
+<body data-root="../" data-page="guides/sky-atmosphere.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>A sky from physics</h1>
+<p class="lead">At noon the sky is blue, in the evening it is red, and through haze it is white. Nobody paints it: it is the same sunlight and the same air each time, and only the way of the light changes. A renderer can follow this way, and get the sky of <b>every</b> hour from one small description.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Where do the colors of the sky come from, and how does a GPU compute them in less than a millisecond?</p>
+  <p><b>Read first</b> <a href="image-based-lighting.html">Image-based lighting</a>: how a sky lights the things under it. <a href="tone-mapping.html">Tone mapping and exposure</a>: how its light gets to the screen.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>Air <b>scatters</b> light: some of it leaves its straight way and goes to another side. Small molecules do this to <b>blue</b> about six times as much as to red. Dust does it to all colors alike.</li>
+    <li>The sky is the sunlight that the air scattered <b>towards you</b>. The sunset is what is <b>left</b> after a long way through the air: red.</li>
+    <li>To compute one pixel, walk along its ray, and add up what each piece of air sends to you.</li>
+    <li>Light can be scattered again and again. All the later times together are one short formula.</li>
+    <li>The result changes slowly across the sky, so it goes into <b>small tables</b>. A pixel then needs one texture read.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>A picture of a sky has one hour</h2>
+
+<p>The usual sky of a game is a photo, wrapped around the scene. It looks real, because it is. But the sun in it cannot move:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 170" role="img" aria-label="A photo of a sky with the sun at the upper left. The light of the scene comes from the right, so the shadow of a box falls to the left, toward the sun of the photo.">
+      <rect x="20" y="14" width="280" height="96" class="paper"/>
+      <circle cx="76" cy="40" r="10" class="light"/><text x="82" y="68" class="mid small">the sun of the photo</text>
+      <line x1="20" y1="110" x2="300" y2="110" class="surface"/>
+      <rect x="170" y="80" width="26" height="30" class="box"/>
+      <path d="M170,110H110L170,100z" class="bad"/>
+      <path d="M284,58L206,92" class="arrow hot" marker-end="url(#ah-hot)"/><text x="290" y="44" class="end small t-hot">the sun of the game</text>
+      <text x="160" y="146" class="mid small t-bad">the shadow falls toward the sun</text>
+    </svg>
+    <h4>A photo</h4>
+    <p>One hour, one weather. A day that passes needs many photos, and a mix of two has two suns.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 170" role="img" aria-label="A direction to the sun goes into a box named air, and out come three things: the sky, the color of the sunlight, and the light from all around.">
+      <rect x="14" y="44" width="76" height="44" rx="6" class="cpu"/><text x="52" y="62" class="mid small">direction</text><text x="52" y="78" class="mid small">to the sun</text>
+      <rect x="126" y="44" width="66" height="44" rx="6" class="gpu"/><text x="159" y="71" class="mid">the air</text>
+      <line x1="90" y1="66" x2="124" y2="66" class="arrow" marker-end="url(#ah)"/>
+      <path d="M192,58L220,30M192,66H220M192,74L220,102" class="arrow"/>
+      <text x="226" y="34" class="small">the sky you see</text><text x="226" y="70" class="small">the sun's color</text><text x="226" y="106" class="small">the sky's light</text>
+      <text x="160" y="146" class="mid small t-ok">all three always fit together</text>
+    </svg>
+    <h4>A description</h4>
+    <p>Where the sun is, and what is in the air. Everything else follows from it.</p>
+  </div>
+</div>
+
+<h2 id="scatter"><span class="n">2</span>Three things in the air</h2>
+
+<p>A ray of light that meets a particle can be <b>scattered</b>: it goes on, but to another side. Or it can be <b>absorbed</b>: it is gone. What happens depends on the size of the particle next to the wavelength of the light, half a thousandth of a millimeter.</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 170" role="img" aria-label="Molecules scatter light about equally to all sides. Bars: red 5.8, green 13.6, blue 33.1.">
+      <line x1="10" y1="52" x2="66" y2="52" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <path d="M76,52C76,30 92,24 98,40C98,44 98,48 98,52C98,56 98,60 98,64C92,80 76,74 76,52z" class="gpu"/>
+      <path d="M120,52C120,30 104,24 98,40V64C104,80 120,74 120,52z" class="gpu"/>
+      <circle cx="98" cy="52" r="3" class="box"/>
+      <rect x="156" y="81.3" width="18" height="8.7" fill="rgb(214,72,60)"/><rect x="180" y="69.7" width="18" height="20.3" fill="rgb(70,160,90)"/><rect x="204" y="40.4" width="18" height="49.6" fill="rgb(70,120,220)"/>
+      <line x1="150" y1="90" x2="228" y2="90" class="surface"/>
+      <text x="98" y="106" class="mid small">to all sides</text><text x="189" y="106" class="mid small">mostly blue</text>
+      <text x="120" y="142" class="mid small">half of it is under 5.5 km</text>
+    </svg>
+    <h4>Molecules: Rayleigh</h4>
+    <p>Far smaller than the wave. They scatter with 1 / λ<sup>4</sup>: a slightly shorter wave is scattered far more. This is the <b>blue</b> of the sky.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 170" role="img" aria-label="Dust scatters light mostly forward, in a long lobe. The bars for red, green and blue are equal.">
+      <line x1="10" y1="52" x2="42" y2="52" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <path d="M52,52C54,46 58,46 62,48C86,34 124,40 136,52C124,64 86,70 62,56C58,58 54,58 52,52z" class="mem"/>
+      <circle cx="60" cy="52" r="3" class="box"/>
+      <rect x="156" y="62" width="18" height="28" fill="rgb(214,72,60)"/><rect x="180" y="62" width="18" height="28" fill="rgb(70,160,90)"/><rect x="204" y="62" width="18" height="28" fill="rgb(70,120,220)"/>
+      <line x1="150" y1="90" x2="228" y2="90" class="surface"/>
+      <text x="90" y="106" class="mid small">almost straight on</text><text x="189" y="106" class="mid small">all alike</text>
+      <text x="120" y="142" class="mid small">half of it is under 0.8 km</text>
+    </svg>
+    <h4>Dust and drops: Mie</h4>
+    <p>As large as the wave, or larger. They scatter all colors alike, and mostly forward. This is the white <b>glow around the sun</b>, and the haze over a city.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 170" role="img" aria-label="Ozone absorbs: the ray ends. Bars: red small, green larger, blue nearly none.">
+      <line x1="10" y1="52" x2="86" y2="52" class="arrow hot"/>
+      <path d="M90,44l16,16m0,-16l-16,16" class="arrow bad thick"/>
+      <rect x="156" y="78.5" width="18" height="11.5" fill="rgb(214,72,60)"/><rect x="180" y="56.7" width="18" height="33.3" fill="rgb(70,160,90)"/><rect x="204" y="88.5" width="18" height="1.5" fill="rgb(70,120,220)"/>
+      <line x1="150" y1="90" x2="228" y2="90" class="surface"/>
+      <text x="86" y="106" class="mid small">taken away</text><text x="189" y="106" class="mid small">mostly green</text>
+      <text x="120" y="142" class="mid small">a layer, 10 to 40 km high</text>
+    </svg>
+    <h4>Ozone</h4>
+    <p>It scatters nothing, and takes away green and red. At noon you do not notice. After sunset it is why the sky straight up stays <b>blue</b>, and not gray.</p>
+  </div>
+</div>
+
+<p>Air gets thinner with height, and quickly. Each kind has its own <b>scale height</b> H, after which about a third is left:</p>
+
+<div class="formula">
+  <p class="eq">amount(h) = e<sup>−h / H</sup></p>
+  <dl>
+    <dt>h</dt><dd>the height above the ground</dd>
+    <dt>H</dt><dd>8 km for the molecules, 1.2 km for dust. Ozone is a layer instead: most at 25 km, nothing 15 km above and below.</dd>
+  </dl>
+</div>
+
+<h2 id="path"><span class="n">3</span>What is left of the sun</h2>
+
+<p>Light on its way through the air loses a share in each kilometer. What is left at the end is the <b>transmittance</b>:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="Six bars, one for each 30 kilometers of thick air. The blue one gets short at once, the green one slower, the red one is still long after 150 kilometers.">
+    <line x1="80" y1="140" x2="710" y2="140" class="arrow" marker-end="url(#ah)"/>
+    <rect x="100" y="40.0" width="18" height="100.0" fill="rgb(214,72,60)"/>
+    <rect x="120" y="40.0" width="18" height="100.0" fill="rgb(70,160,90)"/>
+    <rect x="140" y="40.0" width="18" height="100.0" fill="rgb(70,120,220)"/>
+    <text x="129" y="160" class="mid small">0 km</text>
+    <rect x="200" y="56.0" width="18" height="84.0" fill="rgb(214,72,60)"/>
+    <rect x="220" y="73.4" width="18" height="66.6" fill="rgb(70,160,90)"/>
+    <rect x="240" y="103.0" width="18" height="37.0" fill="rgb(70,120,220)"/>
+    <text x="229" y="160" class="mid small">30 km</text>
+    <rect x="300" y="69.4" width="18" height="70.6" fill="rgb(214,72,60)"/>
+    <rect x="320" y="95.7" width="18" height="44.3" fill="rgb(70,160,90)"/>
+    <rect x="340" y="126.3" width="18" height="13.7" fill="rgb(70,120,220)"/>
+    <text x="329" y="160" class="mid small">60 km</text>
+    <rect x="400" y="80.7" width="18" height="59.3" fill="rgb(214,72,60)"/>
+    <rect x="420" y="110.5" width="18" height="29.5" fill="rgb(70,160,90)"/>
+    <rect x="440" y="134.9" width="18" height="5.1" fill="rgb(70,120,220)"/>
+    <text x="429" y="160" class="mid small">90 km</text>
+    <rect x="500" y="90.2" width="18" height="49.8" fill="rgb(214,72,60)"/>
+    <rect x="520" y="120.3" width="18" height="19.7" fill="rgb(70,160,90)"/>
+    <rect x="540" y="138.1" width="18" height="1.9" fill="rgb(70,120,220)"/>
+    <text x="529" y="160" class="mid small">120 km</text>
+    <rect x="600" y="98.1" width="18" height="41.9" fill="rgb(214,72,60)"/>
+    <rect x="620" y="126.9" width="18" height="13.1" fill="rgb(70,160,90)"/>
+    <rect x="640" y="139.3" width="18" height="0.7" fill="rgb(70,120,220)"/>
+    <text x="629" y="160" class="mid small">150 km</text>
+    <text x="395" y="184" class="mid small">way through air as thick as at the ground</text>
+    <text x="72" y="44" class="end small">all</text><text x="72" y="144" class="end small">nothing</text>
+  </svg>
+  <figcaption>Each step takes the same <b>share</b>, not the same amount. After 120 km only 2 % of the blue is left, and half of the red.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">T = e<sup>−(sum of extinction · length)</sup></p>
+  <dl>
+    <dt>extinction</dt><dd>all that leaves the ray in one km: scattered plus absorbed, for red, green and blue</dd>
+    <dt>length</dt><dd>of a short piece of the way; the extinction is different in each, as the height is</dd>
+  </dl>
+</div>
+
+<p>So the color of the sun is a question of the way. At noon the light comes straight down. In the evening it comes along the ground, and stays in the thick air:</p>
+
+<figure class="lab" data-lab="sun-path" data-title="The way of the sunlight">
+  <figcaption>The path is drawn in air that is 15 times too thick, or you could not see it. The numbers are those of the real one.</figcaption>
+</figure>
+
+<h2 id="sum"><span class="n">4</span>The sky is a sum along your ray</h2>
+
+<p>Where did the blue go? Nowhere: it was scattered, and a part of it comes to your eye from every side. To find the color of one direction, walk along the ray and ask each piece of air what it sends to you:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="A viewer on the ground looks up along a ray. Four points on the ray, each with a parallel arrow of sunlight to it. The light goes to a point through the air, a part of it is scattered toward the viewer, and a part of this arrives.">
+    <path d="M20,236Q380,214 740,236" class="surface"/>
+    <path d="M20,92Q380,40 740,92" class="arrow dashed"/><text x="640" y="66" class="small">the top of the air</text>
+    <circle cx="44" cy="28" r="14" class="light"/>
+    <line x1="110" y1="227" x2="520" y2="66" class="arrow gpu thick"/>
+    <line x1="101" y1="108" x2="166" y2="196" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="162" y1="84" x2="227" y2="172" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="244" y1="52" x2="309" y2="140" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="342" y1="13" x2="407" y2="101" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <g class="accent"><circle cx="171" cy="203" r="6"/><circle cx="232" cy="179" r="6"/><circle cx="314" cy="147" r="6"/><circle cx="412" cy="108" r="6"/></g>
+    <circle cx="110" cy="227" r="7" class="cpu"/><text x="96" y="256" class="mid small">you</text>
+    <text x="392" y="48" class="small t-hot">1 sunlight reaches the point</text>
+    <text x="426" y="128" class="small t-mem">2 a part is scattered to you</text>
+    <text x="262" y="206" class="small t-gpu">3 a part of this arrives</text>
+  </svg>
+  <figcaption>Three factors for each point. This walk is called a <b>ray march</b>.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">sky = sum of T<sub>sun</sub> · scattering · phase · T<sub>view</sub> · length</p>
+  <dl>
+    <dt>T<sub>sun</sub></dt><dd>what is left of the sunlight at the point. Zero where the ground is in the way: this is the shadow of the Earth.</dd>
+    <dt>scattering</dt><dd>how much the air at this height scatters in one km</dd>
+    <dt>phase</dt><dd>which part of it goes to you, and not to another side. It depends only on the angle between your ray and the sunlight.</dd>
+    <dt>T<sub>view</sub></dt><dd>what is left after the way from the point to your eye</dd>
+  </dl>
+</div>
+
+<p>Two things you have seen many times come out of this sum. Nobody has to add them:</p>
+
+<div class="split">
+  <div>
+    <svg viewBox="0 0 320 150" role="img" aria-label="Two rays from a viewer. The one straight up leaves the thick air soon. The one to the horizon stays in it and is much longer.">
+      <rect x="14" y="62" width="292" height="62" class="gpu o-25"/><line x1="14" y1="124" x2="306" y2="124" class="surface"/>
+      <circle cx="50" cy="118" r="5" class="cpu"/>
+      <line x1="50" y1="114" x2="50" y2="20" class="arrow gpu thick" marker-end="url(#ah-gpu)"/><line x1="56" y1="117" x2="300" y2="96" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <text x="62" y="34" class="small">up: little air, deep blue</text><text x="120" y="84" class="small">to the side: much air, pale</text>
+    </svg>
+    <h4>The horizon is brighter</h4>
+    <p>There is more air to look through. It sends so much that the other colors catch up with blue, and the mix is nearly white.</p>
+  </div>
+  <div>
+    <svg viewBox="0 0 320 150" role="img" aria-label="Near mountains are dark, far ones are pale and blue, because the air between sends light.">
+      <rect x="14" y="14" width="292" height="110" fill="rgb(196,214,234)"/>
+      <path d="M14,124V74L70,44L120,76L176,40L240,78L306,52V124z" fill="rgb(160,182,208)"/>
+      <path d="M14,124V96L60,70L130,104L190,76L250,106L306,84V124z" fill="rgb(104,128,150)"/>
+      <path d="M14,124V116L90,96L160,118L240,100L306,114V124z" fill="rgb(44,62,58)"/>
+      <text x="160" y="142" class="mid small">near: dark · far: pale and blue</text>
+    </svg>
+    <h4>Far mountains are blue</h4>
+    <p>The air between you and a mountain is a small sky. The same sum gives its color; the ray only ends earlier.</p>
+  </div>
+</div>
+
+<h2 id="again"><span class="n">5</span>Light that is scattered again</h2>
+
+<p>Scattered light meets more air, and is scattered again. By day this is about 40 % of the blue above you, and with the sun under the horizon it is most of what you see. But to follow every way would need rays from each point of each ray, and again from there.</p>
+
+<p>There is a shortcut. After the second time, light comes from <b>all sides about alike</b>, and nobody can say where it came from first. So each next time gives the same share f of the one before:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="Bars that get shorter by the same factor: the second scattering, then f times it, then f squared times it, and so on. All together they are the second divided by one minus f.">
+    <line x1="40" y1="130" x2="470" y2="130" class="surface"/>
+    <rect x="60" y="30" width="60" height="100" class="gpu"/><rect x="140" y="75" width="60" height="55" class="gpu o-75"/><rect x="220" y="99.7" width="60" height="30.3" class="gpu o-50"/><rect x="300" y="113.4" width="60" height="16.6" class="gpu o-25"/><rect x="380" y="120.8" width="60" height="9.2" class="gpu o-25"/>
+    <text x="90" y="150" class="mid small">2nd time</text><text x="170" y="150" class="mid small">3rd: · f</text><text x="250" y="150" class="mid small">4th: · f²</text><text x="330" y="150" class="mid small">5th: · f³</text><text x="410" y="150" class="mid small">…</text>
+    <line x1="484" y1="80" x2="536" y2="80" class="arrow" marker-end="url(#ah)"/>
+    <rect x="550" y="44" width="186" height="72" rx="6" class="box"/><text x="643" y="74" class="mid">2nd / (1 − f)</text><text x="643" y="98" class="mid small">all of them, for ever</text>
+  </svg>
+  <figcaption>A <b>geometric series</b>. Only the second time and the share f are computed, each with 64 rays to all sides.</figcaption>
+</figure>
+
+<p>Sébastien Hillaire found this for the Unreal Engine in 2020. Before, skies needed a table with four dimensions, and seconds to fill it. Turn the later times off below, and see what is missing:</p>
+
+<figure class="lab" data-lab="sky-dome" data-title="A whole sky">
+  <figcaption>From the horizon to straight up, and once around. The picture is exposed as a camera would do it, or a dusk would be black. The dot is the sun.</figcaption>
+</figure>
+
+<h2 id="tables"><span class="n">6</span>Compute it once: three tables</h2>
+
+<p>32 steps for each of two million pixels is a lot of work, and most of it is the same again. The sky changes slowly from one pixel to the next. So do the work for a few thousand directions, and read it back with a filter. The tables are made in order, because each one needs the one before:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="Three tables in a row. Transmittance, by height and angle. Later scattering, by height and the sun's angle. Sky view, by direction. Then the pixel reads the last one.">
+    <rect x="16" y="40" width="170" height="44" class="mem"/><text x="101" y="67" class="mid">transmittance</text>
+    <text x="101" y="104" class="mid small">what is left of light</text><text x="101" y="122" class="mid small">by height and angle</text>
+    <rect x="270" y="34" width="56" height="56" class="mem"/><text x="298" y="26" class="mid">later scattering</text>
+    <text x="298" y="110" class="mid small">the series of section 5</text><text x="298" y="128" class="mid small">by height and sun angle</text>
+    <rect x="412" y="20" width="130" height="86" class="mem"/><line x1="412" y1="63" x2="542" y2="63" class="arrow dashed"/><text x="477" y="48" class="mid">sky view</text>
+    <text x="477" y="126" class="mid small">the sum of section 4</text><text x="477" y="144" class="mid small">by direction</text>
+    <rect x="628" y="38" width="116" height="50" rx="6" class="gpu"/><text x="686" y="60" class="mid">a pixel</text><text x="686" y="78" class="mid small">one read</text>
+    <line x1="186" y1="62" x2="268" y2="62" class="arrow" marker-end="url(#ah)"/><line x1="326" y1="62" x2="410" y2="62" class="arrow" marker-end="url(#ah)"/><line x1="542" y1="62" x2="626" y2="62" class="arrow" marker-end="url(#ah)"/>
+    <path d="M101,134V178H477V152" class="arrow dashed" marker-end="url(#ah)"/><text x="289" y="196" class="mid small">also read for each step of the sum</text>
+  </svg>
+  <figcaption>The first two tables hold for every viewer and every hour. Only the sky view changes when the sun moves.</figcaption>
+</figure>
+
+<p>A small table must be spent well. Near the horizon the sky changes within a degree, and straight up it hardly changes. So the rows are not spread evenly: they come closer and closer together toward the horizon.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 150" role="img" aria-label="Rows at equal angles. Only one row is near the horizon.">
+      <path d="M40,65.0H280M40,85.0H280M40,55.0H280M40,95.0H280M40,45.0H280M40,105.0H280M40,35.0H280M40,115.0H280M40,25.0H280M40,125.0H280" class="grid"/>
+      <line x1="40" y1="75" x2="280" y2="75" class="arrow hot thick"/><text x="286" y="79" class="small t-hot"></text>
+      <text x="160" y="20" class="mid small">straight up</text><text x="160" y="144" class="mid small">straight down</text>
+    </svg>
+    <h4>Even rows</h4>
+    <p>The orange line is the horizon. The bright band above it is between two rows, and becomes a soft smear.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 150" role="img" aria-label="Rows that are close together at the horizon and far apart elsewhere.">
+      <path d="M40,73.0H280M40,77.0H280M40,67.0H280M40,83.0H280M40,57.0H280M40,93.0H280M40,43.0H280M40,107.0H280M40,25.0H280M40,125.0H280" class="grid"/>
+      <line x1="40" y1="75" x2="280" y2="75" class="arrow hot thick"/>
+      <text x="160" y="20" class="mid small">straight up</text><text x="160" y="144" class="mid small">straight down</text>
+    </svg>
+    <h4>Rows bent to the horizon</h4>
+    <p>The distance from the horizon grows with the <b>square</b> of the row. The same number of rows, and a sharp line.</p>
+  </div>
+</div>
+
+<p>One thing is too small for any of these tables: the <b>sun</b> itself, half a degree wide. It is drawn on top, as a disk with an exact edge.</p>
+
+<h2 id="light"><span class="n">7</span>The sky lights the scene</h2>
+
+<p>The sky is also a lamp, the largest one there is. Two lights come out of the same description, and they must not be mixed up:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="Light from the sun comes from one direction, has the color of the transmittance, and makes sharp shadows. Light from the sky comes from everywhere and is blue, and fills the shadows.">
+    <path d="M30,166H730" class="surface"/>
+    <circle cx="70" cy="36" r="14" class="light"/>
+    <line x1="88" y1="50" x2="306" y2="138" class="arrow hot thick" marker-end="url(#ah-hot)"/><line x1="98" y1="40" x2="322" y2="128" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="130" y="38" class="small t-hot">the sun: one direction, a hard shadow, white to red</text>
+    <rect x="330" y="106" width="60" height="60" class="box"/>
+    <path d="M390,166H520L390,112z" class="cpu o-50"/>
+    <line x1="640" y1="60" x2="486" y2="140" class="arrow cpu" marker-end="url(#ah-cpu)"/><line x1="560" y1="50" x2="452" y2="132" class="arrow cpu" marker-end="url(#ah-cpu)"/><line x1="480" y1="62" x2="424" y2="122" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="650" y="58" class="small t-cpu">the sky:</text><text x="650" y="76" class="small t-cpu">from all sides,</text><text x="650" y="94" class="small t-cpu">blue</text>
+    <text x="455" y="188" class="mid small">so shadows outside are blue, not black</text>
+  </svg>
+  <figcaption>The sun is a <a href="shadow-mapping.html">directional light</a> in the color that section 3 gives. The sky is an <a href="image-based-lighting.html">environment</a>, filtered like a photo.</figcaption>
+</figure>
+
+<h2 id="example"><span class="n">8</span>Worked example: how much blue is left?</h2>
+
+<p>The sun straight above, and then 5° over the horizon, in clear air. These are two states of the first lab; it starts with the first.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Sun at 90°</th><th>Sun at 5°</th></tr>
+  <tr><td>Way through the air, 100 km high</td><td>100 km</td><td>706 km</td></tr>
+  <tr><td>The same, in air as thick as at the ground</td><td>8.0 km</td><td>81 km: <b>ten times</b> as much</td></tr>
+  <tr><td>Blue: taken by the molecules</td><td>0.0331 · 8.0 = 0.265</td><td>0.0331 · 81 = 2.68</td></tr>
+  <tr><td>Blue: taken by dust and ozone</td><td>0.007</td><td>0.07</td></tr>
+  <tr><td><b>Blue that arrives</b></td><td>e<sup>−0.272</sup> = <b>76 %</b></td><td>e<sup>−2.75</sup> = <b>6 %</b></td></tr>
+  <tr><td>Red that arrives, in the same way</td><td>94 %</td><td>54 %</td></tr>
+  <tr><td><b>Red for each blue</b></td><td>1.2: nearly white</td><td><b>8.5</b>: orange</td></tr>
+</table>
+</div>
+
+<p>Nothing in the air changed. Only the way got ten times longer, and a share to the power of ten is small: 0.76<sup>10</sup> = 0.06.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid two">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two suns in the light: the disk in the filtered sky and the directional light both light the same box.">
+      <circle cx="60" cy="30" r="12" class="light"/><path d="M68,42L106,78" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <path d="M52,44L96,92" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="108" y="66" width="40" height="36" class="box"/><line x1="20" y1="102" x2="220" y2="102" class="surface"/>
+      <text x="120" y="122" class="mid small t-bad">the same light, two times</text>
+    </svg>
+    <h4>The sun counts twice</h4>
+    <p>The disk is in the sky that is filtered into light, and a directional light stands for the sun too.</p>
+    <p class="cost"><b>Fix:</b> draw the disk only in the background, and leave it out of the light.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A light that stays white while the sky is red.">
+      <rect x="20" y="16" width="200" height="60" fill="rgb(232,140,86)"/><circle cx="60" cy="68" r="10" fill="rgb(255,214,160)"/><rect x="20" y="76" width="200" height="26" fill="rgb(150,160,140)"/><rect x="130" y="50" width="30" height="40" fill="rgb(240,240,240)"/>
+      <text x="120" y="122" class="mid small t-bad">a red evening, a white wall</text>
+    </svg>
+    <h4>The sun light keeps its color</h4>
+    <p>The sky follows the hour, but the light was set by hand once, and stays white until it is night.</p>
+    <p class="cost"><b>Fix:</b> take its color from the same air, each time the sun moves.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A circle for the planet and a viewer whose height jumps in steps, because a float near 6360 squared has steps of 4.">
+      <path d="M20,96Q120,76 220,96" class="surface"/>
+      <path d="M30,62H70V50H110V66H150V44H190V58H214" class="arrow bad thick"/>
+      <text x="120" y="122" class="mid small t-bad">rings and stripes in the sky</text>
+    </svg>
+    <h4>A planet in 32 bits</h4>
+    <p>Most papers use the distance from the center of the Earth, and its square is 40 million. A float has steps of 4 there, and a height of some meters is lost.</p>
+    <p class="cost"><b>Fix:</b> keep the <b>height</b>, and write r² − R² as h · (2R + h).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Nearly black sky of an evening with normal exposure.">
+      <rect x="20" y="16" width="200" height="86" fill="rgb(8,10,18)"/>
+      <text x="120" y="122" class="mid small t-bad">twenty minutes after sunset</text>
+    </svg>
+    <h4>The evening is black</h4>
+    <p>A dusk has a hundred times less light than a day. The sky is right, but the exposure is still that of noon.</p>
+    <p class="cost"><b>Fix:</b> <a href="auto-exposure.html">auto exposure</a>, or an exposure for each hour.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>On the Moon the sun shines, and the sky is black. Why?</summary>
+  <p>There is no air, so nothing scatters light to your eye. Looking away from the sun, no light comes from there. The sun itself is white, and the shadows are black, as no sky fills them.</p>
+</details>
+
+<details class="quiz">
+  <summary>Blue light is scattered out of the sunlight. Why is a mountain far away blue, and a sunset not?</summary>
+  <p>Two different things reach you. From the sunset comes the light that is <b>left</b>, after the blue is gone. From the air before a dark mountain comes the light that was <b>scattered into</b> your ray, and this is the blue part. Before a bright, snowy mountain very far away both happen, and the snow looks yellow.</p>
+</details>
+
+<details class="quiz">
+  <summary>You make the haze ten times stronger. Why does the sky get white and not gray?</summary>
+  <p>Dust scatters all colors alike, so the light it sends has the color of the sunlight: white. There is now more of it than of the blue from the molecules. Gray would mean that light is lost, and dust absorbs only a tenth of what it takes from the ray.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>A sky is an environment that is made from a description in place of an image. So everything that works with a loaded one works with it: the scene, its rotation, its intensity, and the filters.</p>
+
+<pre><code>SkyDesc desc{.sunDirection = glm::vec3(0.3f, 0.2f, -0.9f), .haze = 2.0f};
+EnvironmentHandle sky = engine.createSky(desc);
+engine.setSceneEnvironment(scene, {.environment = sky});
+
+LightHandle sun = engine.createLight({.type = LightType::DIRECTIONAL,
+                                      .direction = -desc.sunDirection,
+                                      .color = getSunColor(desc),
+                                      .intensity = desc.sunIntensity});
+
+desc.sunDirection = getSunDirection(hour); // later: the sun has moved
+engine.updateSky(sky, desc);</code></pre>
+
+<div class="legend">
+  <span><i class="cpu"></i>on the CPU</span>
+  <span><i class="gpu"></i>a compute pass</span>
+  <span><i class="mem"></i>textures</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="updateSky keeps the description. recordEnvironmentBakes runs four compute shaders: transmittanceMain, scatteringMain, skyViewMain and skyCubeMain. The cube goes through the filters that loaded environments use, into the specular cube and the irradiance cube. The sky pass draws the background from the sky view table.">
+    <rect x="16" y="24" width="150" height="50" rx="6" class="cpu"/><text x="91" y="45" class="mid small mono">updateSky</text><text x="91" y="63" class="mid small">keeps the description</text>
+    <rect x="226" y="14" width="160" height="30" rx="6" class="gpu"/><text x="306" y="34" class="mid small mono">transmittanceMain</text>
+    <rect x="226" y="58" width="160" height="30" rx="6" class="gpu"/><text x="306" y="78" class="mid small mono">scatteringMain</text>
+    <rect x="226" y="102" width="160" height="30" rx="6" class="gpu"/><text x="306" y="122" class="mid small mono">skyViewMain</text>
+    <rect x="226" y="176" width="160" height="30" rx="6" class="gpu"/><text x="306" y="196" class="mid small mono">skyCubeMain</text>
+    <rect x="446" y="14" width="130" height="30" class="mem"/><text x="511" y="34" class="mid small">256 × 64</text>
+    <rect x="446" y="58" width="130" height="30" class="mem"/><text x="511" y="78" class="mid small">32 × 33</text>
+    <rect x="446" y="102" width="130" height="30" class="mem"/><text x="511" y="122" class="mid small">192 × 128</text>
+    <rect x="446" y="176" width="130" height="30" class="mem"/><text x="511" y="196" class="mid small">cube, 6 × 256²</text>
+    <line x1="166" y1="49" x2="224" y2="30" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <path d="M386,191H444" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M386,29H444" class="arrow gpu" marker-end="url(#ah-gpu)"/><path d="M386,73H444" class="arrow gpu" marker-end="url(#ah-gpu)"/><path d="M386,117H444" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M511,44V56" class="arrow mem" marker-end="url(#ah-mem)"/><path d="M511,88V100" class="arrow mem" marker-end="url(#ah-mem)"/><path d="M511,132V154H306V174" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="620" y="94" width="126" height="46" rx="6" class="gpu"/><text x="683" y="114" class="mid small">the background,</text><text x="683" y="130" class="mid small">and the sun's disk</text>
+    <line x1="576" y1="117" x2="618" y2="117" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="620" y="168" width="126" height="46" rx="6" class="gpu"/><text x="683" y="188" class="mid small">the filters of</text><text x="683" y="204" class="mid small">every environment</text>
+    <line x1="576" y1="191" x2="618" y2="191" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="683" y1="214" x2="683" y2="238" class="arrow gpu" marker-end="url(#ah-gpu)"/><text x="683" y="256" class="mid small">specular and irradiance cubes:</text><text x="683" y="274" class="mid small">the light of the scene</text>
+    <text x="16" y="110" class="small">All of it is one bake,</text><text x="16" y="128" class="small">recorded before the frame's</text><text x="16" y="146" class="small">passes, only after a change.</text>
+  </svg>
+  <figcaption>What is filled top to bottom reads what is above it. A sky that does not change costs one triangle, like a loaded one.</figcaption>
+</figure>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Air</td><td>The Earth's, from the paper: radius 6360 km, 100 km of air. <code>SkyDesc::haze</code> multiplies the dust, 1 is a clear day.</td></tr>
+  <tr><td>Steps</td><td>32 along a view ray, 20 along each of the 64 rays of the later scattering, 40 for the transmittance. Short near the viewer, long far away.</td></tr>
+  <tr><td>Later scattering</td><td>The last row of its table holds something else: the light of the whole sky on the ground, which the ground then sends back.</td></tr>
+  <tr><td>Sun</td><td><code>getSunColor</code> on the CPU, with the same numbers. Its disk is at most <code>MAX_SUN_DISK</code> 200 times its light on a surface, not the real 15 000, which <a href="bloom.html">bloom</a> would spread over the whole image.</td></tr>
+  <tr><td>Height</td><td><code>SkyDesc::altitude</code>, in meters. From a plane the sky is darker, and the horizon is below the eye.</td></tr>
+  <tr><td>A change</td><td>The whole bake again, at most every second frame, so the commands of two bakes never share a texture. In between, the sky is that of the last one.</td></tr>
+  <tr><td>Cost</td><td>0.63 ms on an M4 Pro for one bake, the filters included, in every second frame while the sun moves. Nothing while it stands still. The three tables take 0.34 MB.</td></tr>
+  <tr><td>Left out</td><td>Clouds, the moon and the stars, and the air between the camera and the scene.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>API</td><td><code>SkyDesc</code> and <code>getSunColor</code> in <code>include/rasm/sky.h</code>, <code>Renderer::createSky</code>, <code>Renderer::updateSky</code></td></tr>
+  <tr><td>The air</td><td><code>shaders/lib/atmosphere.slang</code>: what is in it, and the bent coordinates of each table</td></tr>
+  <tr><td>The tables</td><td><code>shaders/passes/skyAtmosphere.slang</code>: one <code>march</code> for all of them</td></tr>
+  <tr><td>The bake</td><td><code>recordSkyBake</code> in <code>src/renderer/environmentBake.cpp</code></td></tr>
+  <tr><td>The background</td><td><code>getSkyColor</code> in <code>shaders/passes/sky.slang</code></td></tr>
+  <tr><td>Example</td><td><code>examples/41_sky/main.cpp</code>: a day in a valley</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>The numbers of the air are in <code>atmosphere.slang</code> and in <code>sky.cpp</code>. Change both, or the sun and its sky have different air.</li>
+    <li>Heights stay heights. No squared distance from the center of the Earth in a float.</li>
+    <li>The sun's disk is never in the cube that is filtered.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Sébastien Hillaire, <a href="https://sebh.github.io/publications/egsr2020.pdf">"A Scalable and Production Ready Sky and Atmosphere Rendering Technique"</a> (EGSR 2020): the method of this page, and its numbers.</li>
+  <li>Eric Bruneton, Fabrice Neyret, <a href="https://inria.hal.science/inria-00288758/en">"Precomputed Atmospheric Scattering"</a> (2008): the tables before it, and the coordinates of the transmittance.</li>
+  <li>Eric Bruneton, <a href="https://ebruneton.github.io/precomputed_atmospheric_scattering/">the same with all its math explained</a> (2017), with ozone and real spectra.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

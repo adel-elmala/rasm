@@ -121,7 +121,7 @@ struct Handle
   <tr><td><code>CommandBufferHandle</code></td><td>a command buffer: <a href="low-level.html#createCommandBuffer">createCommandBuffer</a>; the one being recorded from <a href="low-level.html#getCommandBuffer">getCommandBuffer</a></td></tr>
   <tr><td><code>FenceHandle</code></td><td>a timeline fence: <a href="low-level.html#createFence">createFence</a></td></tr>
   <tr><td><code>QueryPoolHandle</code></td><td>timestamp queries: <a href="low-level.html#createTimestampQueryPool">createTimestampQueryPool</a></td></tr>
-  <tr><td><code>EnvironmentHandle</code></td><td>an environment, an HDR sky photo that lights scenes: <a href="scene.html#loadEnvironment">loadEnvironment</a></td></tr>
+  <tr><td><code>EnvironmentHandle</code></td><td>an environment, an HDR sky photo or a computed sky that lights scenes: <a href="scene.html#loadEnvironment">loadEnvironment</a>, <a href="scene.html#createSky">createSky</a></td></tr>
   <tr><td><code>FontHandle</code></td><td>a font's distance atlas on the GPU, for labels: <a href="scene.html#createFont">createFont</a></td></tr>
   <tr><td><code>TileHandle</code></td><td>a tile record of a <a href="engine.html#TileStreamer">TileStreamer</a>: <a href="engine.html#TileStreamer">createTile</a></td></tr>
   <tr><td><code>ReadbackHandle</code></td><td>a copy of an image to the CPU, done a few frames later: <a href="engine.html#readFrame">readFrame</a>, <a href="engine.html#readTexture">readTexture</a></td></tr>
