@@ -43,6 +43,11 @@ PAGES = {
         f"""<a href="https://sketchfab.com/3d-models/ancient-egyptian-pottery-690932f4d1c3450da7af05aa4d801273">Ancient Egyptian Pottery</a> by
         <a href="https://sketchfab.com/stef.bracke">stef.bracke</a> ({CC_BY}).""",
         ["models/gltf/ancient_egyptian_pottery"], []),
+    "43_guide_labs": (
+        "The scenes of the guides' labs",
+        'A road with shadows. <a href="?scene=lights">The yard of lights</a> and <a href="?scene=edges">the fence and the wheel</a> are the other two. '
+        'They run inside the guides on <a href="../guides/cascaded-shadows.html">shadows</a>, <a href="../guides/clustered-lighting.html">lights</a> and <a href="../guides/msaa.html">anti-aliasing</a>.',
+        "", [], []),
     "rasm_viewer": (
         "Point cloud viewer",
         "Open a LAS or LAZ file from your computer, or a COPC file from the web. The file stays on your computer. "

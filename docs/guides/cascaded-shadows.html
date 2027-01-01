@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cascaded Shadow Maps · RASM</title>
 <meta name="description" content="How cascaded shadow maps work: split the camera's view by depth, give each slice its own shadow map, fit a stable box around each slice, snap it to whole texels, and pick the cascade per pixel. Then how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/shadowCascades.cpp src/renderer/shadowCascades.h shaders/lib/shadow.slang shaders/lib/clipPlanes.slang shaders/lib/core.slang shaders/lib/pbr.slang src/renderer/gpuScene.cpp src/renderer/uberMaterialTypes.h include/rasm/scene.h include/rasm/renderer.h examples/06_shadows/main.cpp">
+<meta name="rasm-sources" content="src/renderer/shadowCascades.cpp src/renderer/shadowCascades.h shaders/lib/shadow.slang shaders/lib/clipPlanes.slang shaders/lib/core.slang shaders/lib/pbr.slang src/renderer/gpuScene.cpp src/renderer/uberMaterialTypes.h include/rasm/scene.h include/rasm/renderer.h examples/06_shadows/main.cpp examples/43_guide_labs/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -178,6 +178,12 @@
 
 <figure class="lab" data-lab="csm-splits" data-title="Split the view">
   <figcaption>Change the number of cascades, the mix and the distance. Find the mix where cascade 0 is short but not wasted: with lambda 1 it ends half a unit from the camera. The camera has a 45° field of view and a 16:9 image; each map has 2048 texels per side, and a unit is one meter.</figcaption>
+</figure>
+
+<p>Numbers say how large a texel is. Your eye says whether that matters. This road is drawn by RASM itself, in this page:</p>
+
+<figure class="lab" data-lab="csm-live" data-title="The same cascades on a real road">
+  <figcaption>Start RASM, then take the cascades away one by one and watch the railing's shadow. Turn on the colored lines to see where each cascade ends. It needs a browser with WebGPU.</figcaption>
 </figure>
 
 <h2 id="fit"><span class="n">4</span>Fitting a box around a slice</h2>

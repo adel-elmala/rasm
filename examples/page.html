@@ -10,6 +10,11 @@
   body.full { display: flex; flex-direction: column; height: 100vh; }
   body.full canvas { width: 100%; flex: 1; min-height: 0; aspect-ratio: auto; }
   body.full p { margin: 6px 12px; font-size: 13px; }
+  /* Inside a guide (docs/assets/lab.js, lab.live): the picture alone, which scrolls with the page around it. */
+  body.embed { overflow: hidden; }
+  body.embed canvas { width: 100vw; pointer-events: none; }
+  body.embed #about { display: none; }
+  body.embed #status { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; }
   p { margin: 12px 16px; }
   a { color: #8ab4f8; }
 </style>
@@ -19,6 +24,7 @@
 <p id="status">Loading the shaders...</p>
 <div id="about"></div>
 <script>
+if (parent !== window) document.body.classList.add("embed");
 const statusLine = document.getElementById("status");
 let missing = navigator.gpu ? "" : "WebGPU";
 #if ASYNCIFY == 2

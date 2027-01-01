@@ -1,16 +1,17 @@
 include(RasmExample)
 
-# The web preset's examples are pages: 21_renderer.html, the renderer alone, and three with an Engine, which the docs
-# site shows live: a map, a point cloud and a model. Each fetches the WGSL shader pack beside it (page.html) and its
+# The web preset's examples are pages: 21_renderer.html, the renderer alone, and four with an Engine, which the docs
+# site shows live: a map, a point cloud, a model and the scenes that run inside the guides. Each fetches the WGSL shader pack beside it (page.html) and its
 # files (webPage.h). The program waits for the GPU and for the next frame, so the browser must be able to suspend it:
 # JSPI, or ASYNCIFY for a browser without it, which makes the program larger.
 if (EMSCRIPTEN)
     set(RASM_WEB_SUSPEND JSPI CACHE STRING "How a page's program waits: JSPI or ASYNCIFY")
-    set(pages 21_renderer 24_map_tiles 28_point_cloud 40_web_model)
+    set(pages 21_renderer 24_map_tiles 28_point_cloud 40_web_model 43_guide_labs)
     rasm_add_example(21_renderer rasm::renderer)
     rasm_add_example(24_map_tiles)
     rasm_add_example(28_point_cloud)
     rasm_add_example(40_web_model)
+    rasm_add_example(43_guide_labs)
     # What a page's program is linked with, here and in apps/viewer. EXIT_RUNTIME tells the page when main returned, which it only does when something failed. Asyncify saves the
     # suspended calls in a stack of its own, 4 KB by default.
     set(options -s${RASM_WEB_SUSPEND}=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB
@@ -73,6 +74,7 @@ find_package(Threads REQUIRED)
 target_include_directories(42_fox_game SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 target_compile_definitions(42_fox_game PRIVATE MA_NO_DECODING MA_NO_GENERATION MA_NO_NULL)
 target_link_libraries(42_fox_game PRIVATE Threads::Threads ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Linux>:m>)
+rasm_add_example(43_guide_labs)
 # Loads a package its build cooks with rasm-cook (rasm_cook_assets): build/<preset>/examples/cooked, which any example
 # also loads with --cooked <dir>. QUALITY fast keeps the cook short; a game ships with the default quality.
 if (TARGET rasm::cook)
