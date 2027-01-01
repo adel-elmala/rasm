@@ -166,15 +166,16 @@
 <table>
   <tr><th></th><th>Guide</th><th>The question it answers</th></tr>
   <tr><td>1</td><td><a href="image-based-lighting.html">Image-based lighting</a></td><td>How does the sky light a scene?</td></tr>
-  <tr><td>2</td><td><a href="shadow-mapping.html">Shadow mapping</a></td><td>How does a pixel know that it is in shadow?</td></tr>
-  <tr><td>3</td><td><a href="cascaded-shadows.html">Cascaded shadow maps</a></td><td>How are shadows sharp near the player and still there far away?</td></tr>
-  <tr><td>4</td><td><a href="keyframe-animation.html">Keyframe animation</a></td><td>How does a clip move the parts of a model?</td></tr>
-  <tr><td>5</td><td><a href="skinning.html">Skinning</a></td><td>How does a character bend at its joints?</td></tr>
-  <tr><td>6</td><td><a href="animation-blending.html">Animation blending</a></td><td>How does a walk become a run without a jump?</td></tr>
-  <tr><td>7</td><td><a href="gpu-particles.html">GPU particles</a></td><td>How do you draw fire, smoke and sparks?</td></tr>
-  <tr><td>8</td><td><a href="tone-mapping.html">Tone mapping and exposure</a></td><td>How does bright light fit on a screen?</td></tr>
-  <tr><td>9</td><td><a href="msaa.html">MSAA and alpha-to-coverage</a></td><td>Why do edges look like stairs, and what smooths them?</td></tr>
-  <tr><td>10</td><td><a href="asset-streaming.html">Streaming assets in the background</a></td><td>How does the next level load while you play?</td></tr>
+  <tr><td>2</td><td><a href="ambient-occlusion.html">Ambient occlusion</a></td><td>Why does a chair stand on the floor and not float over it?</td></tr>
+  <tr><td>3</td><td><a href="shadow-mapping.html">Shadow mapping</a></td><td>How does a pixel know that it is in shadow?</td></tr>
+  <tr><td>4</td><td><a href="cascaded-shadows.html">Cascaded shadow maps</a></td><td>How are shadows sharp near the player and still there far away?</td></tr>
+  <tr><td>5</td><td><a href="keyframe-animation.html">Keyframe animation</a></td><td>How does a clip move the parts of a model?</td></tr>
+  <tr><td>6</td><td><a href="skinning.html">Skinning</a></td><td>How does a character bend at its joints?</td></tr>
+  <tr><td>7</td><td><a href="animation-blending.html">Animation blending</a></td><td>How does a walk become a run without a jump?</td></tr>
+  <tr><td>8</td><td><a href="gpu-particles.html">GPU particles</a></td><td>How do you draw fire, smoke and sparks?</td></tr>
+  <tr><td>9</td><td><a href="tone-mapping.html">Tone mapping and exposure</a></td><td>How does bright light fit on a screen?</td></tr>
+  <tr><td>10</td><td><a href="msaa.html">MSAA and alpha-to-coverage</a></td><td>Why do edges look like stairs, and what smooths them?</td></tr>
+  <tr><td>11</td><td><a href="asset-streaming.html">Streaming assets in the background</a></td><td>How does the next level load while you play?</td></tr>
 </table>
 </div>
 <p>Try it in your browser: <a href="https://adel-elmala.github.io/rasm/live/40_web_model.html">a glTF model</a>. On a desktop: <samp>examples/36_animation_player</samp> and <samp>examples/38_particles</samp>. Before you ship, read <a href="texture-compression.html">Texture compression</a> and then <a href="asset-cooking.html">Asset cooking</a>.</p>
@@ -225,6 +226,7 @@
   <tr><td>smooth edges, thin lines and highlights over frames</td><td><a href="taa.html">Temporal anti-aliasing</a></td></tr>
   <tr><td>make bright lights glow</td><td><a href="bloom.html">Bloom</a></td></tr>
   <tr><td>light a scene with a sky photo, show the sky behind it</td><td><a href="image-based-lighting.html">Image-based lighting</a></td></tr>
+  <tr><td>darken corners and the ground under things</td><td><a href="ambient-occlusion.html">Ambient occlusion</a></td></tr>
   <tr><td>add shadows to a scene</td><td><a href="shadow-mapping.html">Shadow mapping</a>, <a href="cascaded-shadows.html">Cascaded shadow maps</a>, <a href="local-light-shadows.html">Shadows of spot and point lights</a></td></tr>
   <tr><td>play a glTF model's animations</td><td><a href="keyframe-animation.html">Keyframe animation</a></td></tr>
   <tr><td>cross-fade clips, layer an upper-body clip over a walk, add an additive clip, hear footstep events</td><td><a href="animation-blending.html">Animation blending</a></td></tr>

@@ -240,6 +240,8 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
             }
             for (uint32_t kind = 0; kind < 8; ++kind)
                 rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
+            for (uint32_t kind = 0; kind < 4; ++kind)
+                rasm::listOcclusionShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
@@ -279,6 +281,8 @@ TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, an
             }
             for (uint32_t kind = 0; kind < 8; ++kind)
                 rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
+            for (uint32_t kind = 0; kind < 4; ++kind)
+                rasm::listOcclusionShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }

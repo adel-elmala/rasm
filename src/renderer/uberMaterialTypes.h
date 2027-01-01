@@ -860,6 +860,10 @@ namespace rasm::gfx
         uint32_t         clipPlaneCount;            // planes in clipPlanes: the camera's, or a cascade's around its casters; 0: nothing is cut
         uint32_t         pickRect[2];               // a pick's own copy only: what getPickPosition (pick.slang) stretches over the viewport, in the view's pixels, x | y << 16 and width | height << 16
         glm::vec4        clipPlanes[MAX_CLIP_PLANES]; // render space, kept where dot(xyz, p) + w >= 0 (lib/clipPlanes.slang)
+        uint32_t         occlusionTexture;          // bindless: the view's ambient occlusion at half its size (lib/ambientOcclusion.slang); INVALID_TEXTURE_INDEX: none
+        float            occlusionRadius;           // how far a surface looks for what hides the light, in world units
+        float            occlusionStrength;         // 0 to 1: the share of the occlusion that counts
+        float            occlusionPixelsPerUnit;    // pixels of the half-size image per world unit, at clip w 1
     };
 
     struct PushConstants
@@ -1086,7 +1090,8 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, slotCount) == 2504, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, clipPlaneCount) == 2508, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, clipPlanes) == 2520, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2648, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, occlusionTexture) == 2648, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2664, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
     static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");

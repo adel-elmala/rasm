@@ -101,7 +101,7 @@ namespace rasm::c
                 return false;
             }
             rasm_view values = toC(View{});
-            if (!readSized(element, sizeof(rasm_view), &values, sizeof(values), function, "view") || !checkView(values, function))
+            if (!readSized(element, VIEW_MIN_SIZE, &values, sizeof(values), function, "view") || !checkView(values, function))
                 return false;
             converted[i] = toCpp(values);
             // The shadows, an array that steps by its first element's size too.
@@ -152,7 +152,7 @@ rasm_result RASM_CALL rasm_view_init(rasm_view *view, uint32_t size)
 try
 {
     const rasm_view defaults = c::toC(View{});
-    return c::initSized(view, size, sizeof(rasm_view), &defaults, sizeof(defaults), __func__, "view");
+    return c::initSized(view, size, c::VIEW_MIN_SIZE, &defaults, sizeof(defaults), __func__, "view");
 }
 RASM_C_CATCH_RESULT
 

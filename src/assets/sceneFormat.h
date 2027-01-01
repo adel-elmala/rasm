@@ -68,6 +68,7 @@ namespace rasm
         CameraController            controller      = {.type = CameraController::Type::NONE};
         float                       exposure        = 1.0f;
         float                       bloomStrength   = 0.04f;
+        AmbientOcclusion            ambientOcclusion = {};
         Grid                        grid            = {};
         ClipPlanes                  clipPlanes      = {};
     };

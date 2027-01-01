@@ -452,6 +452,7 @@
   <tr><td>A new kind of target</td><td>A view with TAA, MSAA or an export queues its variants at the front, from <code>createSceneView</code>.</td></tr>
   <tr><td>Debug views</td><td>Not in the startup list. <code>setDebugView</code> queues their shaders at the front, and the view draws shaded until all of them are ready (<code>pending</code>).</td></tr>
   <tr><td>Clip planes</td><td>Not in the startup list. The first <code>setCameraClipPlanes</code> with a plane queues the clipped variants of the surfaces (<code>listClipShaders</code>) at the front, and a frame that needs one waits for it.</td></tr>
+  <tr><td>Ambient occlusion</td><td><code>listOcclusionShaders</code>: at the start of the list with <code>RendererConfig::ambientOcclusion</code>, else at the front of the queue when the first view with it is made.</td></tr>
   <tr><td>Workers</td><td><code>RendererConfig::shaderThreads</code>: 0 takes half the hardware threads, at most 8. They run at a lower priority (<code>lowerThreadPriority</code>).</td></tr>
   <tr><td>Sessions</td><td>A <code>SlangContext</code>: a Slang global session and a session. A worker takes an idle one or makes one, only when the shader pack and the disk cache both miss. All are freed once no queued shader is open. The main thread has its own, made at its first compile and kept.</td></tr>
   <tr><td>One parse</td><td><code>runPrefetch</code> takes the front of the queue and every queued shader of the same source. A context keeps each module it loaded, found by the source's hash.</td></tr>
@@ -476,7 +477,7 @@
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The lists</td><td><code>listWarmupShaders</code>, <code>listSceneShaders</code>, <code>listClipShaders</code>, <code>listDebugShaders</code> and, for a shader pack, <code>listPackShaders</code> in <code>src/renderer/pipelineWarmup.cpp</code></td></tr>
+  <tr><td>The lists</td><td><code>listWarmupShaders</code>, <code>listSceneShaders</code>, <code>listClipShaders</code>, <code>listOcclusionShaders</code>, <code>listDebugShaders</code> and, for a shader pack, <code>listPackShaders</code> in <code>src/renderer/pipelineWarmup.cpp</code></td></tr>
   <tr><td>One key on both sides</td><td><code>getShaderVariant</code> there, called by the lists and by <code>createScenePipeline</code>, <code>createMeshScenePipeline</code> and the picks</td></tr>
   <tr><td>The queue and the workers' job</td><td><code>ShaderCompiler::prefetch</code>, <code>runPrefetch</code>, <code>endPrefetch</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
   <tr><td>When a frame asks</td><td><code>ShaderCompiler::compileFromString</code>, with <code>wait</code> false for a draw that may skip frames</td></tr>

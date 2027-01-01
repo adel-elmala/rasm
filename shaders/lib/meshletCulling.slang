@@ -10,6 +10,7 @@
 
 static const uint   CULL_EARLY          = 0;            // Must match CULL_EARLY and CULL_LATE in gpuScene.cpp.
 static const uint   CULL_LATE           = 1;
+static const uint   CULL_UNCOUNTED      = 2;            // or'ed to the phase: these draws were counted in another pass. Must match CULL_UNCOUNTED in gpuScene.h.
 static const uint   MESHLET_CHUNK_SIZE  = 64;           // meshlets per chunk, a thread each
 // A chunk: x = the draw in allDrawsPtr, y = lod | CHUNK_* flags, z = its first meshlet in the LOD, w = its meshlets.
 static const uint   CHUNK_LOD_MASK      = 0xFF;
@@ -175,7 +176,7 @@ uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
     if (late && hasBits && (entry.y & CHUNK_WHOLE) == 0 && lane < 2 && entry.z + lane * 32 < lod.meshletCount)
         (*scene).meshletVisibilityPtr[uint((*instance).meshletVisibility) + entry.z / 32 + lane] = groupAtomicLoad(chunkBits[lane]);
     uint2 mask          = uint2(groupAtomicLoad(chunkMask[0]), groupAtomicLoad(chunkMask[1]));
-    if (lane == 0)
+    if (lane == 0 && (pc.argument & CULL_UNCOUNTED) == 0)
     {
         uint visibleCount = countbits(mask.x) + countbits(mask.y);
         if (visibleCount > 0)

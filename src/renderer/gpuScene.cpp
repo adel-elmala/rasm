@@ -67,11 +67,9 @@ namespace rasm
 
     namespace
     {
-        constexpr uint32_t CULL_GROUP_SIZE = 64;        // numthreads of cull.slang
-        constexpr uint32_t HIZ_GROUP_SIZE = 8;          // numthreads of hiz.slang, in x and y
-        constexpr uint32_t LABEL_DEPTH_GROUP_SIZE = 64; // numthreads of labelDepth.slang
-        constexpr uint32_t CULL_EARLY = 0;              // the cull phases of cull.slang
-        constexpr uint32_t CULL_LATE = 1;
+        constexpr uint32_t CULL_GROUP_SIZE = 64;                     // numthreads of cull.slang
+        constexpr uint32_t HIZ_GROUP_SIZE = 8;                       // numthreads of hiz.slang, in x and y
+        constexpr uint32_t LABEL_DEPTH_GROUP_SIZE = 64;              // numthreads of labelDepth.slang
         constexpr uint32_t OCCLUSION_MIN_TRIANGLES = 128 * 1024;     // hidden triangles a frame from which occlusion culling pays for its passes (P69: it broke even at about 280,000 on an M4 Pro)
         constexpr uint32_t OCCLUSION_MIN_DRAWS_SHARE = 16;           // or hidden draws, one of this many: few triangles may still cover many pixels
         constexpr uint32_t OCCLUSION_RETRY_FRAMES = 32;              // frames until a view that left it out tries again
@@ -598,7 +596,7 @@ namespace rasm
     ShadedPipelines &getShadedPipelines(GpuScene &gpuScene, RenderContext &ctx, const SceneView &view)
     {
         const RenderTarget &target = ctx.getRenderTarget(view.renderTarget);
-        ShadedPipelines *shaded = view.clipped ? gpuScene.clipShaded : gpuScene.shaded;
+        ShadedPipelines *shaded = view.clipped ? gpuScene.clipShaded : (view.occluded ? gpuScene.occlusionShaded : gpuScene.shaded);
         if (target.colorCount == 2)
             return shaded[MOTION_VARIANT];
         const uint32_t samples = std::min(static_cast<uint32_t>(std::countr_zero(target.samples)), SAMPLE_VARIANTS - 1);
@@ -614,10 +612,11 @@ namespace rasm
         return ctx.getRenderTarget(view.renderTarget).colorCount == 2 ? "#define RASM_MOTION_VECTORS 1\n" : "";
     }
 
-    // The defines of every rasm.slang pipeline of the view: a view with clip planes cuts its surfaces per pixel.
+    // The defines of every rasm.slang pipeline of the view: a view with clip planes cuts its surfaces per pixel, and one
+    // with ambient occlusion reads it.
     std::string getSurfaceDefines(RenderContext &ctx, const SceneView &view)
     {
-        return std::string(getMotionDefine(ctx, view)) + (view.clipped ? CLIP_DEFINE : "");
+        return std::string(getMotionDefine(ctx, view)) + (view.clipped ? CLIP_DEFINE : (view.occluded ? OCCLUSION_DEFINE : ""));
     }
 
     uint64_t getSceneDataAddress(RenderContext &ctx, const GpuScene &gpuScene, uint32_t frame, uint32_t view)
@@ -1339,7 +1338,7 @@ namespace rasm
     // reads them, after the slot's fence, so views need no order between them. The draws read the shadows' maps, so
     // they run after the passes that drew them.
     bool Renderer::addScenePasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget, const SceneShadow *shadows, uint32_t shadowCount,
-                                  const RenderTargetHandle *sampled, uint32_t sampledCount)
+                                  const RenderTargetHandle *sampled, uint32_t sampledCount, bool ambientOcclusion)
     {
         if (!isLive(camera))
         {
@@ -1377,6 +1376,11 @@ namespace rasm
         if (shadowCount > 0 && depthOnly)
         {
             spdlog::error("addScenePasses draws a depth-only target without shading, so it takes no shadow.");
+            return false;
+        }
+        if (ambientOcclusion && depthOnly)
+        {
+            spdlog::error("addScenePasses draws a depth-only target without shading, so it takes no ambient occlusion.");
             return false;
         }
         if (shadowCount > MAX_VIEW_SHADOWS || (shadowCount > 0 && shadows == nullptr))
@@ -1441,7 +1445,7 @@ namespace rasm
             }
         }
 
-        return addSceneViewPasses(graph, scene, camera, renderTarget, 0, shadows, shadowCount, depthOnly, sampled, sampledCount, nullptr);
+        return addSceneViewPasses(graph, scene, camera, renderTarget, 0, shadows, shadowCount, depthOnly, sampled, sampledCount, nullptr, ambientOcclusion);
     }
 
     // A light's shadow: depth-only maps, each drawn by its own scene view, with LODs from the camera. A directional
@@ -1533,7 +1537,7 @@ namespace rasm
         for (uint32_t i = 0; i < viewCount; ++i)
         {
             const size_t firstPass = graph.passes.size();
-            if (!addSceneViewPasses(graph, scene, camera, shadow.map, i, &shadow, 1, true, nullptr, 0, shared))
+            if (!addSceneViewPasses(graph, scene, camera, shadow.map, i, &shadow, 1, true, nullptr, 0, shared, false))
                 return {};
             // The caller's map may hold another view's depth from earlier in the frame (the ViewGraph's shadow sets):
             // the first pass that draws it, or a cube's face, clears it.
@@ -1550,7 +1554,7 @@ namespace rasm
     }
 
     bool Renderer::addSceneViewPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget, uint32_t face, const SceneShadow *shadows, uint32_t shadowCount, bool depthOnly,
-                                      const RenderTargetHandle *sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses> &shared)
+                                      const RenderTargetHandle *sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses> &shared, bool ambientOcclusion)
     {
         // A view's passes run once per frame: a second set would read its own visibility as last frame's.
         for (uint32_t heldView : graph.sceneViews)
@@ -1563,10 +1567,18 @@ namespace rasm
             }
         }
 
+        OcclusionTargets occlusionTargets;
+        if (ambientOcclusion && !createOcclusionTargets(graph, renderTarget, occlusionTargets))
+            return false;
         const uint32_t view = createSceneView(scene, camera, renderTarget, face, shadows, shadowCount, depthOnly);
         if (view == UINT32_MAX)
             return false;
         graph.sceneViews.push_back(view);
+        if (ambientOcclusion)
+        {
+            const RenderTarget &target = ctx.getRenderTarget(renderTarget);
+            warmOcclusionPipelines(target.colorCount == 2, target.samples > 1);
+        }
         // Every view of the graph draws the animated sub-meshes with the matrices of one Animate pass.
         addAnimationPass(graph);
         const SceneView &sceneView = gpuScene->views[view];
@@ -1666,8 +1678,10 @@ namespace rasm
                     if (sceneView.meshletVisibility.isValid())
                         builder.readPrevious(sceneView.meshletVisibility);
                 },
-                [this, view](RenderContext &)
+                [this, view, occlusionTargets](RenderContext &)
                 {
+                    // Graphs may share the view, and the targets are of the one that runs.
+                    gpuScene->views[view].occlusionTargets = occlusionTargets;
                     prepareSceneView(view);
                     recordSceneCulling(&view, 1, CULL_EARLY);
                     if (gpuScene->views[view].ready)
@@ -1691,6 +1705,8 @@ namespace rasm
             shared->draw = static_cast<uint32_t>(graph.passes.size() - 1);
             return true;
         }
+        if (ambientOcclusion)
+            addAmbientOcclusionPasses(graph, view, occlusionTargets, sampled, sampledCount);
         // The sky goes behind what the view's last draw pass of the frame drew: the late pass, unless this frame has
         // none (no Hi-Z, or frozen culling).
         // With mesh shaders the draw passes cull the meshlets themselves (lib/meshletTask.slang): the early one reads the
@@ -1703,12 +1719,14 @@ namespace rasm
             [&](PassBuilder &builder)
             {
                 drawScenePass(builder);
+                if (ambientOcclusion)
+                    builder.read(occlusionTargets.blurred);
                 if (meshletBitsInDraws)
                     builder.readPrevious(sceneView.meshletVisibility);
             },
             [this, view](RenderContext &)
             {
-                drawSceneView(view, CULL_EARLY);
+                drawSceneView(view, CULL_EARLY, gpuScene->views[view].depthOnly);
                 if (!gpuScene->views[view].late)
                 {
                     drawViewGlyphs(view);
@@ -1815,6 +1833,8 @@ namespace rasm
             [&](PassBuilder &builder)
             {
                 drawScenePass(builder);
+                if (ambientOcclusion)
+                    builder.read(occlusionTargets.blurred);
                 if (ctx.hasMeshShaders())
                     builder.read(sceneView.hiz);
                 if (meshletBitsInDraws)
@@ -1822,7 +1842,7 @@ namespace rasm
             },
             [this, view](RenderContext &)
             {
-                drawSceneView(view, CULL_LATE);
+                drawSceneView(view, CULL_LATE, gpuScene->views[view].depthOnly);
                 drawViewGlyphs(view);
                 drawPointResolve(view);
                 drawSky(view);
@@ -2078,6 +2098,7 @@ namespace rasm
         view.drawParticles = false;
         view.particleDepthCopy = false;
         view.particlesOnly = false;
+        view.ambientOcclusion = false;
 
         const auto &drawList = gpuScene->drawLists[view.scene.index];
         const auto frame = static_cast<uint32_t>(frameCount);
@@ -2088,6 +2109,9 @@ namespace rasm
         const ExportViewFrame *exportFrame = exports ? getExportViewFrame(*exports, view.scene, view.camera, view.renderTarget) : nullptr;
         view.exported = exportFrame != nullptr;
         view.clipped = !view.depthOnly && registry.cameras[view.camera.index].clipPlanes.count > 0;
+        // A debug view shows no light, and a cut of the clip planes would not open the depth, so what they cut away would
+        // still hide light.
+        view.occluded = view.occlusionTargets.depth.isValid() && !view.clipped && debugView == DebugView::NONE;
         if (exportFrame != nullptr && exportFrame->idle)
             return;
         if (drawList.draws.empty() || (drawList.staleSlots & (1u << frame)) != 0)
@@ -2153,13 +2177,18 @@ namespace rasm
         const bool hasPlainMask = hasPlainRun(drawList, AlphaMode::MASK);
         if (!view.depthOnly && hasPlain && !shaded.plainPipeline.isValid())
             shaded.plainPipeline = createScenePipeline("rasmPlain", "passes/rasm.slang", getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
-        if (view.depthOnly && !gpuScene->depthPipeline.isValid())
+        // A shaded view with ambient occlusion draws its depth first, with the depth-only pipelines.
+        const bool drawsDepth = view.depthOnly || view.occluded;
+        const RenderTargetHandle depthTarget = view.depthOnly ? view.renderTarget : view.occlusionTargets.depth;
+        if (drawsDepth && !gpuScene->depthPipeline.isValid())
         {
-            gpuScene->depthPipeline = createScenePipeline("shadow", "passes/shadow.slang", "", view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
+            gpuScene->depthPipeline = createScenePipeline("shadow", "passes/shadow.slang", "", depthTarget, "vertMain", "fragMain", BlendMode::NONE, true);
             if (!gpuScene->depthPipeline.isValid())
             {
                 spdlog::error("Failed to create the depth-only pipeline for the scene.");
-                return;
+                // A shaded view is then drawn without its occlusion (prepareAmbientOcclusion).
+                if (view.depthOnly)
+                    return;
             }
         }
         // The pipelines of the other alpha modes are made once a scene has their draws, so a scene without them pays
@@ -2189,14 +2218,14 @@ namespace rasm
             if (!shaded.blendPipeline.isValid())
                 spdlog::error("Failed to create the BLEND pipeline; the scene is drawn without its see-through materials.");
         }
-        if (view.depthOnly && (hasMask || hasBlend) && !gpuScene->depthMaskPipeline.isValid())
+        if (drawsDepth && (hasMask || hasBlend) && !gpuScene->depthMaskPipeline.isValid())
         {
-            gpuScene->depthMaskPipeline = createScenePipeline("shadowMask", "passes/shadow.slang", "", view.renderTarget, "vertMask", "fragMask", BlendMode::NONE, true);
+            gpuScene->depthMaskPipeline = createScenePipeline("shadowMask", "passes/shadow.slang", "", depthTarget, "vertMask", "fragMask", BlendMode::NONE, true);
             if (!gpuScene->depthMaskPipeline.isValid())
                 spdlog::error("Failed to create the depth-only MASK pipeline; cut-out and see-through materials cast no shadow.");
         }
-        if (view.depthOnly && hasPlainMask && !gpuScene->depthPlainMaskPipeline.isValid())
-            gpuScene->depthPlainMaskPipeline = createScenePipeline("shadowPlainMask", "passes/shadow.slang", PLAIN_DEFINE, view.renderTarget, "vertMask", "fragMask", BlendMode::NONE, true);
+        if (drawsDepth && hasPlainMask && !gpuScene->depthPlainMaskPipeline.isValid())
+            gpuScene->depthPlainMaskPipeline = createScenePipeline("shadowPlainMask", "passes/shadow.slang", PLAIN_DEFINE, depthTarget, "vertMask", "fragMask", BlendMode::NONE, true);
         view.drawMask = view.depthOnly ? gpuScene->depthMaskPipeline.isValid() : shaded.maskPipeline.isValid();
         // A scene with decals draws its opaque and MASK runs with the RASM_DECALS pipelines; the others never run the decal
         // loop, so a scene without decals shades as fast as it did before decals. A debug view's pipelines show the
@@ -2754,6 +2783,7 @@ namespace rasm
         prepareGlyphCull(viewIndex, sceneData);
         prepareParticleView(viewIndex, sceneData);
         prepareWeightedBlend(viewIndex, sceneData);
+        view.ambientOcclusion = prepareAmbientOcclusion(viewIndex, sceneData);
         ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), viewIndex * SCENE_DATA_STRIDE);
         view.sceneData = sceneData;
         view.projection = cameraProjection;
@@ -3142,17 +3172,23 @@ namespace rasm
         const CommandBufferHandle commandBuffer = frameResources[frameCount].commandBuffer;
         ctx.setViewport(commandBuffer, static_cast<float>(start.x), static_cast<float>(start.y), static_cast<float>(size), static_cast<float>(size));
         ctx.setScissor(commandBuffer, static_cast<int32_t>(start.x), static_cast<int32_t>(start.y), size, size);
-        drawSceneView(viewIndex, CULL_EARLY);
+        drawSceneView(viewIndex, CULL_EARLY, true);
     }
 
     // Culling packs a run's visible draws at the start of its range and counts them, so each run is one indirect
     // draw with a count; an unculled view draws its whole list. The phase is the culling view's early or late color.
-    void Renderer::drawSceneView(uint32_t viewIndex, uint32_t phase)
+    // depthOnly: with the depth-only pipelines, in a depth-only view or the AO Depth pass of a shaded one.
+    void Renderer::drawSceneView(uint32_t viewIndex, uint32_t phase, bool depthOnly)
     {
         const SceneView &view = gpuScene->views[viewIndex];
         if (!view.ready)
             return;
         addSceneTextures(viewIndex);
+        if (!depthOnly && view.ambientOcclusion && ctx.bindsPassTextures())
+        {
+            const TextureHandle occlusion = ctx.getRenderTargetTexture(view.occlusionTargets.blurred);
+            ctx.addPassTextures(frameResources[frameCount].commandBuffer, &occlusion, 1);
+        }
 
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto &drawList = gpuScene->drawLists[view.scene.index];
@@ -3162,7 +3198,8 @@ namespace rasm
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
 
         // Opaque draws use the pipeline that never discards; a depth-only view draws MASK and BLEND with its cut-out one,
-        // and a shaded view leaves BLEND to the Transparent pass.
+        // and a shaded view leaves BLEND to the Transparent pass. What a shaded view cannot draw this frame (no MASK
+        // pipeline) is not in its depth for the ambient occlusion either.
         PipelineHandle bound = {};
         const ShadedPipelines &shaded = getShadedPipelines(*gpuScene, ctx, view);
         const DebugPipelines &debug = getDebugPipelines(shaded, view.debugView);
@@ -3170,18 +3207,18 @@ namespace rasm
         for (uint32_t i = 0; i < drawList.runs.size(); ++i)
         {
             const DrawRun &run = drawList.runs[i];
-            if (i == view.blendRun || i == view.weightedRun || i == view.additiveRun || (run.alphaMode != AlphaMode::NONE && !view.drawMask) ||
-                (run.points && (view.depthOnly || !shaded.pointPipeline.isValid())))
+            if (i == view.blendRun || i == view.weightedRun || i == view.additiveRun || (run.alphaMode != AlphaMode::NONE && (!view.drawMask || (depthOnly && !gpuScene->depthMaskPipeline.isValid()))) ||
+                (run.points && (depthOnly || !shaded.pointPipeline.isValid())))
                 continue;
-            PipelineHandle pipeline = view.depthOnly ? gpuScene->depthPipeline : (view.decals ? shaded.decals.pipeline : shaded.pipeline);
-            if (run.plain && !view.depthOnly && !view.decals && shaded.plainPipeline.isValid())
+            PipelineHandle pipeline = depthOnly ? gpuScene->depthPipeline : (view.decals ? shaded.decals.pipeline : shaded.pipeline);
+            if (run.plain && !depthOnly && !view.decals && shaded.plainPipeline.isValid())
                 pipeline = shaded.plainPipeline;
             if (run.alphaMode != AlphaMode::NONE)
-                pipeline = view.depthOnly ? gpuScene->depthMaskPipeline : (view.decals ? shaded.decals.maskPipeline : shaded.maskPipeline);
-            const PipelineHandle plainMask = view.depthOnly ? gpuScene->depthPlainMaskPipeline : shaded.plainMaskPipeline;
-            if (run.plain && run.alphaMode == AlphaMode::MASK && !view.decals && plainMask.isValid())
+                pipeline = depthOnly ? gpuScene->depthMaskPipeline : (view.decals ? shaded.decals.maskPipeline : shaded.maskPipeline);
+            const PipelineHandle plainMask = depthOnly ? gpuScene->depthPlainMaskPipeline : shaded.plainMaskPipeline;
+            if (run.plain && run.alphaMode == AlphaMode::MASK && (depthOnly || !view.decals) && plainMask.isValid())
                 pipeline = plainMask;
-            if (view.debugView != DebugView::NONE)
+            if (!depthOnly && view.debugView != DebugView::NONE)
                 pipeline = run.alphaMode != AlphaMode::NONE ? debug.maskPipeline : debug.pipeline;
             // A debug view shows the points as they are.
             if (run.points)
@@ -3216,7 +3253,7 @@ namespace rasm
                     meshPipeline = plainMesh;
                 if (view.decals)
                     meshPipeline = mask ? shaded.decals.meshMaskPipeline : shaded.decals.meshPipeline;
-                if (view.depthOnly)
+                if (depthOnly)
                 {
                     meshPipeline = mask ? gpuScene->depthMeshMaskPipeline : gpuScene->depthMeshPipeline;
                     if (run.plain && mask && gpuScene->depthPlainMeshMaskPipeline.isValid())
@@ -3229,7 +3266,8 @@ namespace rasm
                 bound = meshPipeline;
                 gfx::PushConstants taskConstants = pushConstants;
                 taskConstants.firstDraw = 0;
-                taskConstants.argument = phase | i << MESHLET_RUN_SHIFT;
+                // The depth of a shaded view draws the meshlets of its Scene pass, which counts them.
+                taskConstants.argument = phase | (depthOnly && !view.depthOnly ? CULL_UNCOUNTED : 0u) | i << MESHLET_RUN_SHIFT;
                 ctx.pushConstants(commandBuffer, meshPipeline, &taskConstants, sizeof(taskConstants), 0);
                 ctx.drawMeshTasksIndirect(commandBuffer, view.visibleDraws[frame], layout.meshletArgs + static_cast<uint64_t>(i) * MESHLET_ARGS_SIZE, 1, MESHLET_ARGS_SIZE);
             }
@@ -3253,16 +3291,20 @@ namespace rasm
     bool Renderer::createMeshletPipelines(uint32_t viewIndex, bool opaque, bool mask)
     {
         SceneView &view = gpuScene->views[viewIndex];
-        if (view.depthOnly)
+        bool depthMade = true;
+        if (view.depthOnly || view.occluded)
         {
+            const RenderTargetHandle target = view.depthOnly ? view.renderTarget : view.occlusionTargets.depth;
             if (opaque && !gpuScene->depthMeshPipeline.isValid())
-                gpuScene->depthMeshPipeline = createMeshScenePipeline("shadowMesh", "passes/shadow.slang", "", view.renderTarget, "meshMain", "fragMain", BlendMode::NONE, true);
+                gpuScene->depthMeshPipeline = createMeshScenePipeline("shadowMesh", "passes/shadow.slang", "", target, "meshMain", "fragMain", BlendMode::NONE, true);
             if (mask && !gpuScene->depthMeshMaskPipeline.isValid())
-                gpuScene->depthMeshMaskPipeline = createMeshScenePipeline("shadowMeshMask", "passes/shadow.slang", "", view.renderTarget, "meshMask", "fragMask", BlendMode::NONE, true);
+                gpuScene->depthMeshMaskPipeline = createMeshScenePipeline("shadowMeshMask", "passes/shadow.slang", "", target, "meshMask", "fragMask", BlendMode::NONE, true);
             if (gpuScene->depthPlainMaskPipeline.isValid() && mask && !gpuScene->depthPlainMeshMaskPipeline.isValid())
-                gpuScene->depthPlainMeshMaskPipeline = createMeshScenePipeline("shadowPlainMeshMask", "passes/shadow.slang", PLAIN_DEFINE, view.renderTarget, "meshMask", "fragMask", BlendMode::NONE, true);
-            return (!opaque || gpuScene->depthMeshPipeline.isValid()) && (!mask || gpuScene->depthMeshMaskPipeline.isValid());
+                gpuScene->depthPlainMeshMaskPipeline = createMeshScenePipeline("shadowPlainMeshMask", "passes/shadow.slang", PLAIN_DEFINE, target, "meshMask", "fragMask", BlendMode::NONE, true);
+            depthMade = (!opaque || gpuScene->depthMeshPipeline.isValid()) && (!mask || gpuScene->depthMeshMaskPipeline.isValid());
         }
+        if (view.depthOnly)
+            return depthMade;
 
         ShadedPipelines &shaded = getShadedPipelines(*gpuScene, ctx, view);
         const bool debugVariant = view.debugView != DebugView::NONE;
@@ -3300,7 +3342,7 @@ namespace rasm
             const std::string defines = getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE) + (coverage ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n");
             shaded.plainMeshMaskPipeline = createMeshScenePipeline("rasmPlainMeshMask", "passes/rasm.slang", defines, view.renderTarget, "meshMain", "fragMain", BlendMode::NONE, true, coverage);
         }
-        return (!opaque || opaquePipeline.isValid()) && (!mask || maskPipeline.isValid());
+        return depthMade && (!opaque || opaquePipeline.isValid()) && (!mask || maskPipeline.isValid());
     }
 
     // The blend run, after the view's draws and its sky: depth tested against them, but not written, so each see-through

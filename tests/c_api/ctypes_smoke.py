@@ -148,7 +148,7 @@ class RendererConfig(Structure):
                 ("geometry_pool_points", c_uint32), ("compute_points", c_uint32), ("shader_threads", c_uint32),
                 ("shader_pack", c_char_p), ("shader_pack_only", c_uint32), ("shader_record", c_char_p),
                 ("max_particles", c_uint32), ("present_mode", c_uint32),
-                ("occlusion_min_draws", c_uint32)]
+                ("occlusion_min_draws", c_uint32), ("padding0", c_uint32), ("ambient_occlusion", c_uint32)]
 
 
 class Vertex(Structure):
@@ -214,7 +214,11 @@ class ShadowDesc(Structure):
 class View(Structure):
     _fields_ = [("size", c_uint32), ("scene", Handle), ("camera", Handle), ("rect", ViewRect), ("target", Handle),
                 ("window", Handle), ("bloom", c_uint32), ("anti_aliasing", c_uint32), ("shadow_count", c_uint32),
-                ("shadows", POINTER(ShadowDesc))]
+                ("shadows", POINTER(ShadowDesc)), ("ambient_occlusion", c_uint32)]
+
+
+class AmbientOcclusion(Structure):
+    _fields_ = [("size", c_uint32), ("radius", c_float), ("strength", c_float)]
 
 
 class Inspection(Structure):
@@ -459,6 +463,10 @@ def declare(lib):
         "rasm_scene_load": (c_int32, [c_void_p, c_void_p, c_char_p, POINTER(c_void_p)]),
         "rasm_loaded_scene_get_scene": (Handle, [c_void_p]),
         "rasm_loaded_scene_get_entities": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
+        "rasm_ambient_occlusion_init": (c_int32, [POINTER(AmbientOcclusion), c_uint32]),
+        "rasm_set_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
+        "rasm_get_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
+        "rasm_render_graph_add_occluded_scene_passes": (c_int32, [c_void_p, Handle, Handle, Handle, c_void_p, c_uint32, c_void_p, c_uint32]),
         "rasm_set_camera_clip_planes": (c_int32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
         "rasm_get_camera_clip_planes": (c_uint32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
         "rasm_make_clip_box": (c_int32, [DVec3, DVec3, Vec4, POINTER(ClipPlane)]),
@@ -551,7 +559,8 @@ def draw_graph(lib, renderer, scene, camera, frames, errors, slangc, backend):
     before = len(errors)
     check(lib.rasm_render_graph_create_render_target(graph, byref(bad)).id == 0, "a target of a format it cannot draw into is refused", lib)
     del errors[before:]
-    check(lib.rasm_render_graph_add_scene_passes(graph, scene, camera, hdr, None, 0, None, 0) == OK, "rasm_render_graph_add_scene_passes", lib)
+    # With the occlusion passes; examples/33_c_render_graph adds the scene passes without them.
+    check(lib.rasm_render_graph_add_occluded_scene_passes(graph, scene, camera, hdr, None, 0, None, 0) == OK, "rasm_render_graph_add_occluded_scene_passes", lib)
     output = ViewOutput()
     lib.rasm_view_output_init(byref(output), ctypes.sizeof(output))
     output.target = ldr
@@ -846,6 +855,18 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         check(lib.rasm_scene_save(renderer, loader, loaded_scene, b"again.rscene", byref(options)) == OK, "rasm_scene_save of the loaded scene", lib)
         with open(os.path.join(root, "level.rscene"), "rb") as first, open(os.path.join(root, "again.rscene"), "rb") as second:
             check(first.read() == second.read(), "save, load and save again give the same bytes", lib)
+
+        # A camera's ambient occlusion: the defaults, a set and a get, and a radius of 0, which changes nothing.
+        occlusion = AmbientOcclusion()
+        check(lib.rasm_ambient_occlusion_init(byref(occlusion), ctypes.sizeof(occlusion)) == OK and occlusion.radius == 0.5 and occlusion.strength == 1.0,
+              "rasm_ambient_occlusion_init", lib)
+        occlusion.radius = 0.25
+        check(lib.rasm_set_camera_ambient_occlusion(renderer, cameras[0], byref(occlusion)) == OK, "rasm_set_camera_ambient_occlusion", lib)
+        occlusion.radius = 0.0
+        before = len(errors)
+        check(lib.rasm_set_camera_ambient_occlusion(renderer, cameras[0], byref(occlusion)) != OK, "a radius of 0 is refused", lib)
+        del errors[before:]
+        check(lib.rasm_get_camera_ambient_occlusion(renderer, cameras[0], byref(occlusion)) == OK and occlusion.radius == 0.25, "rasm_get_camera_ambient_occlusion", lib)
 
         # A camera's clip planes, through the camera and through a scene file.
         box = (ClipPlane * 9)()

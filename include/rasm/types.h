@@ -291,6 +291,7 @@ namespace rasm
         bool         clusteredLighting       = true;     // false: every pixel shades every light of the scene
         bool         hostImageCopy           = true;     // where the device copies a format on the host into video memory at full speed; false: every texture comes from the staging ring
         bool         bloom                   = false;    // Renderer::render adds the bloom passes (Camera::bloomStrength)
+        bool         ambientOcclusion        = false;    // Renderer::render darkens the environment's light in corners and under things (Camera::ambientOcclusion)
         bool         ui                      = false;    // Dear ImGui (CMake RASM_IMGUI): the RASM window on F1 and Renderer::setUiCallback
         AntiAliasing antiAliasing            = AntiAliasing::NONE; // Renderer::render's scene target: MSAA draws it with several samples per pixel
         PresentMode  presentMode             = PresentMode::FIFO; // when a window shows a frame: MAILBOX or IMMEDIATE turn vsync off
@@ -353,6 +354,7 @@ namespace rasm
         bool         clusteredLighting       = true;     // false: every pixel shades every light of the scene
         bool         hostImageCopy           = true;     // where the device copies a format on the host into video memory at full speed; false: every texture comes from the staging ring
         bool         bloom                   = false;    // Renderer::render adds the bloom passes (Camera::bloomStrength)
+        bool         ambientOcclusion        = false;    // Renderer::render darkens the environment's light in corners and under things (Camera::ambientOcclusion)
         bool         ui                      = false;    // Dear ImGui (CMake RASM_IMGUI): the RASM window on F1 and Renderer::setUiCallback
         AntiAliasing antiAliasing            = AntiAliasing::NONE; // Renderer::render's scene target: MSAA draws it with several samples per pixel
         PresentMode  presentMode             = PresentMode::FIFO; // when a window shows a frame: MAILBOX or IMMEDIATE turn vsync off
@@ -409,6 +411,7 @@ namespace rasm
             .clusteredLighting       = config.clusteredLighting,
             .hostImageCopy           = config.hostImageCopy,
             .bloom                   = config.bloom,
+            .ambientOcclusion        = config.ambientOcclusion,
             .ui                      = config.ui,
             .antiAliasing            = config.antiAliasing,
             .presentMode             = config.presentMode,
@@ -471,6 +474,7 @@ namespace rasm
             .clusteredLighting       = config.clusteredLighting,
             .hostImageCopy           = config.hostImageCopy,
             .bloom                   = config.bloom,
+            .ambientOcclusion        = config.ambientOcclusion,
             .ui                      = config.ui,
             .antiAliasing            = config.antiAliasing,
             .presentMode             = config.presentMode,

@@ -484,6 +484,10 @@ struct SceneData
     uint32_t                   clipPlaneCount;                    // planes in clipPlanes: the camera's, or a cascade's around its casters; 0: nothing is cut
     uint32_t                   pickRect[2];                       // a pick's own copy only: what getPickPosition (pick.slang) stretches over the viewport, in the view's pixels, x | y << 16 and width | height << 16
     float4                     clipPlanes[MAX_CLIP_PLANES];       // render space, kept where dot(xyz, p) + w >= 0 (lib/clipPlanes.slang)
+    uint32_t                   occlusionTexture;                  // bindless: the view's ambient occlusion at half its size (lib/ambientOcclusion.slang); INVALID_TEXTURE_INDEX: none
+    float                      occlusionRadius;                   // how far a surface looks for what hides the light, in world units
+    float                      occlusionStrength;                 // 0 to 1: the share of the occlusion that counts
+    float                      occlusionPixelsPerUnit;            // pixels of the half-size image per world unit, at clip w 1
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL
@@ -530,7 +534,7 @@ struct SceneDataRows
 };
 
 #if defined(RASM_METAL)
-// On Metal GpuPtr's Load<T> writes out a load of each of SceneData's 662 words for each (*scene).field, and Apple's
+// On Metal GpuPtr's Load<T> writes out a load of each of SceneData's 666 words for each (*scene).field, and Apple's
 // compiler reads them all: 4 s for the viewer's first frame (P58). bit_cast leaves the field's words, as on WGSL (P54).
 [ForceInline] __prefix SceneData operator*(GpuPtr<SceneData> p)
 {

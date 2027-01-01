@@ -89,6 +89,7 @@ PR_SUITE = [
     "helmet_ibl", "materials", "many_lights", "local_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
     "no_light", "flat_normals",                                 # a mesh without normals
     "texture_settings",                                         # sampler wrap modes, a turned normal map
+    "occlusion_ortho",                                          # ambient occlusion
     "msaa4", "points_msaa4",                                    # MSAA, alpha-to-coverage
     "labels_taa",                                               # TAA, labels
     "mesh_helmet",                                              # mesh shaders
