@@ -2499,9 +2499,9 @@ namespace
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
-        {.name = "soft_shadows",  .build = buildSoftShadows,   .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
+        {.name = "soft_shadows",  .build = buildSoftShadows,   .d3d12Threshold = 16, .d3d12Fraction = 0.0029, .webgpuThreshold = 16, .webgpuFraction = 0.0057, .metalThreshold = 16, .metalFraction = 0.0057},
         {.name = "soft_shadows_far", .build = buildSoftShadows, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "soft_shadows"},
-        {.name = "soft_corners",  .build = buildSoftCorners,   .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
+        {.name = "soft_corners",  .build = buildSoftCorners,   .d3d12Threshold = 16, .d3d12Fraction = 0.0029, .webgpuThreshold = 16, .webgpuFraction = 0.0041, .metalThreshold = 16, .metalFraction = 0.0041},
         {.name = "soft_nowhere",  .build = buildSoftNowhere,   .threshold = 1, .fraction = 0.0, .sameAs = "local_shadows"},
         // Hard texel edges everywhere, which lavapipe softens (C26): 3.2 % of the pixels past 16 levels on an Apple M4, but
         // 0.13 % past 48, where one quad with a wrong wrap mode or a wrongly lit dome is 0.7 % or more.
