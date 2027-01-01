@@ -18,6 +18,7 @@ add_executable(rasm_tests
             "decalTests.cpp"
             "exportTests.cpp"
             "cApiHandleTests.cpp"
+            "autoExposureTests.cpp"
             "bloomTests.cpp"
             "cacheFileTests.cpp"
             "cameraTests.cpp"

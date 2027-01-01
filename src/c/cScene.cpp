@@ -69,6 +69,16 @@ namespace
     {
         return {.size = sizeof(rasm_ambient_occlusion), .radius = occlusion.radius, .strength = occlusion.strength};
     }
+
+    rasm_auto_exposure toC(const AutoExposure &settings)
+    {
+        return {.size = sizeof(rasm_auto_exposure),
+                .enabled = settings.enabled ? RASM_TRUE : RASM_FALSE,
+                .minimum = settings.minimum,
+                .maximum = settings.maximum,
+                .brighten_seconds = settings.brightenSeconds,
+                .darken_seconds = settings.darkenSeconds};
+    }
 }
 
 rasm_result RASM_CALL rasm_grid_init(rasm_grid *grid, uint32_t size)
@@ -704,6 +714,53 @@ try
 }
 RASM_C_CATCH_RESULT
 
+rasm_result RASM_CALL rasm_auto_exposure_init(rasm_auto_exposure *settings, uint32_t size)
+try
+{
+    const rasm_auto_exposure defaults = toC(AutoExposure{});
+    return c::initSized(settings, size, sizeof(rasm_auto_exposure), &defaults, sizeof(defaults), __func__, "settings");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_camera_auto_exposure(rasm_renderer *renderer, rasm_camera camera, const rasm_auto_exposure *settings)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    rasm_auto_exposure values = toC(AutoExposure{});
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::checkPointer(settings, __func__, "settings") ||
+        !c::readSized(settings, sizeof(rasm_auto_exposure), &values, sizeof(values), __func__, "settings"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setCameraAutoExposure(c::toCpp(camera), {.enabled = values.enabled != 0,
+                                                .minimum = values.minimum,
+                                                .maximum = values.maximum,
+                                                .brightenSeconds = values.brighten_seconds,
+                                                .darkenSeconds = values.darken_seconds});
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_camera_auto_exposure(rasm_renderer *renderer, rasm_camera camera, rasm_auto_exposure *settings)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const rasm_auto_exposure values = toC(r->getCameraAutoExposure(c::toCpp(camera)));
+    if (errors.result() != RASM_OK)
+        return errors.result();
+    return c::writeSized(settings, sizeof(rasm_auto_exposure), &values, sizeof(values), __func__, "settings") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+}
+RASM_C_CATCH_RESULT
+
+float RASM_CALL rasm_get_camera_shown_exposure(rasm_renderer *renderer, rasm_camera camera)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    return r != nullptr ? r->getCameraShownExposure(c::toCpp(camera)) : 0.0f;
+}
+RASM_C_CATCH(0.0f)
 rasm_result RASM_CALL rasm_reset_camera_history(rasm_renderer *renderer, rasm_camera camera)
 try
 {

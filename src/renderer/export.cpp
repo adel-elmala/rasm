@@ -1,5 +1,6 @@
 #include "renderer/export.h"
 #include "rasm/renderer.h"
+#include "renderer/autoExposure.h"
 #include "renderer/gpuScene.h"
 #include "renderer/imageWriter.h"
 #include "renderer/pipelineWarmup.h"
@@ -649,7 +650,7 @@ namespace rasm
             .outputPtr = ctx.getGpuReference(job.outputs[frame]),
             .source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
             .bloom = bloom.isValid() && bloomRuns(job.camera) ? ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
-            .exposure = camera.exposure,
+            .exposure = getShownExposure(camera),
             .bloomStrength = camera.bloomStrength,
             .offsetX = tile.x - tile.renderX,
             .offsetY = tile.y - tile.renderY,

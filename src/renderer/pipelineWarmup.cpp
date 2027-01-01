@@ -195,6 +195,7 @@ namespace rasm
         addCompute(requests, "bloomFirstDownsample", bloom, "firstDownsampleMain");
         addCompute(requests, "bloomDownsample", bloom, "downsampleMain");
         addCompute(requests, "bloomUpsample", bloom, "upsampleMain");
+        addCompute(requests, "autoExposure", readShaderFile(config, "passes/autoExposure.slang"), "meterMain");
         const std::string pointRaster = getShaderVariant(caps.bufferInt64Atomics ? "" : POINT_WORDS_DEFINE, readShaderFile(config, "passes/pointRaster.slang"));
         addCompute(requests, "pointReset", pointRaster, "resetMain");
         addCompute(requests, "pointClear", pointRaster, "clearMain");

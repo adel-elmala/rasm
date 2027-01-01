@@ -1,4 +1,5 @@
 #include "rasm/renderer.h"
+#include "renderer/autoExposure.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
@@ -64,7 +65,7 @@ namespace rasm
                 const gfx::ResolvePushConstants pushConstants{.source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
                                                               .target = ctx.getRenderTargetStorageIndex(resolved),
                                                               .samples = ctx.getRenderTarget(source).samples,
-                                                              .exposure = registry.cameras[camera.index].exposure};
+                                                              .exposure = getShownExposure(registry.cameras[camera.index])};
                 const auto commandBuffer = frameResources[frameCount].commandBuffer;
                 ctx.bindPipeline(commandBuffer, msaaResolvePipeline);
                 ctx.bindTextures(commandBuffer, msaaResolvePipeline);

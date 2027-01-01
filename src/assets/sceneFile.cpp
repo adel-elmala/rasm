@@ -374,6 +374,7 @@ namespace rasm
                                     .hasController = true,
                                     .controller = camera.rig.controller,
                                     .exposure = camera.exposure,
+                                    .autoExposure = camera.autoExposure,
                                     .bloomStrength = camera.bloomStrength,
                                     .ambientOcclusion = camera.ambientOcclusion,
                                     .grid = camera.grid,
@@ -663,6 +664,7 @@ namespace rasm
             if (saved.hasController)
                 renderer.setCameraController(camera, saved.controller);
             renderer.setCameraExposure(camera, saved.exposure);
+            renderer.setCameraAutoExposure(camera, saved.autoExposure);
             renderer.setCameraBloomStrength(camera, saved.bloomStrength);
             renderer.setCameraAmbientOcclusion(camera, saved.ambientOcclusion);
             if (saved.grid != Grid{} && !renderer.setCameraGrid(camera, saved.grid))

@@ -107,6 +107,7 @@ target_sources(rasm_renderer PRIVATE
     "scene/tileStreamer.cpp"
     "renderer/blendSort.cpp"
     "renderer/ambientOcclusion.cpp"
+    "renderer/autoExposure.cpp"
     "renderer/bloom.cpp"
     "renderer/environmentBake.cpp"
     "renderer/frameStats.cpp"

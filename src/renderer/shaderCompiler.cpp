@@ -458,6 +458,13 @@ namespace rasm
                                        {"history", offsetof(gfx::TaaPushConstants, history)},
                                        {"exposure", offsetof(gfx::TaaPushConstants, exposure)}});
             }
+            if (pcName == "MeterPushConstants")
+            {
+                return validateStruct(pushConstants, "MeterPushConstants", sizeof(gfx::MeterPushConstants),
+                                      {{"tiles", offsetof(gfx::MeterPushConstants, tiles)},
+                                       {"source", offsetof(gfx::MeterPushConstants, source)},
+                                       {"padding", offsetof(gfx::MeterPushConstants, padding)}});
+            }
             if (pcName == "BloomPushConstants")
             {
                 return validateStruct(pushConstants, "BloomPushConstants", sizeof(gfx::BloomPushConstants),

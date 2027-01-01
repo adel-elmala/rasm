@@ -48,11 +48,26 @@ namespace rasm
         bool                operator==(const AmbientOcclusion&) const = default;
     };
 
+    // The camera finds its exposure from the image: what it shows comes to middle brightness, and the exposure follows over
+    // time, as eyes do. Camera::exposure still counts, on top of it: 2 is one stop brighter than what it finds.
+    struct AutoExposure
+    {
+        bool                enabled         = false;
+        float               minimum         = 0.125f;   // the limits of the factor it finds: at most 3 stops darker and 3 stops brighter than 1
+        float               maximum         = 8.0f;
+        float               brightenSeconds = 1.0f;     // how fast a dark place gets brighter: after this time 63 % of the way is done; 0: at once
+        float               darkenSeconds   = 0.3f;     // the same for a bright place that gets darker
+
+        bool                operator==(const AutoExposure&) const = default;
+    };
+
     struct Camera
     {
         CameraProjection    projection;
         CameraRig           rig;                        // the controller, the rendered transform and the target it eases toward
         float               exposure        = 1.0f;
+        AutoExposure        autoExposure    = {};       // Renderer::setCameraAutoExposure
+        float               meteredExposure = 1.0f;     // the factor auto exposure has reached; the renderer writes it
         float               bloomStrength   = 0.04f;    // the share of bloom in the tone-mapped image (addBloomPasses)
         AmbientOcclusion    ambientOcclusion = {};      // Renderer::setCameraAmbientOcclusion
         uint32_t            historyResets   = 0;        // resetCameraHistory counts up; a TAA pass that sees it change starts over

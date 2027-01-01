@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    2
+#define RASM_C_API_VERSION_MINOR    3
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -2509,6 +2509,26 @@ RASM_C_API rasm_result      RASM_CALL rasm_ambient_occlusion_init(rasm_ambient_o
 RASM_C_API rasm_result      RASM_CALL rasm_set_camera_ambient_occlusion(rasm_renderer* renderer, rasm_camera camera, const rasm_ambient_occlusion* occlusion);
 RASM_C_API rasm_result      RASM_CALL rasm_get_camera_ambient_occlusion(rasm_renderer* renderer, rasm_camera camera, rasm_ambient_occlusion* occlusion);
 RASM_C_API rasm_result      RASM_CALL rasm_render_graph_add_occluded_scene_passes(rasm_render_graph* graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow* shadows, uint32_t shadow_count, const rasm_render_target* sampled, uint32_t sampled_count);
+
+/* Auto exposure (both libraries): the camera finds its exposure from the image, in every view of it that is tone mapped,
+ * and follows over time. rasm_set_camera_exposure still counts, on top of what it finds, and
+ * rasm_get_camera_shown_exposure gives both together. rasm_set_camera_auto_exposure refuses a minimum that is not above
+ * 0, a maximum below it and a negative time, and the camera keeps what it had. rasm_reset_camera_history makes it take
+ * the next measurement at once. */
+typedef struct rasm_auto_exposure
+{
+    uint32_t                        size;
+    rasm_bool                       enabled;                                   /* RASM_FALSE by default */
+    float                           minimum;                                   /* the limits of the factor it finds; 0.125 and 8 by default */
+    float                           maximum;
+    float                           brighten_seconds;                          /* after this time 63 % of the way to a brighter image is done; 1 by default, 0: at once */
+    float                           darken_seconds;                            /* the same to a darker image; 0.3 by default */
+} rasm_auto_exposure;
+
+RASM_C_API rasm_result      RASM_CALL rasm_auto_exposure_init(rasm_auto_exposure* settings, uint32_t size);
+RASM_C_API rasm_result      RASM_CALL rasm_set_camera_auto_exposure(rasm_renderer* renderer, rasm_camera camera, const rasm_auto_exposure* settings);
+RASM_C_API rasm_result      RASM_CALL rasm_get_camera_auto_exposure(rasm_renderer* renderer, rasm_camera camera, rasm_auto_exposure* settings);
+RASM_C_API float            RASM_CALL rasm_get_camera_shown_exposure(rasm_renderer* renderer, rasm_camera camera);
 
 #ifdef __cplusplus
 }

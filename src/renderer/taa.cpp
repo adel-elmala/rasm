@@ -1,5 +1,6 @@
 #include "renderer/taa.h"
 #include "rasm/renderer.h"
+#include "renderer/autoExposure.h"
 #include "renderer/gpuScene.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
@@ -171,7 +172,7 @@ namespace rasm
                     .depthAndTarget = packSlots(ctx.getBindlessTextureIndex(ctx.getRenderTargetDepthTexture(source)), ctx.getRenderTargetStorageIndex(history)) | (reset ? TAA_RESET : 0u) |
                                       (sourceView->sky ? 0u : TAA_NO_SKY),
                     .history = ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(history)),
-                    .exposure = cameraData.exposure};
+                    .exposure = getShownExposure(cameraData)};
                 const auto commandBuffer = frameResources[frameCount].commandBuffer;
                 ctx.bindPipeline(commandBuffer, taaPipeline);
                 ctx.bindTextures(commandBuffer, taaPipeline);

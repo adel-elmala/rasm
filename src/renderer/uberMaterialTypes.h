@@ -925,6 +925,14 @@ namespace rasm::gfx
         float            exposure;
     };
 
+    // Auto exposure's push constants (shaders/passes/autoExposure.slang).
+    struct MeterPushConstants
+    {
+        uint64_t         tiles;
+        uint32_t         source;
+        uint32_t         padding;
+    };
+
     // The bloom passes' push constants (shaders/passes/bloom.slang). source and base are bindless textures, target a
     // storage slot; an up pass writes (base + tent(source)) * scale, without source (INVALID_TEXTURE_INDEX) base * scale.
     struct BloomPushConstants
@@ -1203,6 +1211,7 @@ namespace rasm::gfx
     static_assert(offsetof(ResolvePushConstants, exposure) == 12, "ResolvePushConstants must match the shader's scalar layout");
     static_assert(sizeof(TaaPushConstants) == PUSH_CONSTANTS_SIZE, "TaaPushConstants must fill the push-constant range");
     static_assert(offsetof(TaaPushConstants, exposure) == 12, "TaaPushConstants must match the shader's scalar layout");
+    static_assert(sizeof(MeterPushConstants) == PUSH_CONSTANTS_SIZE, "MeterPushConstants must fill the push-constant range");
     static_assert(sizeof(BloomPushConstants) == PUSH_CONSTANTS_SIZE, "BloomPushConstants must fill the push-constant range");
     static_assert(offsetof(BloomPushConstants, scale) == 12, "BloomPushConstants must match the shader's scalar layout");
     static_assert(sizeof(EnvironmentPushConstants) == PUSH_CONSTANTS_SIZE, "EnvironmentPushConstants must fill the pipelines' push-constant range");

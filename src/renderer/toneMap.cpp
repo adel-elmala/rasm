@@ -1,4 +1,5 @@
 #include "rasm/renderer.h"
+#include "renderer/autoExposure.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
@@ -49,6 +50,7 @@ namespace rasm
             }
         }
 
+        addExposurePass(graph, source, camera);
         graph.addPass(
             "Tone Map",
             [source, bloom, target, window = output.window](PassBuilder &builder)
@@ -74,7 +76,7 @@ namespace rasm
                 // The bloom passes ran this frame (addBloomPasses), so the target holds this frame's bloom.
                 const bool bloomed = bloom.isValid() && bloomRuns(camera);
                 const gfx::ToneMapPushConstants pushConstants{.source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
-                                                              .exposure = cameraData.exposure,
+                                                              .exposure = getShownExposure(cameraData),
                                                               .bloom = bloomed ? ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
                                                               .bloomStrength = cameraData.bloomStrength};
                 const RenderTarget *targetData = target.isValid() ? &ctx.getRenderTarget(target) : nullptr;
