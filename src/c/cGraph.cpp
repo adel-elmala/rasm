@@ -289,6 +289,34 @@ namespace
     {
         return c::checkHandle(target.id, function, name);
     }
+
+    // The shadows and the sampled targets are copied once, when the graph is built, not each frame.
+    rasm_result addScenePasses(rasm_render_graph *graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow *shadows, uint32_t shadow_count, const rasm_render_target *sampled,
+                               uint32_t sampled_count, bool ambientOcclusion, const char *function)
+    {
+        rasm_render_graph *g = getGraph(graph, function);
+        if (g == nullptr || !c::checkHandle(scene.id, function, "scene") || !c::checkHandle(camera.id, function, "camera") || !checkTarget(target, function, "target") ||
+            (shadow_count > 0 && !c::checkPointer(shadows, function, "shadows")) || (sampled_count > 0 && !c::checkPointer(sampled, function, "sampled")))
+            return RASM_ERROR_INVALID_ARGUMENT;
+        std::vector<SceneShadow> maps;
+        maps.reserve(shadow_count);
+        for (uint32_t i = 0; i < shadow_count; ++i)
+        {
+            const uint64_t index = c::unpackIndex(shadows[i].id);
+            if (c::unpackGeneration(shadows[i].id) != g->serial || index == 0 || index > g->shadows.size())
+            {
+                c::reportError(function, ("shadows[" + std::to_string(i) + "] is not a shadow of this graph.").c_str());
+                return RASM_ERROR_INVALID_ARGUMENT;
+            }
+            maps.push_back(g->shadows[index - 1]);
+        }
+        std::vector<RenderTargetHandle> targets(sampled_count);
+        for (uint32_t i = 0; i < sampled_count; ++i)
+            targets[i] = c::toCpp(sampled[i]);
+        const c::CallErrors errors;
+        const bool added = g->owner->renderer->addScenePasses(*g->graph, c::toCpp(scene), c::toCpp(camera), c::toCpp(target), maps.data(), shadow_count, targets.data(), sampled_count, ambientOcclusion);
+        return added ? errors.result() : RASM_ERROR_FAILED;
+    }
 }
 
 rasm_renderer::~rasm_renderer()
@@ -482,33 +510,19 @@ try
 }
 RASM_C_CATCH({})
 
-// The shadows and the sampled targets are copied once, when the graph is built, not each frame.
 rasm_result RASM_CALL rasm_render_graph_add_scene_passes(rasm_render_graph *graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow *shadows, uint32_t shadow_count,
                                                          const rasm_render_target *sampled, uint32_t sampled_count)
 try
 {
-    rasm_render_graph *g = getGraph(graph, __func__);
-    if (g == nullptr || !c::checkHandle(scene.id, __func__, "scene") || !c::checkHandle(camera.id, __func__, "camera") || !checkTarget(target, __func__, "target") ||
-        (shadow_count > 0 && !c::checkPointer(shadows, __func__, "shadows")) || (sampled_count > 0 && !c::checkPointer(sampled, __func__, "sampled")))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    std::vector<SceneShadow> maps;
-    maps.reserve(shadow_count);
-    for (uint32_t i = 0; i < shadow_count; ++i)
-    {
-        const uint64_t index = c::unpackIndex(shadows[i].id);
-        if (c::unpackGeneration(shadows[i].id) != g->serial || index == 0 || index > g->shadows.size())
-        {
-            c::reportError(__func__, ("shadows[" + std::to_string(i) + "] is not a shadow of this graph.").c_str());
-            return RASM_ERROR_INVALID_ARGUMENT;
-        }
-        maps.push_back(g->shadows[index - 1]);
-    }
-    std::vector<RenderTargetHandle> targets(sampled_count);
-    for (uint32_t i = 0; i < sampled_count; ++i)
-        targets[i] = c::toCpp(sampled[i]);
-    const c::CallErrors errors;
-    const bool added = g->owner->renderer->addScenePasses(*g->graph, c::toCpp(scene), c::toCpp(camera), c::toCpp(target), maps.data(), shadow_count, targets.data(), sampled_count);
-    return added ? errors.result() : RASM_ERROR_FAILED;
+    return addScenePasses(graph, scene, camera, target, shadows, shadow_count, sampled, sampled_count, false, __func__);
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_render_graph_add_occluded_scene_passes(rasm_render_graph *graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow *shadows, uint32_t shadow_count,
+                                                                  const rasm_render_target *sampled, uint32_t sampled_count)
+try
+{
+    return addScenePasses(graph, scene, camera, target, shadows, shadow_count, sampled, sampled_count, true, __func__);
 }
 RASM_C_CATCH_RESULT
 

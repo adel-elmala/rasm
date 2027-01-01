@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    1
+#define RASM_C_API_VERSION_MINOR    2
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -342,6 +342,7 @@ typedef struct rasm_renderer_config
     uint32_t                        max_particles;                             /* the particle pool of every emitter, 32 B each, twice, made at the first emitter; 262144 by default */
     rasm_present_mode               present_mode;                              /* RASM_PRESENT_MODE_FIFO (vsync) by default; no effect headless */
     uint32_t                        occlusion_min_draws;                       /* a view with fewer draws, a big mesh counting one per 64 meshlets, skips occlusion culling, and so does one where it hides next to nothing, for 32 frames at a time; 1024 by default, 0: never skipped */
+    rasm_bool                       ambient_occlusion;                         /* corners and contacts get less of the light from all around, found from each view's depth (RASM_FALSE by default); rasm_set_camera_ambient_occlusion sets how */
 } rasm_renderer_config;
 
 typedef struct rasm_asset_loader_config
@@ -874,6 +875,7 @@ typedef struct rasm_view
     rasm_anti_aliasing              anti_aliasing;
     uint32_t                        shadow_count;                              /* 0 to RASM_MAX_VIEW_SHADOWS; 0 by default */
     const struct rasm_shadow_desc*  shadows;                                   /* shadow_count shadows of lights of the scene, read during the call */
+    rasm_view_toggle                ambient_occlusion;                         /* DEFAULT: the renderer config's */
 } rasm_view;
 
 #define RASM_MAX_COLOR_ATTACHMENTS  4
@@ -2489,6 +2491,23 @@ RASM_C_API double           RASM_CALL rasm_tile_streamer_get_scene_screen_error(
 RASM_C_API double           RASM_CALL rasm_tile_streamer_get_scene_tile_screen_error(rasm_tile_streamer* streamer, rasm_scene scene, rasm_tile tile);
 RASM_C_API rasm_result      RASM_CALL rasm_tile_streamer_update_cuts(rasm_tile_streamer* streamer, const rasm_tile_cut* cuts, uint32_t cut_count);
 RASM_C_API rasm_bool        RASM_CALL rasm_tile_streamer_is_tile_drawn_in(rasm_tile_streamer* streamer, rasm_scene scene, rasm_tile tile);
+
+/* Ambient occlusion (both libraries): corners, contacts and narrow gaps get less of the light from all around (the
+ * environment's and the ambient light), found from a view's depth. It is on where the renderer config's or the view's
+ * ambient_occlusion says so, and in a graph of your own with rasm_render_graph_add_occluded_scene_passes, which is
+ * rasm_render_graph_add_scene_passes with it. The camera says how: rasm_set_camera_ambient_occlusion refuses a radius
+ * that is not above 0 and a strength outside 0 to 1, and the camera keeps what it had. */
+typedef struct rasm_ambient_occlusion
+{
+    uint32_t                        size;
+    float                           radius;                                    /* how far a surface looks for what hides its light, in world units; 0.5 by default */
+    float                           strength;                                  /* 0 to 1, the share of the occlusion that counts; 1 by default */
+} rasm_ambient_occlusion;
+
+RASM_C_API rasm_result      RASM_CALL rasm_ambient_occlusion_init(rasm_ambient_occlusion* occlusion, uint32_t size);
+RASM_C_API rasm_result      RASM_CALL rasm_set_camera_ambient_occlusion(rasm_renderer* renderer, rasm_camera camera, const rasm_ambient_occlusion* occlusion);
+RASM_C_API rasm_result      RASM_CALL rasm_get_camera_ambient_occlusion(rasm_renderer* renderer, rasm_camera camera, rasm_ambient_occlusion* occlusion);
+RASM_C_API rasm_result      RASM_CALL rasm_render_graph_add_occluded_scene_passes(rasm_render_graph* graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow* shadows, uint32_t shadow_count, const rasm_render_target* sampled, uint32_t sampled_count);
 
 #ifdef __cplusplus
 }

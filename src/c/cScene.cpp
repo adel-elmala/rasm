@@ -64,6 +64,11 @@ namespace
                 .zAxisColor = c::toCpp(grid.z_axis_color),
                 .fadeDistance = grid.fade_distance};
     }
+
+    rasm_ambient_occlusion toC(const AmbientOcclusion &occlusion)
+    {
+        return {.size = sizeof(rasm_ambient_occlusion), .radius = occlusion.radius, .strength = occlusion.strength};
+    }
 }
 
 rasm_result RASM_CALL rasm_grid_init(rasm_grid *grid, uint32_t size)
@@ -660,6 +665,42 @@ try
     const c::CallErrors errors;
     r->setCameraBloomStrength(c::toCpp(camera), strength);
     return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_ambient_occlusion_init(rasm_ambient_occlusion *occlusion, uint32_t size)
+try
+{
+    const rasm_ambient_occlusion defaults = toC(AmbientOcclusion{});
+    return c::initSized(occlusion, size, sizeof(rasm_ambient_occlusion), &defaults, sizeof(defaults), __func__, "occlusion");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_camera_ambient_occlusion(rasm_renderer *renderer, rasm_camera camera, const rasm_ambient_occlusion *occlusion)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    rasm_ambient_occlusion values = toC(AmbientOcclusion{});
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::checkPointer(occlusion, __func__, "occlusion") ||
+        !c::readSized(occlusion, sizeof(rasm_ambient_occlusion), &values, sizeof(values), __func__, "occlusion"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setCameraAmbientOcclusion(c::toCpp(camera), {.radius = values.radius, .strength = values.strength});
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_camera_ambient_occlusion(rasm_renderer *renderer, rasm_camera camera, rasm_ambient_occlusion *occlusion)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const rasm_ambient_occlusion values = toC(r->getCameraAmbientOcclusion(c::toCpp(camera)));
+    if (errors.result() != RASM_OK)
+        return errors.result();
+    return c::writeSized(occlusion, sizeof(rasm_ambient_occlusion), &values, sizeof(values), __func__, "occlusion") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
