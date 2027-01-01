@@ -19,7 +19,7 @@ struct ScreenOcclusion
 // and the surfaces' shaders their own: as a direction the lean would hold the difference of the two, as if a wall stood there.
 void getLeanFrame(float3 normal, out float3 x, out float3 y)
 {
-    float z = max(normal.z, 0.0);       // in view space a seen surface faces the camera
+    float z = max(normal.z, -0.99);     // below 0 at the sides of a perspective; a surface that is seen never comes near -1
     float a = -1.0 / (1.0 + z);
     float b = normal.x * normal.y * a;
     x = float3(1.0 + normal.x * normal.x * a, b, -normal.x);
@@ -77,16 +77,18 @@ ScreenOcclusion getScreenOcclusion(GpuPtr<SceneData> scene, float2 pixel, float 
 float getSpecularOcclusion(float visibility, float3 lean, float3 reflected, float NoV, float roughness)
 {
     // The first 1 % hidden would already be a wall of 11 degrees, and the depth image is not that exact.
-    visibility      = min(visibility + 0.03, 1.0);
+    float open      = min(visibility + 0.03, 1.0);
     float width     = 2.0 * (0.1 + 1.2 * roughness * sqrt(roughness));
-    float cone      = NoV - sqrt(saturate(1.0 - visibility));
+    float cone      = NoV - sqrt(saturate(1.0 - open));
     float length2   = dot(lean, lean);
     float scale     = rsqrt(max(length2, 1e-8));
-    float plane     = dot(lean, reflected) * scale * 2.0 * sqrt(saturate(visibility * (1.0 - visibility))) + NoV * (2.0 * visibility - 1.0);
-    float wall      = saturate(length2 * scale / max(1.0 - visibility, 1e-3));
+    float plane     = dot(lean, reflected) * scale * 2.0 * sqrt(saturate(open * (1.0 - open))) + NoV * (2.0 * open - 1.0);
+    float wall      = saturate(length2 * scale / max(1.0 - open, 1e-3));
     // Of the part of the lobe above the surface's own horizon.
     float whole     = saturate(NoV / width + 0.5);
     float inside    = min(saturate(lerp(cone, plane, wall) / width + 0.5) / whole, 1.0);
+    // An opening narrower than the lobe lets only a part of it in, and a closed one nothing.
+    inside          *= saturate(visibility / (0.02 + 0.8 * roughness * roughness));
     return lerp(inside, visibility, roughness * roughness);
 }
 // clang-format on

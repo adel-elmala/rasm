@@ -11,7 +11,7 @@
         const plane = (leanTo[0] * reflected[0] + leanTo[1] * reflected[1]) * 2 * Math.sqrt(clamp01(visibility * (1 - visibility))) + NoV * (2 * visibility - 1);
         const wall = clamp01(lean / Math.max(1 - visibility, 1e-3));
         const whole = clamp01(NoV / width + 0.5);
-        const inside = Math.min(clamp01((cone + (plane - cone) * wall) / width + 0.5) / whole, 1);
+        const inside = Math.min(clamp01((cone + (plane - cone) * wall) / width + 0.5) / whole, 1) * clamp01(visibility / (0.02 + 0.8 * roughness * roughness));
         return inside + (visibility - inside) * roughness * roughness;
     }
 

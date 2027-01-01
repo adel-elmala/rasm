@@ -251,11 +251,12 @@
 
 <div class="formula">
   <p class="eq">w = 2 · (0.1 + 1.2 · roughness<sup>1.5</sup>)</p>
-  <p class="eq">inside = (d / w + ½) / (n · r / w + ½), &nbsp;each part cut to 0…1</p>
+  <p class="eq">inside = (d / w + ½) / (n · r / w + ½) · ao / (0.02 + 0.8 · roughness²), &nbsp;each part cut to 0…1</p>
   <p class="eq">share = inside + (ao − inside) · roughness²</p>
   <dl>
     <dt>w</dt><dd>the width of the step; its two numbers are fitted to the real lobe (GGX)</dd>
     <dt>n · r / w + ½</dt><dd>the part of the lobe above the surface's own horizon: the rest never arrives, wall or not</dd>
+    <dt>ao / (0.02 + 0.8 · roughness²)</dt><dd>1 in most places. A deep crack is narrower than the lobe of a rough surface, so only a part of the lobe gets in, and at ao = 0 nothing does</dd>
     <dt>roughness²</dt><dd>how much the reflection is like diffuse light: at 1 the answer is AO itself</dd>
   </dl>
 </div>
@@ -316,7 +317,7 @@
   <li><b>How open</b> ao = (1 + cos 45°) / 2 = <b>0.85</b>. The surroundings are one wall, so k = 1.</li>
   <li><b>The plane</b> m = 0.71 away from the wall and 0.71 up. r = 0.87 to the wall and 0.50 up.</li>
   <li><b>How far inside</b> d = m · r = −0.61 + 0.35 = <b>−0.26</b>. Below 0: behind the wall.</li>
-  <li><b>The width</b> w = 2 · (0.1 + 1.2 · 0.2<sup>1.5</sup>) = <b>0.41</b>. So d / w + ½ = −0.12, cut to 0.</li>
+  <li><b>The width</b> w = 2 · (0.1 + 1.2 · 0.2<sup>1.5</sup>) = <b>0.41</b>. So d / w + ½ = −0.12, cut to 0. The last part is 0.85 / 0.052, cut to 1.</li>
   <li><b>The share</b> 0 + (0.85 − 0) · 0.04 = <b>0.03</b>. Almost nothing arrives.</li>
 </ol>
 
