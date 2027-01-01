@@ -2,7 +2,8 @@
 
 // A point light's cube, seen from above in the slice through the light. The point P picks its face by the biggest
 // part of d = P - light, like the GPU's cube map lookup, and the lab shows the depth along that face's axis, the face
-// texel P lands on (Vulkan's cube map face table) and the size of one texel in the world at P.
+// texel P lands on (Vulkan's cube map face table) and the size of one texel in the world at P. The page's worked example
+// uses the start values of both labs.
 RasmLab.register("cube-face", function (lab) {
     const svg = lab.svg(760, 410, "A view from above of a point light and its four side faces as 90 degree wedges. The draggable point P is in one face; the depth along that face's axis is drawn, and on the right the face's image shows where P lands.");
     const height = lab.slider({ label: "Height of P (y)", min: -5, max: 5, step: 0.1, value: 0.4, format: function (v) { return v.toFixed(1); } });
@@ -11,6 +12,9 @@ RasmLab.register("cube-face", function (lab) {
     const depthOut = lab.readout("depth along its axis (|d|)");
     const texelOut = lab.readout("one texel at P, in world units");
     const note = lab.note();
+    const taskDown = lab.task("Put P on the −Y face, at a depth of 3 or more.");
+    const taskCorner = lab.task("Find a place where |d| is 1.6 times the depth or more.");
+    const taskFine = lab.task("Keep P 4 or more away on its face's axis, with a texel smaller than 0.005 there.");
 
     // Vulkan's order and table: the axis a face looks along, and where its texel coordinates s and t grow.
     const NAMES = ["+X", "−X", "+Y", "−Y", "+Z", "−Z"];
@@ -166,6 +170,9 @@ RasmLab.register("cube-face", function (lab) {
         faceOut.set(NAMES[face]);
         depthOut.set(`${depth.toFixed(2)} (${len.toFixed(2)})`);
         texelOut.set(texel.toFixed(4));
+        taskDown.reach(face === 3 && depth >= 3);
+        taskCorner.reach(len >= 1.6 * depth);
+        taskFine.reach(depth >= 4 && texel < 0.005);
 
         const axis = AXES[Math.floor(face / 2)];
         const sorted = a.slice().sort(function (x, y) { return y - x; });
@@ -192,6 +199,9 @@ RasmLab.register("spot-cone", function (lab) {
     const fovOut = lab.readout("the map's field of view");
     const texelOut = lab.readout("one texel at P, 2048 map");
     const note = lab.note();
+    const taskHalf = lab.task("Put P where about half of the light reaches it: 0.40 to 0.60.");
+    const taskWide = lab.task("With P 10 units or less below the light, make one texel at P 3 times wider than at the start: 0.0118 or more.");
+    const taskHard = lab.task("Take the fade away, so that the cone ends in a hard edge.");
 
     const MAP = 2048;
     const LX = 250;
@@ -308,6 +318,10 @@ RasmLab.register("spot-cone", function (lab) {
         coneOut.set((c * c).toFixed(2), c > 0 ? "ok" : "bad");
         fovOut.set(`${(2 * outerS.value).toFixed(0)}°`, outerS.value > 60 ? "bad" : "");
         texelOut.set(texel.toFixed(4), outerS.value > 60 ? "bad" : "");
+
+        taskHalf.reach(c * c >= 0.4 && c * c <= 0.6);
+        taskWide.reach(z <= 10.001 && texel >= 0.0118);
+        taskHard.reach(innerS.value >= outerS.value);
 
         if (innerS.value >= outerS.value) {
             note.set("The inner angle is not below the outer one: the fade has no width, so the cone ends in a hard edge.", "bad");
