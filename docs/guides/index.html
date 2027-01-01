@@ -172,14 +172,15 @@
   <tr><td>5</td><td><a href="specular-occlusion.html">Specular occlusion</a></td><td>Why does a shiny floor show the sky where a box stands?</td></tr>
   <tr><td>6</td><td><a href="shadow-mapping.html">Shadow mapping</a></td><td>How does a pixel know that it is in shadow?</td></tr>
   <tr><td>7</td><td><a href="cascaded-shadows.html">Cascaded shadow maps</a></td><td>How are shadows sharp near the player and still there far away?</td></tr>
-  <tr><td>8</td><td><a href="keyframe-animation.html">Keyframe animation</a></td><td>How does a clip move the parts of a model?</td></tr>
-  <tr><td>9</td><td><a href="skinning.html">Skinning</a></td><td>How does a character bend at its joints?</td></tr>
-  <tr><td>10</td><td><a href="animation-blending.html">Animation blending</a></td><td>How does a walk become a run without a jump?</td></tr>
-  <tr><td>11</td><td><a href="gpu-particles.html">GPU particles</a></td><td>How do you draw fire, smoke and sparks?</td></tr>
-  <tr><td>12</td><td><a href="tone-mapping.html">Tone mapping and exposure</a></td><td>How does bright light fit on a screen?</td></tr>
-  <tr><td>13</td><td><a href="auto-exposure.html">Auto exposure</a></td><td>Who turns the exposure when the player walks from a cave into the sun?</td></tr>
-  <tr><td>14</td><td><a href="msaa.html">MSAA and alpha-to-coverage</a></td><td>Why do edges look like stairs, and what smooths them?</td></tr>
-  <tr><td>15</td><td><a href="asset-streaming.html">Streaming assets in the background</a></td><td>How does the next level load while you play?</td></tr>
+  <tr><td>8</td><td><a href="soft-shadows.html">Soft shadows</a></td><td>Why is a shadow sharp at the foot of a pole and soft at its end?</td></tr>
+  <tr><td>9</td><td><a href="keyframe-animation.html">Keyframe animation</a></td><td>How does a clip move the parts of a model?</td></tr>
+  <tr><td>10</td><td><a href="skinning.html">Skinning</a></td><td>How does a character bend at its joints?</td></tr>
+  <tr><td>11</td><td><a href="animation-blending.html">Animation blending</a></td><td>How does a walk become a run without a jump?</td></tr>
+  <tr><td>12</td><td><a href="gpu-particles.html">GPU particles</a></td><td>How do you draw fire, smoke and sparks?</td></tr>
+  <tr><td>13</td><td><a href="tone-mapping.html">Tone mapping and exposure</a></td><td>How does bright light fit on a screen?</td></tr>
+  <tr><td>14</td><td><a href="auto-exposure.html">Auto exposure</a></td><td>Who turns the exposure when the player walks from a cave into the sun?</td></tr>
+  <tr><td>15</td><td><a href="msaa.html">MSAA and alpha-to-coverage</a></td><td>Why do edges look like stairs, and what smooths them?</td></tr>
+  <tr><td>16</td><td><a href="asset-streaming.html">Streaming assets in the background</a></td><td>How does the next level load while you play?</td></tr>
 </table>
 </div>
 <p>Try it in your browser: <a href="https://adel-elmala.github.io/rasm/live/40_web_model.html">a glTF model</a>. On a desktop: <samp>examples/36_animation_player</samp> and <samp>examples/38_particles</samp>. Before you ship, read <a href="texture-compression.html">Texture compression</a> and then <a href="asset-cooking.html">Asset cooking</a>.</p>
@@ -237,6 +238,7 @@
   <tr><td>darken corners and the ground under things</td><td><a href="ambient-occlusion.html">Ambient occlusion</a></td></tr>
   <tr><td>stop the sky from shining through walls in reflections</td><td><a href="specular-occlusion.html">Specular occlusion</a></td></tr>
   <tr><td>add shadows to a scene</td><td><a href="shadow-mapping.html">Shadow mapping</a>, <a href="cascaded-shadows.html">Cascaded shadow maps</a>, <a href="local-light-shadows.html">Shadows of spot and point lights</a></td></tr>
+  <tr><td>make shadows soft, as under a lamp or the sun</td><td><a href="soft-shadows.html">Soft shadows</a></td></tr>
   <tr><td>play a glTF model's animations</td><td><a href="keyframe-animation.html">Keyframe animation</a></td></tr>
   <tr><td>cross-fade clips, layer an upper-body clip over a walk, add an additive clip, hear footstep events</td><td><a href="animation-blending.html">Animation blending</a></td></tr>
   <tr><td>hang a sword on a hand, ask where a node is now, let a walk clip move the character</td><td><a href="attachments-root-motion.html">Attachments and root motion</a></td></tr>

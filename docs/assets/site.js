@@ -121,6 +121,7 @@ const SECTIONS = [
             { path: "guides/shadow-mapping.html",        title: "Shadow mapping",                      blurb: "Depth from the light answers \"is this point lit?\".", bar: true },
             { path: "guides/cascaded-shadows.html",      title: "Cascaded shadow maps",                blurb: "One shadow map per slice of the view: sharp near, still there far." },
             { path: "guides/local-light-shadows.html",   title: "Shadows of spot and point lights",    blurb: "A perspective map along a cone, and a cube map of six faces." },
+            { path: "guides/soft-shadows.html",          title: "Soft shadows",                        blurb: "A light with a size: edges that are sharp at the foot and soft far away, found with two looks into the shadow map.", bar: true },
             { path: "guides/normal-mapping.html",        title: "Normal mapping and tangent space",    blurb: "Fine surface detail from a texture." },
             { path: "guides/coordinate-spaces.html",     title: "Coordinate spaces and the view matrix", blurb: "Object, world, view, clip, NDC, pixels.", bar: true },
             { path: "guides/large-world-precision.html", title: "Large worlds: float precision",       blurb: "Doubles on the CPU, the camera at the origin, and a high/low split: a planet-sized world with no jitter.", bar: true },
