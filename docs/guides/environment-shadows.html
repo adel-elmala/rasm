@@ -221,7 +221,41 @@
   <figcaption>The opening lies between two long edges, like the gap between two roofs. For this shape the exact answer is known, so you can see how good the guess is. It is never off by more than 11 points.</figcaption>
 </figure>
 
-<p>A reflection uses the same four numbers with the direction it comes from in place of the normal. A mirror looks at one point, so it takes the stand-in itself, with 3. A rough surface is near to a diffuse one and takes 2.</p>
+<h3 id="mirror">A mirror needs a sharper edge</h3>
+
+<p>A mirror looks in <b>one</b> direction. The smooth stand-in is too soft for it: on an open field it would call the sky just over the horizon half hidden. So a reflection reads the same four numbers as a <b>cone</b> of open sky.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="A cone of open sky around the lean. A reflection inside the cone arrives whole. One that points a little outside arrives in part. One far outside, toward the roof, does not arrive.">
+    <path d="M380,190L300,51.5A160,160 0 0 1 460,51.5z" class="light o-50"/>
+    <path d="M380,190L220,190A160,160 0 0 1 300,51.5zM380,190L540,190A160,160 0 0 0 460,51.5z" class="shade o-25"/>
+    <line x1="200" y1="190" x2="560" y2="190" class="surface"/>
+    <line x1="380" y1="190" x2="380" y2="120" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="366" y="112" class="end small">the lean</text>
+    <path d="M380,190L430,42" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <text x="436" y="34" class="small t-ok">inside: all of it</text>
+    <path d="M380,190L488,82" class="arrow light" marker-end="url(#ah-light)"/>
+    <text x="496" y="78" class="small">just outside: a part</text>
+    <path d="M380,190L526,148" class="arrow bad" marker-end="url(#ah-bad)"/>
+    <text x="536" y="146" class="small t-bad">far outside: nothing</text>
+    <text x="380" y="216" class="mid small">the open part, taken for one round hole in the direction of the lean</text>
+  </svg>
+  <figcaption>Where the reflected ray points decides, not where the surface faces.</figcaption>
+</figure>
+
+<p>The open share says how wide the cone is, and the length of the lean says whether there <b>is</b> one hole at all:</p>
+
+<div class="formula">
+  <p class="eq">edge of the cone: cosine = 1 − 2 · open</p>
+  <p class="eq">one hole: |lean| = open · (1 − open)</p>
+  <dl>
+    <dt>open = ½</dt><dd>the cosine is 0: the edge is at 90°, which is the horizon. The lean is 0.25 long.</dd>
+    <dt>outside</dt><dd>the share falls to 0 over the next third of cosine, about 20° at the horizon</dd>
+    <dt>a shorter lean</dt><dd>there are openings on several sides, as between two doors. Then the smooth stand-in, open + 3 · (lean · direction), is the better guess. The shorter the lean, the more of it counts.</dd>
+  </dl>
+</div>
+
+<p>The rougher the surface, the wider it looks around, and the nearer its reflection is to diffuse light. So its share moves to the diffuse one with roughness².</p>
 
 <h2 id="read"><span class="n">6</span>Reading the grid</h2>
 
@@ -506,7 +540,7 @@ engine.setCameraEnvironmentShadows(camera, shadows);</code></pre>
   <ul>
     <li>The map's view is prepared before the shaded view that reads the grid, in one pass: it decides where the grid is in this frame.</li>
     <li>A cell's place in memory comes from its place in the world alone. A new cell size makes every cell new.</li>
-    <li>An open field gets exactly what it gets without the shadows. Check this after a change of the formula or of the packing.</li>
+    <li>On an open field, ground that faces up gets exactly what it gets without the shadows, in its diffuse light and in its reflection at every angle. A wall gets less, as the ground hides the lower half of its sky and sends only a part of the light on. Check this after a change of the formula or of the packing.</li>
   </ul>
 </div>
 

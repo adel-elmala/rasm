@@ -56,8 +56,8 @@ namespace rasm
         void                        render(const View* views, uint32_t viewCount);
         // Lets go of its graph and of the views of this scene or camera, so they can be destroyed.
         void                        release(SceneHandle scene, CameraHandle camera);
-        // Its graph holds the scene view of this scene and camera into this target: a view's scene target or shadow map.
-        bool                        draws(SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget) const;
+        // Its graph holds the scene view (GpuScene::views): a view's own, or that of a shadow map, an export or the environment's shadows.
+        bool                        draws(uint32_t sceneView) const;
         // The scene target the graph draws the view into (its HDR target), or invalid when it does not draw the view.
         RenderTargetHandle          getSceneTarget(const View& view) const;
 

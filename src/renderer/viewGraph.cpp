@@ -385,16 +385,9 @@ namespace rasm
         state.taa.reset();
     }
 
-    bool ViewGraph::draws(SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget) const
+    bool ViewGraph::draws(uint32_t sceneView) const
     {
-        if (built && isExportView(*renderer.exports, scene, camera, renderTarget))
-            return true;
-        // A view's shadow maps are drawn by scene views of its scene and camera too.
-        const bool shadowMap = std::any_of(shadowSets.begin(), shadowSets.end(), [&](const ShadowSet &set)
-                                           { return set.map == renderTarget &&
-                                                    std::find(set.cameras.begin(), set.cameras.end(), camera) != set.cameras.end(); });
-        return built && std::any_of(states.begin(), states.end(), [&](const ViewState &state)
-                                    { return state.used && state.scene == scene && state.camera == camera && (state.sceneTarget == renderTarget || shadowMap); });
+        return std::find(graph.sceneViews.begin(), graph.sceneViews.end(), sceneView) != graph.sceneViews.end();
     }
 
     RenderTargetHandle ViewGraph::getSceneTarget(const View &view) const

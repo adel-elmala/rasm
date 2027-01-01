@@ -752,7 +752,7 @@ namespace rasm
         uint32_t                    addEnvironmentMapView(RenderGraph& graph, SceneHandle scene, CameraHandle camera);
         void                        destroyEnvironmentGrid(uint32_t index);
         void                        destroyEnvironmentGrids(SceneHandle scene, CameraHandle camera);
-        void                        addEnvironmentShadowPasses(RenderGraph& graph, uint32_t view, uint32_t mapView, const RenderTargetHandle* sampled, uint32_t sampledCount);
+        void                        addEnvironmentShadowPasses(RenderGraph& graph, uint32_t mapView, const RenderTargetHandle* sampled, uint32_t sampledCount);
         bool                        prepareEnvironmentGrid(const SceneView& map, const glm::dvec3& origin, gfx::SceneData& sceneData);
         uint64_t                    getEnvironmentGridAddress(const SceneView& view);
         void                        drawCascade(uint32_t view);

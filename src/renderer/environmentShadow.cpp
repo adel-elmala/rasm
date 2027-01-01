@@ -99,7 +99,7 @@ namespace rasm
         grids[slot] = grid;
         if (made)
             return slot;
-        spdlog::error("The buffers of a camera's environment shadows could not be made; its views are drawn without them.");
+        spdlog::error("The buffers of a camera's environment shadows could not be made, so its view is not drawn.");
         destroyEnvironmentGrid(slot);
         return UINT32_MAX;
     }
@@ -156,7 +156,7 @@ namespace rasm
 
     // The scene's depth from one direction, and the pass in which every cell asks it. Both are left out of a frame in which
     // another view of the camera fills the grid, or with nothing to draw.
-    void Renderer::addEnvironmentShadowPasses(RenderGraph &graph, uint32_t viewIndex, uint32_t mapView, const RenderTargetHandle *sampled, uint32_t sampledCount)
+    void Renderer::addEnvironmentShadowPasses(RenderGraph &graph, uint32_t mapView, const RenderTargetHandle *sampled, uint32_t sampledCount)
     {
         const SceneView &map = gpuScene->views[mapView];
         const EnvironmentShadowGrid &grid = environmentGrids->grids[map.environmentGrid];
@@ -185,10 +185,11 @@ namespace rasm
                 builder.write(grid.answers);
                 builder.write(grid.cells);
             },
-            [this, viewIndex](RenderContext &)
+            [this, mapView](RenderContext &)
             {
+                // The map's view, not the shaded one: this pass runs when the map is ready, and then only its scene data is sure to be.
                 const auto commandBuffer = frameResources[frameCount].commandBuffer;
-                const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex)};
+                const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), mapView)};
                 ctx.bindPipeline(commandBuffer, environmentGrids->pipeline);
                 ctx.bindTextures(commandBuffer, environmentGrids->pipeline);
                 ctx.pushConstants(commandBuffer, environmentGrids->pipeline, &pushConstants, sizeof(pushConstants), 0);
@@ -200,12 +201,13 @@ namespace rasm
 
     // Places the grid around the camera for this frame, and fits the map of this frame's direction to it: the matrices of
     // the view that draws the map. False when the map is not drawn: another view of the camera filled the grid in this
-    // frame, the shadows have no strength, or the pass has no pipeline.
+    // frame, no view of it reads the grid (no strength, a debug view, clip planes), or the pass has no pipeline.
     bool Renderer::prepareEnvironmentGrid(const SceneView &map, const glm::dvec3 &origin, gfx::SceneData &sceneData)
     {
         EnvironmentShadowGrid &grid = environmentGrids->grids[map.environmentGrid];
-        const EnvironmentShadows &settings = registry.cameras[map.camera.index].environmentShadows;
-        if (grid.filledSync == gpuScene->syncCount || settings.strength == 0.0f)
+        const Camera &camera = registry.cameras[map.camera.index];
+        const EnvironmentShadows &settings = camera.environmentShadows;
+        if (grid.filledSync == gpuScene->syncCount || settings.strength == 0.0f || camera.clipPlanes.count > 0 || debugView != DebugView::NONE)
             return false;
         PipelineHandle &pipeline = environmentGrids->pipeline;
         if (!pipeline.isValid())
@@ -255,10 +257,10 @@ namespace rasm
         return true;
     }
 
-    // What a shaded view reads: the grid that this frame fills before it. 0 without one.
+    // The grid that this frame fills: the map's view fills it, and a shaded view reads it after that. 0 without one.
     uint64_t Renderer::getEnvironmentGridAddress(const SceneView &view)
     {
-        if (!view.environmentShadowed)
+        if (view.environmentGrid == UINT32_MAX || !(view.depthOnly || view.environmentShadowed))
             return 0;
         const EnvironmentShadowGrid &grid = environmentGrids->grids[view.environmentGrid];
         return grid.filledSync == gpuScene->syncCount ? ctx.getGpuReference(grid.data[frameCount]) : 0;

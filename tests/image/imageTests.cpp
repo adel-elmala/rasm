@@ -3065,6 +3065,37 @@ namespace
         return failures;
     }
 
+    // The environment's shadows through Engine::render: frames in which nothing reads the grid (a debug view, clip planes),
+    // and a scene and a camera that can be destroyed afterwards. Returns how many checks failed.
+    uint32_t checkEnvironmentShadowViews(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const ImageTest &test)
+    {
+        const rasm::SceneHandle scene = engine.createScene();
+        const rasm::EntityHandle cube = engine.createEntity("cube", assets.cube);
+        engine.addEntityToScene(scene, cube);
+        const rasm::CameraHandle viewer = engine.createCamera(engine.getCameraProjection(camera), rasm::Transform{.position = glm::dvec3(0.0, 0.0, 5.0)});
+        const rasm::View view = {.scene = scene, .camera = viewer, .environmentShadows = rasm::ViewToggle::ON};
+        rasm::ClipPlanes clip = {.count = 1};
+        for (int frame = 0; frame < 12; ++frame)
+        {
+            engine.setDebugView(frame / 3 == 1 ? rasm::DebugView::NORMALS : rasm::DebugView::NONE);
+            clip.count = frame / 3 == 2 ? 1 : 0;
+            engine.setCameraClipPlanes(viewer, clip);
+            engine.render(&view, 1);
+        }
+        engine.destroyCamera(viewer);
+        engine.destroyScene(scene);
+        engine.destroyEntity(cube);
+        // A destroyed object's index goes to the next one.
+        const rasm::SceneHandle nextScene = engine.createScene();
+        const rasm::CameraHandle nextCamera = engine.createCamera(engine.getCameraProjection(camera), {});
+        const bool destroyed = nextScene.index == scene.index && nextCamera.index == viewer.index;
+        engine.destroyCamera(nextCamera);
+        engine.destroyScene(nextScene);
+        if (!destroyed)
+            std::printf("  %s: the scene or the camera of a view with environment shadows was not destroyed\n", test.name);
+        return destroyed ? 0 : 1;
+    }
+
     bool renderTest(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const ImageTest &test, std::vector<BuiltContent> &built, rasm::ReadbackImage &image,
                     AllocationCount &steady, uint32_t &pickFailures)
     {
@@ -3220,6 +3251,8 @@ namespace
             pickFailures += checkPointer(engine, *content, camera, test, graph);
         if (content->tiles && taken)
             pickFailures += checkTileScenes(engine, assets, *content, camera, test);
+        if (test.environmentShadows && test.sameAs == nullptr && taken)
+            pickFailures += checkEnvironmentShadowViews(engine, assets, camera, test);
         engine.setDebugView(rasm::DebugView::NONE);
         engine.setMeshletPath(rasm::MeshletPath::OFF);
         return taken;

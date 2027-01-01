@@ -1759,7 +1759,7 @@ namespace rasm
             return true;
         }
         if (environmentShadows)
-            addEnvironmentShadowPasses(graph, view, mapView, sampled, sampledCount);
+            addEnvironmentShadowPasses(graph, mapView, sampled, sampledCount);
         if (ambientOcclusion)
             addAmbientOcclusionPasses(graph, view, occlusionTargets, sampled, sampledCount);
         // The sky goes behind what the view's last draw pass of the frame drew: the late pass, unless this frame has
@@ -2797,7 +2797,7 @@ namespace rasm
                 writeSceneDecals(view.scene, sceneData);
             writeSceneLights(viewIndex, view.scene, sceneData);
         }
-        sceneData.environmentGridPtr = environmentMap ? 0 : getEnvironmentGridAddress(view);
+        sceneData.environmentGridPtr = getEnvironmentGridAddress(view);
         const bool sky = writeSceneEnvironment(*environments, view.depthOnly ? SceneEnvironment{} : sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
         if (view.fogged)
             writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, isEnvironmentPending(*environments, sceneRef.environment.environment), sceneData);
