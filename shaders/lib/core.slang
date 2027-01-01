@@ -488,6 +488,8 @@ struct SceneData
     float                      occlusionRadius;                   // how far a surface looks for what hides the light, in world units
     float                      occlusionStrength;                 // 0 to 1: the share of the occlusion that counts
     float                      occlusionPixelsPerUnit;            // pixels of the half-size image per world unit, at clip w 1
+    uint32_t                   occlusionDepthTexture;             // bindless: the depth it is found from, read by the occlusion passes alone
+    uint32_t                   occlusionPadding[3];
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL
@@ -534,7 +536,7 @@ struct SceneDataRows
 };
 
 #if defined(RASM_METAL)
-// On Metal GpuPtr's Load<T> writes out a load of each of SceneData's 666 words for each (*scene).field, and Apple's
+// On Metal GpuPtr's Load<T> writes out a load of each of SceneData's 670 words for each (*scene).field, and Apple's
 // compiler reads them all: 4 s for the viewer's first frame (P58). bit_cast leaves the field's words, as on WGSL (P54).
 [ForceInline] __prefix SceneData operator*(GpuPtr<SceneData> p)
 {

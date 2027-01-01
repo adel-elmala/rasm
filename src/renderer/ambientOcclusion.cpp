@@ -108,6 +108,7 @@ namespace rasm
             [&](PassBuilder &builder)
             {
                 builder.read(targets.occlusion);
+                builder.readDepth(targets.depth);
                 builder.write(targets.blurred);
             },
             [this, viewIndex, targets](RenderContext &)
@@ -136,6 +137,7 @@ namespace rasm
             }
         }
         sceneData.occlusionTexture = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(view.occlusionTargets.blurred));
+        sceneData.occlusionDepthTexture = ctx.getBindlessTextureIndex(ctx.getRenderTargetDepthTexture(view.occlusionTargets.depth));
         sceneData.occlusionRadius = settings.radius;
         sceneData.occlusionStrength = settings.strength;
         sceneData.occlusionPixelsPerUnit = 0.5f * std::abs(sceneData.projection[1][1]) * static_cast<float>(ctx.getRenderTarget(view.occlusionTargets.depth).height);

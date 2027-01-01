@@ -51,6 +51,21 @@ float3 getEnvironmentLight(EnvironmentLight environment, float3 n, float3 v, flo
     return (diffuse + specular) * environment.intensity;
 }
 
+// The same where the surroundings hide a part: diffuseShare and specularShare are what arrives of each. What hides the
+// reflection shows in it: a gray thing (half of its light comes back) that faces the surface, lit by the environment as
+// much as the surface is.
+float3 getOccludedEnvironmentLight(EnvironmentLight environment, float3 n, float3 v, float NoV, float roughness, float3 f0, float3 diffuseColor, float diffuseShare, float specularShare)
+{
+    float3 r            = toEnvironment(reflect(-v, n), environment.rotation, environment.orientation);
+    float lod           = roughness * float(environment.specularMips - 1);
+    float3 prefiltered  = getCubeTexture(environment.specular).SampleLevel(r, lod).rgb;
+    float3 occluder     = getCubeTexture(environment.irradiance).SampleLevel(-r, 0.0).rgb * (0.5 * diffuseShare);
+    float2 dfg          = getTexture(environment.brdfLut).SampleLevel(float2(NoV, roughness), 0.0).xy;
+    float3 specular     = lerp(occluder, prefiltered, specularShare) * (f0 * dfg.x + dfg.y);
+    float3 diffuse      = getCubeTexture(environment.irradiance).SampleLevel(toEnvironment(n, environment.rotation, environment.orientation), 0.0).rgb * diffuseColor;
+    return (diffuse * diffuseShare + specular) * environment.intensity;
+}
+
 // Point i of n of the Hammersley set: evenly spread over the unit square, the same every run.
 float2 getHammersley(uint i, uint n)
 {

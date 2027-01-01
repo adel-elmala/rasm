@@ -288,11 +288,21 @@ float4 shadePBR(PBRInfo pbrInfo)
     // view with it compiles this (RASM_OCCLUSION): the registers alone cost the others 1 % of a frame. A see-through
     // surface is not in the depth it is found from.
 #if defined(RASM_OCCLUSION) && !defined(RASM_ALPHA_BLEND)
-    ao = min(ao, getScreenOcclusion(scene, pbrInfo.pixel, -mul((*scene).view, float4(position, 1.0)).z));
-#endif
+    ScreenOcclusion screen  = getScreenOcclusion(scene, pbrInfo.pixel, -mul((*scene).view, float4(position, 1.0)).z, mul((*scene).view, float4(shadowNormal, 0.0)).xyz);
+    float diffuseShare      = min(ao, screen.visibility);
+    float3 ambient = float3(0.03) * diffuseColor * diffuseShare;
+    if (hasTexture(pbrInfo.environment.specular))
+    {
+        // The material's occlusion has no direction: its surroundings are a pit.
+        float3 reflected    = mul((*scene).view, float4(reflect(-v, n), 0.0)).xyz;
+        float specularShare = min(getSpecularOcclusion(ao, float3(0.0), reflected, NoV, roughness), getSpecularOcclusion(screen.visibility, screen.lean, reflected, NoV, roughness));
+        ambient = getOccludedEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor, diffuseShare, specularShare);
+    }
+#else
     float3 ambient = float3(0.03) * diffuseColor * ao;
     if (hasTexture(pbrInfo.environment.specular))
         ambient = getEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor) * ao;
+#endif
 
     // 6. Final color composition. Radiance goes out unbounded, into the HDR target; the tone-map pass brings it to
     // display range.

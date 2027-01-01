@@ -864,6 +864,8 @@ namespace rasm::gfx
         float            occlusionRadius;           // how far a surface looks for what hides the light, in world units
         float            occlusionStrength;         // 0 to 1: the share of the occlusion that counts
         float            occlusionPixelsPerUnit;    // pixels of the half-size image per world unit, at clip w 1
+        uint32_t         occlusionDepthTexture;     // bindless: the depth it is found from, read by the occlusion passes alone
+        uint32_t         occlusionPadding[3];
     };
 
     struct PushConstants
@@ -1091,7 +1093,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, clipPlaneCount) == 2508, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, clipPlanes) == 2520, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, occlusionTexture) == 2648, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2664, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2680, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
     static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");
