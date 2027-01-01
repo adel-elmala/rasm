@@ -687,7 +687,7 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
     <text x="132" y="42" class="mid title">uberMaterialTypes.h</text>
     <text x="132" y="58" class="mid small">C++, glm default packing</text>
     <text x="28" y="84" class="small">struct SceneData { … }</text>
-    <text x="28" y="104" class="small">static_assert: size == 2712</text>
+    <text x="28" y="104" class="small">static_assert: size == 2792</text>
     <text x="28" y="124" class="small">static_assert: offsets == …</text>
     <text x="28" y="146" class="small">compile time: pins the C++ side</text>
 
@@ -738,7 +738,7 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
   <tr><td>Check in the build</td><td>A list of <code>static_assert</code> lines at the end of <code>uberMaterialTypes.h</code>. More lines in <code>geometryPool.cpp</code> tie <code>rasm::Vertex</code> to the shader's <code>VertexFull</code>.</td></tr>
   <tr><td>Check of the shader's offsets</td><td><code>validateRasmStructs</code>, for each of RASM's shaders but the stats overlay's, in every build. A shader from the <a href="shader-caching.html">cache</a> or a shader pack is checked too. An application's own push constants are not.</td></tr>
   <tr><td>Check of the types</td><td>Not done (C11): a <code>uint32_t</code> against a <var>float</var> passes. Shared constants, such as <code>MAX_MESH_LODS</code>, are not compared either.</td></tr>
-  <tr><td>Padding</td><td>Written as fields. <code>SceneData</code> is 2712 bytes, a multiple of 8, so the addresses in it stay aligned.</td></tr>
+  <tr><td>Padding</td><td>Written as fields. <code>SceneData</code> is 2792 bytes, a multiple of 8, so the addresses in it stay aligned.</td></tr>
   <tr><td>Push constants</td><td><code>PUSH_CONSTANTS_SIZE</code>, 16 bytes. Two words of padding there are a <code>PushConstantPadding2</code>, because on D3D12 and WebGPU an array would take rows of 16 bytes.</td></tr>
 </table>
 </div>

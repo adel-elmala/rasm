@@ -474,7 +474,7 @@ engine.updateSky(sky, desc);</code></pre>
   <tr><td>Height</td><td><code>SkyDesc::altitude</code>, in meters. From a plane the sky is darker, and the horizon is below the eye.</td></tr>
   <tr><td>A change</td><td>The whole bake again, at most every second frame, so the commands of two bakes never share a texture. In between, the sky is that of the last one.</td></tr>
   <tr><td>Cost</td><td>0.63 ms on an M4 Pro for one bake, the filters included, in every second frame while the sun moves. Nothing while it stands still. The three tables take 0.34 MB.</td></tr>
-  <tr><td>Left out</td><td>Clouds, the moon and the stars, and the air between the camera and the scene.</td></tr>
+  <tr><td>Left out</td><td>Clouds, the moon and the stars. The air between the camera and the scene is <a href="fog.html">fog</a>, which is lit by this sky.</td></tr>
 </table>
 </div>
 

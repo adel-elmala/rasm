@@ -200,9 +200,9 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
   - [x] Specular occlusion. (done 2027-01-01)
   - [ ] Shadowed environment light.
 - [x] Auto exposure. (done 2027-01-01)
-- [ ] Sky and fog, for a game level and a map's horizon:
+- [x] Sky and fog, for a game level and a map's horizon: (done 2027-01-01)
   - [x] The sky, as an atmosphere. (done 2027-01-01)
-  - [ ] Fog, by distance and height.
+  - [x] Fog, by distance and height. (done 2027-01-01)
 - [ ] Soft shadows whose blur grows with the distance to the caster.
 - [x] Coverage-preserving mips for cut-out materials (`D25`), and a TAA jitter that stays in its own graph (`D27`). (done 2027-01-01)
 - [ ] Passes that cost nothing when empty, for tiled GPUs such as the Mac's (`P13`, `P36`).
