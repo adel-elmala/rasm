@@ -871,7 +871,7 @@ namespace rasm
         gfx::AnimationBlendData blend{.entityRow = state.row,
                                       .trackCount = static_cast<uint32_t>(state.tracks.size()),
                                       .rootNode = state.rootNode,
-                                      .padding = 0,
+                                      .rootUp = getRootUp(animation.meshes[entityRef.mesh.index].keys, state),
                                       .layers = {},
                                       .tracks = {}};
         for (uint32_t l = 0; l < MAX_ANIMATION_LAYERS; ++l)

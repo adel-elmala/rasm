@@ -184,9 +184,10 @@ namespace rasm
         // The node's world matrix at the animation clock now, sampled on the CPU by the rules the GPU poses with.
         bool                        getAnimationNodeTransform(EntityHandle entity, int32_t node, glm::dmat4& world) const;
         // The pose keeps the node's translation at each clip's first key; takeRootMotion gives its travel since the last
-        // call, in world space, for the application to move the entity by. -1: no root motion.
-        void                        setRootMotion(EntityHandle entity, int32_t node);
-        glm::dvec3                  takeRootMotion(EntityHandle entity);
+        // call, in world space, for the application to move the entity by. -1: no root motion. With turn the node's turn
+        // about the mesh's up axis leaves the pose too, and the entity turns by it.
+        void                        setRootMotion(EntityHandle entity, int32_t node, bool turn = false);
+        RootMotion                  takeRootMotion(EntityHandle entity);
         // An emitter of particles in a scene (rasm/particles.h), simulated on the GPU on the animation clock. Invalid for a
         // bad desc or scene, or when RendererConfig::maxParticles has no free ring of its capacity.
         ParticleEmitterHandle       createParticleEmitter(SceneHandle scene, const ParticleEmitterDesc& desc);

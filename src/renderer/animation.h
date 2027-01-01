@@ -56,7 +56,9 @@ namespace rasm
         uint32_t                        nextSerial                                      = 0;
         double                          deadline                                        = std::numeric_limits<double>::infinity();  // a track ends then (GpuAnimation::endingEntities)
         int32_t                         rootNode                                        = -1;       // root motion: the node whose translation the pose leaves out
+        bool                            rootTurns                                       = false;    // the pose leaves out its turn about the mesh's up axis too
         glm::dvec3                      rootMotion                                      = glm::dvec3(0.0);  // world space, since takeRootMotion
+        glm::dquat                      rootTurn                                        = glm::dquat(1.0, 0.0, 0.0, 0.0);
     };
     // An entity attached to a node of an animated one (attachEntity). Its rows are taken once both have instance rows.
     struct EntityAttachment

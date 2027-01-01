@@ -57,6 +57,7 @@ namespace rasm
         std::string                 parentNodeName;                 // and by name, found again at load
         int32_t                     rootNode        = -1;           // the root motion node (setRootMotion), -1: none
         std::string                 rootNodeName;
+        bool                        rootTurns       = false;        // setRootMotion's turn
         DecalReceive                receivesDecals  = DecalReceive::AUTO;
     };
 

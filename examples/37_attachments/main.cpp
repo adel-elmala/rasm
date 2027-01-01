@@ -8,6 +8,8 @@
 //   walkers    a box figure whose Walk clip moves its root: with root motion (setRootMotion) the walker turns slowly and
 //              moves by takeRootMotion each frame, cross-fading to Idle and back, so it slows down and speeds up; beside
 //              it the same clip without root motion walks forward and jumps back each loop
+//   circle     a walker whose Turn clip walks a quarter of a circle per loop: setRootMotion with turn gives its turn to
+//              the entity too, so it walks round and round
 //   at rest    a walker that plays nothing, with a lantern in its hand: a parent that plays nothing is posed at rest
 //
 // Options:
@@ -190,9 +192,10 @@ int main(int argc, char **argv)
     const int32_t hand = engine.findAnimationNode(foxMesh, "b_RightHand_08");
     const int32_t walk = engine.findAnimation(walkerMesh, "Walk");
     const int32_t idle = engine.findAnimation(walkerMesh, "Idle");
+    const int32_t turn = engine.findAnimation(walkerMesh, "Turn");
     const int32_t walkerRoot = engine.findAnimationNode(walkerMesh, "root");
     const int32_t walkerHand = engine.findAnimationNode(walkerMesh, "hand_R");
-    if (!engine.isLoaded(foxMesh) || !engine.isLoaded(walkerMesh) || run < 0 || hand < 0 || walk < 0 || idle < 0 || walkerRoot < 0 || walkerHand < 0)
+    if (!engine.isLoaded(foxMesh) || !engine.isLoaded(walkerMesh) || run < 0 || hand < 0 || walk < 0 || idle < 0 || turn < 0 || walkerRoot < 0 || walkerHand < 0)
         return 1;
 
     const rasm::MaterialHandle steel = createColorMaterial(engine, glm::vec3(0.85f, 0.87f, 0.9f), 0.25f, 1.0f, 0.0f);
@@ -237,12 +240,15 @@ int main(int argc, char **argv)
     // Walkers: one with root motion, one without, one that plays nothing and holds a lantern.
     const rasm::EntityHandle walker = engine.createEntity("walker", walkerMesh, {}, makeTransform(glm::dvec3(-3.0, 0.0, 1.8), 1.0f, 0.8f));
     const rasm::EntityHandle inPlace = engine.createEntity("walker in place", walkerMesh, {}, makeTransform(glm::dvec3(4.4, 0.0, 0.6), 1.0f, 0.0f));
+    const rasm::EntityHandle circling = engine.createEntity("walker on a circle", walkerMesh, {}, makeTransform(glm::dvec3(2.0, 0.0, 2.2), 1.0f, 0.0f));
     const rasm::EntityHandle still = engine.createEntity("walker at rest", walkerMesh, {}, makeTransform(glm::dvec3(0.0, 0.0, -1.0), 1.0f, 0.4f));
-    for (const rasm::EntityHandle entity : {walker, inPlace, still})
+    for (const rasm::EntityHandle entity : {walker, inPlace, circling, still})
         engine.addEntityToScene(scene, entity);
     engine.setRootMotion(walker, walkerRoot);
     engine.playAnimation(walker, {.clip = static_cast<uint32_t>(walk)});
     engine.playAnimation(inPlace, {.clip = static_cast<uint32_t>(walk)});
+    engine.setRootMotion(circling, walkerRoot, true);
+    engine.playAnimation(circling, {.clip = static_cast<uint32_t>(turn)});
     const rasm::Transform lanternLocal{glm::dvec3(0.0, -0.44, 0.04), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.08f)};
     for (const rasm::EntityHandle holder : {walker, still})
     {
@@ -366,12 +372,19 @@ int main(int argc, char **argv)
             engine.playAnimation(walker, {.clip = static_cast<uint32_t>(idle), .fadeTime = 0.5f});
         else if (cycle < previousCycle)
             engine.playAnimation(walker, {.clip = static_cast<uint32_t>(walk), .fadeTime = 0.5f});
-        const glm::dvec3 motion = engine.takeRootMotion(walker);
+        const glm::dvec3 motion = engine.takeRootMotion(walker).translation;
         rasm::Transform walkerTransform = engine.getTransform(walker);
         walkerTransform.position += motion;
         walkerTransform.rotation = glm::angleAxis(static_cast<float>(0.35 * step), glm::vec3(0.0f, 1.0f, 0.0f)) * walkerTransform.rotation;
         engine.updateTransform(walker, walkerTransform);
         walkerSpeed = step > 0.0 ? glm::length(motion) / step : 0.0;
+
+        // The other walker's clip turns, so its root motion has both parts.
+        const rasm::RootMotion round = engine.takeRootMotion(circling);
+        rasm::Transform circlingTransform = engine.getTransform(circling);
+        circlingTransform.position += round.translation;
+        circlingTransform.rotation = glm::normalize(round.turn * circlingTransform.rotation);
+        engine.updateTransform(circling, circlingTransform);
 
         // The CPU sampler's cost: one query per crowd fox.
         if (bench.on && frame >= bench.warmup && !crowd.empty())

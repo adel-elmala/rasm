@@ -45,8 +45,8 @@
     <li>An <b>attachment</b> is an object whose transform is local to a node: its world matrix is parent · node · local, every frame.</li>
     <li>It must be placed <b>after</b> the pose of the same frame. With the pose of the frame before, it trails behind the hand.</li>
     <li>A <b>pose query</b> samples the same clips with the same rules on the CPU, for gameplay: where is the hand now?</li>
-    <li><b>Root motion</b> takes the root node's travel out of the pose and gives it to the game, which moves the character by it.</li>
-    <li>Across a loop's wrap, the travel adds one loop's distance (last key minus first) per whole loop. Blends weigh it like the pose.</li>
+    <li><b>Root motion</b> takes the root node's travel out of the pose and gives it to the game, which moves the character by it. In a clip that walks a curve, it takes the turn out too.</li>
+    <li>Across a loop's wrap, the next loop goes on from where the last one ended. Blends weigh the move like the pose.</li>
   </ul>
 </div>
 
@@ -78,6 +78,8 @@
 </figure>
 
 <p>The local transform holds everything that is not the node: the grip's offset, the blade's turn, and also the inverse of any scale above the node. A model exported in centimetres and scaled down by 0.01 scales the sword too, so its local transform is 100 times larger. An easy way to get it right: take the node's world matrix at rest, and solve <code class="lang-text">local = inverse(node world) · where the sword should be</code>.</p>
+
+<p>Or the artist does it in the modelling tool: an <b>empty node</b> under the hand, with no mesh, placed and turned as the grip must be. That node is a <b>socket</b>. The game hangs the sword on it with no offset at all, and another character with another hand brings its own. An importer has to keep such a node, although it draws nothing and no clip moves it.</p>
 
 <h2 id="when"><span class="n">2</span>When: after the pose, in the same frame</h2>
 
@@ -232,10 +234,94 @@
   <figcaption>The clip is 1 s long and its root goes 1.2 m. Choose what moves the character: nothing, the difference of the wrapped clip time, or the travel of the formula. Then mix the walk with an idle clip.</figcaption>
 </figure>
 
-<div class="callout warn">
-  <strong>Translation only</strong>
-  A clip whose root also turns (a turn in place, a walk on a curve) has a second part, the turn about the up axis. Without it the body turns but the character does not, and after a loop it faces where the clip ends while the character faces where it began. Games take that yaw out too, with the same loop and blend rules.
+<h3 id="root-turn">When the root turns too</h3>
+
+<p>A walk on a curve and a turn on the spot also <b>turn</b> the root. Seen from above, this is a clip that walks a quarter of a circle to the left, played three times or more:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 180" role="img" aria-label="From above, with the travel only. Each loop is the same quarter of a circle with the same start direction, so the path is a staircase of arcs. At the end of each loop the body faces left and snaps back to face up.">
+      <path d="M206,156A42,42 0 0 0 164,114" class="arrow gpu thick"/>
+      <path d="M164,114A42,42 0 0 0 122,72" class="arrow gpu thick"/>
+      <path d="M122,72A42,42 0 0 0 80,30" class="arrow gpu thick"/>
+      <line x1="206" y1="156" x2="206" y2="128" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="164" y1="114" x2="164" y2="86" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="122" y1="72" x2="122" y2="44" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="164" y1="114" x2="138" y2="114" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <line x1="122" y1="72" x2="96" y2="72" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="218" y="146" class="small t-hot">starts each loop</text>
+      <text x="218" y="160" class="small t-hot">facing up</text>
+      <text x="130" y="118" class="end small t-bad">ends it facing left</text>
+    </svg>
+    <p><b>The travel only.</b> The character never turns. Each loop walks the same quarter, and the body snaps back 90° at its end.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 180" role="img" aria-label="From above, with the travel and the turn. Each loop starts in the direction the last one ended in, so four loops close a circle.">
+      <circle cx="160" cy="90" r="62" class="arrow gpu thick"/>
+      <line x1="222" y1="90" x2="222" y2="58" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="160" y1="28" x2="128" y2="28" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="98" y1="90" x2="98" y2="122" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="160" y1="152" x2="192" y2="152" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="232" y="94" class="small">loop 1</text>
+      <text x="166" y="20" class="small">loop 2</text>
+      <text x="88" y="94" class="end small">loop 3</text>
+      <text x="154" y="170" class="end small">loop 4</text>
+    </svg>
+    <p><b>The travel and the turn.</b> Each loop starts where the last one ended, and faces as it ended. Four loops close the circle.</p>
+  </div>
 </div>
+
+<p>The travel alone was a vector, and vectors add. A move that also turns does not add: the next step goes forward <i>from the new heading</i>. So the root's move is a small matrix, a turn and then a shift, and moves are multiplied:</p>
+
+<div class="formula">
+  <p class="eq">move = M(u₀)⁻¹ · M(u₁)</p>
+  <p class="eq">M(u) = Lᵏ · M(u − k·d),&nbsp;&nbsp; L = M(d)</p>
+  <dl>
+    <dt>M(t)</dt><dd>where the clip has carried the body from its first key to the time t: a turn θ about the up axis, and a shift p.</dd>
+    <dt>M(u₀)⁻¹</dt><dd>brings the step into the body's own space at its start: "2 cm forward and 2° to the left", whatever way the clip faced there. The character makes that step from its own place and heading.</dd>
+    <dt>L, k</dt><dd>one whole loop, and how many of them lie before u. Lᵏ is that loop k times, each from the end of the one before. With no turn it is k times the travel, the formula above.</dd>
+  </dl>
+</div>
+
+<p>Not every turn of the root is a change of heading. A runner leans into the curve, and the hips roll with each step. Only the turn <b>about the up axis</b> goes to the character, which stands upright. The rest stays in the pose:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="The root's rotation since the first key, a runner who turned 50 degrees and leans 15 degrees, is split into two: the turn about the up axis, which goes to the game, and the lean that is left, which stays in the pose.">
+    <rect x="20" y="20" width="200" height="120" rx="8" class="paper"/>
+    <text x="120" y="42" class="mid title">what the clip says</text>
+    <line x1="60" y1="126" x2="180" y2="126" class="surface"/>
+    <path d="M112,124L136,62" class="arrow cpu thick"/>
+    <circle cx="138" cy="56" r="7" class="cpu"/>
+    <ellipse cx="112" cy="126" rx="26" ry="6" class="arrow hot dashed"/>
+    <text x="120" y="160" class="mid small">turned 50° and leaning 15°</text>
+    <text x="250" y="84" class="mid title">=</text>
+
+    <rect x="280" y="20" width="200" height="120" rx="8" class="hot o-25"/>
+    <text x="380" y="42" class="mid title t-hot">the turn about up</text>
+    <line x1="320" y1="126" x2="440" y2="126" class="surface"/>
+    <line x1="380" y1="124" x2="380" y2="56" class="arrow dashed"/>
+    <path d="M354,96A27,9 0 0 0 404,101" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="414" y="92" class="small t-hot">50°</text>
+    <text x="380" y="160" class="mid small">to the game: the character turns</text>
+    <text x="510" y="84" class="mid title">·</text>
+
+    <rect x="540" y="20" width="200" height="120" rx="8" class="cpu o-25"/>
+    <text x="640" y="42" class="mid title t-cpu">what is left</text>
+    <line x1="580" y1="126" x2="700" y2="126" class="surface"/>
+    <line x1="632" y1="124" x2="632" y2="60" class="arrow dashed"/>
+    <path d="M632,124L656,62" class="arrow cpu thick"/>
+    <circle cx="658" cy="56" r="7" class="cpu"/>
+    <text x="668" y="84" class="small t-cpu">15°</text>
+    <text x="640" y="160" class="mid small">stays in the pose: the body leans</text>
+  </svg>
+  <figcaption>For a rotation q since the first key, with its part v along the up axis and its w: θ = 2 · atan2(v, w). The pose then plays the clip's rotation with that turn taken off again.</figcaption>
+</figure>
+
+<figure class="lab" data-lab="root-turn" data-title="Walk in a circle">
+  <figcaption>The walk from above: 1.2 m along the curve per loop of 1 s. Choose what the character takes from the clip, and how far the clip turns.</figcaption>
+</figure>
+
+<p>Blends use the same weights for the turn as for the travel, so a fade from the curve to an idle turns less and less until the character stands.</p>
 
 <h2 id="example"><span class="n">5</span>Worked example: a sword and a step by hand</h2>
 
@@ -290,6 +376,22 @@
   <tr><td>Blended: walk 0.25, idle 0.75</td><td></td><td></td><td>0.25 · 0.024 + 0.75 · 0 = 0.006&nbsp;m</td></tr>
 </table>
 </div>
+
+<h3>The same step on a circle</h3>
+
+<p>The clip of <a href="#root-turn">the third lab</a> walks the same 1.2 m on a quarter of a circle, so the radius is 1.2 / (π/2) = 0.764 m. Shifts are written (left, forward), as the character saw them at the first key.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>u₀ = 0.99</th><th>u₁ = 1.01</th></tr>
+  <tr><td>The clip, M(u − k · 1 s)</td><td>turn 89.1°, shift (0.752,&nbsp;0.764)</td><td>turn 0.9°, shift (0.000,&nbsp;0.012)</td></tr>
+  <tr><td>After k loops of L = turn 90°, shift (0.764,&nbsp;0.764)</td><td>k = 0: the same</td><td>k = 1: turn 90.9°, shift (0.776,&nbsp;0.764)</td></tr>
+  <tr><td>The difference, in the clip's space</td><td colspan="2">turn 1.8°, shift (0.024,&nbsp;0.000): <b class="c-bad">2.4 cm to the left</b></td></tr>
+  <tr><td>Turned back by 89.1°, into the body's space</td><td colspan="2">turn 1.8°, shift (0.000,&nbsp;0.024): <b class="c-ok">2.4 cm forward</b></td></tr>
+</table>
+</div>
+
+<p>The last line is why M(u₀)⁻¹ is in the formula. The character has turned with the clip, so it also faces 89.1° to the left. A shift "to the left" from there would be a step backward.</p>
 
 <h2 id="pitfalls"><span class="n">6</span>What goes wrong</h2>
 
@@ -439,10 +541,12 @@ if (engine.getAnimationNodeTransform(fox, hand, node))
     spawnSpark(glm::dvec3(tip));
 }
 
-engine.setRootMotion(walker, engine.findAnimationNode(walkerMesh, "root"));
+engine.setRootMotion(walker, engine.findAnimationNode(walkerMesh, "root"), true);
 engine.setAnimationTime(seconds);
+const rasm::RootMotion motion = engine.takeRootMotion(walker);
 rasm::Transform transform = engine.getTransform(walker);
-transform.position += engine.takeRootMotion(walker);
+transform.position += motion.translation;
+transform.rotation = glm::normalize(motion.turn * transform.rotation);
 engine.updateTransform(walker, transform);</code></pre>
 
 <h3>What RASM chose</h3>
@@ -450,14 +554,15 @@ engine.updateTransform(walker, transform);</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Sockets</td><td>parent · node · local</td><td><code>attachEntity(child, parent, node)</code>; the node is an index from <code>findAnimationNode</code>. The import keeps a skin's joints, the nodes with a mesh that a clip moves, the nodes of morphed meshes, and the moved nodes above any of these. So an empty socket node that is not a joint has no index, even under a moving hand: attach to its parent with an offset. The parent entity's scale applies to the child.</td></tr>
+  <tr><td>Sockets</td><td>parent · node · local</td><td><code>attachEntity(child, parent, node)</code>; the node is an index from <code>findAnimationNode</code>. The import keeps a skin's joints, the nodes with a mesh that a clip moves, the nodes of morphed meshes, the moved nodes above any of these, and the sockets: named nodes with no mesh and no children under a kept node. A name that ends in <samp>_end</samp> is not one: Blender ends each chain of bones with such a node. The parent entity's scale applies to the child.</td></tr>
   <tr><td>Who can be attached</td><td>anything</td><td>An entity that plays no animation and whose mesh is not skinned or morphed. Attachments do not chain: a parent is not attached itself, and a child has no children. A child cannot play a clip until <code>detachEntity</code>.</td></tr>
   <tr><td>When</td><td>after the pose, same frame</td><td><code>attachMain</code> in the <code>Animate</code> pass, after a compute barrier. An attachment waits for both entities' meshes and instance rows, not drawn meanwhile, then starts with no motion from the frame before. A parent whose mesh fails, or lacks the node, detaches it with an error.</td></tr>
   <tr><td>Detach</td><td>—</td><td><code>detachEntity</code>, a destroyed parent or a destroyed mesh leave the child where it is now: its transform becomes the world matrix of the CPU sampler at the clock now (position, rotation, scale; no shear), with no motion for that frame.</td></tr>
   <tr><td>Culling</td><td>—</td><td>The child's rows read the placed transform, so it is culled, given a LOD and shadowed where it hangs. Its face culling turns off when a clip can mirror the node, the node is mirrored at rest, or the parent is mirrored when the child is placed or moved; a parent mirrored later is not followed.</td></tr>
   <tr><td>Pose queries</td><td>the same rules on the CPU</td><td><code>getAnimationNodeTransform(entity, node, world)</code>: the mesh's keyframes kept on the CPU (<code>AnimationKeys</code>), the clock in doubles, the tracks, layers, masks, additive layers and root motion of the GPU, only the node's chain. A <code>glm::dmat4</code> in world space, exact far from the origin.</td></tr>
-  <tr><td>Root motion</td><td>travel out of the pose, blended</td><td><code>setRootMotion(entity, node)</code>: the pose keeps the node's translation at each track's first key (the entity always goes through <code>blendMain</code>); each <code>setAnimationTime</code> adds the blended travel (<code>getRootMotionStep</code>, weights at the middle of the step), turned by the node's parents at the clock now and the entity's transform, and <code>takeRootMotion</code> gives the sum since its last call. Translation only: the yaw is <code>D64</code>.</td></tr>
-  <tr><td>Scene files</td><td>—</td><td>A child saves its parent's index in the file and the node by name and index; one whose parent is not saved is saved where it is. The root motion node is saved by name and index.</td></tr>
+  <tr><td>Root motion</td><td>travel out of the pose, blended</td><td><code>setRootMotion(entity, node)</code>: the pose keeps the node's translation at each track's first key (the entity always goes through <code>blendMain</code>); each <code>setAnimationTime</code> adds the blended travel (<code>getRootMotionStep</code>, weights at the middle of the step), brought into world space by the node's parents at the clock now and the entity's transform, and <code>takeRootMotion</code> gives the sum since its last call. A play made on a loaded mesh counts from its start time; one made while its mesh loads, from the frame the mesh is ready.</td></tr>
+  <tr><td>The root's turn</td><td>about up, out of the pose</td><td>Only with <code>setRootMotion(entity, node, true)</code>. Up is the mesh's +Y, in the space of the root's parent at rest. <code>removeTurn</code> takes the turn since the first key out of the pose, in <code>blendMain</code> and in the CPU sampler. <code>takeRootMotion</code> gives a <code>RootMotion</code>: a <code>translation</code>, and a <code>turn</code> in world space about the entity's own up. k loops are one closed formula, so a long pause costs the same as a frame. One step of the clock must turn less than half a circle in a blend: the turn is the short way round.</td></tr>
+  <tr><td>Scene files</td><td>—</td><td>A child saves its parent's index in the file and the node by name and index; one whose parent is not saved is saved where it is. The root motion node is saved by name and index, with whether it turns.</td></tr>
 </table>
 </div>
 
@@ -473,10 +578,10 @@ engine.updateTransform(walker, transform);</code></pre>
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The calls</td><td><code>Renderer::attachEntity</code>, <code>Renderer::detachEntity</code>, <code>Renderer::getAttachment</code>, <code>Renderer::activateAttachment</code>, <code>Renderer::writeAttachmentRows</code>, <code>Renderer::releaseEntityAttachments</code> in <code>src/renderer/animationAttachment.cpp</code></td></tr>
-  <tr><td>The CPU sampler and root motion (pure, tested)</td><td><code>buildAnimationKeys</code>, <code>sampleKeys</code>, <code>getNodeLocal</code>, <code>getNodeWorld</code>, <code>getRootMotionStep</code> in <code>src/renderer/animationPose.cpp</code>; <code>Renderer::getAnimationNodeTransform</code>, <code>Renderer::setRootMotion</code>, <code>Renderer::takeRootMotion</code>, <code>Renderer::sweepRootMotion</code>; <code>tests/animationPoseTests.cpp</code></td></tr>
-  <tr><td>The GPU</td><td><code>attachMain</code> and the root's first key in <code>blendMain</code> (<code>shaders/passes/animate.slang</code>); <code>AnimationAttachmentData</code>, <code>AnimationBlendData::rootNode</code> in <code>shaders/lib/animationTypes.slang</code>; the dispatch in <code>Renderer::recordAnimation</code></td></tr>
-  <tr><td>Checked on the GPU</td><td>The image tests <code>attachments</code>, <code>attachments_taa</code> and <code>far_attachments</code> pick each attached cube at the point <code>getAnimationNodeTransform</code> gives (<code>tests/image/imageTests.cpp</code>)</td></tr>
-  <tr><td>Example</td><td><code>examples/37_attachments</code>: swords on running foxes, sparks from the CPU sampler at the tip, a drop and pick-up, a walker with root motion beside one without, a lantern on a walker that plays nothing</td></tr>
+  <tr><td>The CPU sampler and root motion (pure, tested)</td><td><code>buildAnimationKeys</code>, <code>sampleKeys</code>, <code>getNodeLocal</code>, <code>getNodeWorld</code>, <code>getRootMotionStep</code>, <code>getTrackMove</code> in <code>src/renderer/animationPose.cpp</code>; <code>Renderer::getAnimationNodeTransform</code>, <code>Renderer::setRootMotion</code>, <code>Renderer::takeRootMotion</code>, <code>Renderer::sweepRootMotion</code>; <code>tests/animationPoseTests.cpp</code></td></tr>
+  <tr><td>The GPU</td><td><code>attachMain</code>, and the root's first key and <code>removeTurn</code> in <code>blendMain</code> (<code>shaders/passes/animate.slang</code>); <code>AnimationAttachmentData</code>, <code>AnimationBlendData::rootNode</code> and <code>rootUp</code> in <code>shaders/lib/animationTypes.slang</code>; the dispatch in <code>Renderer::recordAnimation</code></td></tr>
+  <tr><td>Checked on the GPU</td><td>The image tests <code>attachments</code>, <code>attachments_taa</code> and <code>far_attachments</code> pick each attached cube at the point <code>getAnimationNodeTransform</code> gives; <code>turning_root</code> must be the picture of <code>turning</code>, where the turn stays in the pose (<code>tests/image/imageTests.cpp</code>)</td></tr>
+  <tr><td>Example</td><td><code>examples/37_attachments</code>: swords on running foxes, sparks from the CPU sampler at the tip, a drop and pick-up, a walker with root motion beside one without, one that walks in a circle, a lantern on a walker that plays nothing</td></tr>
 </table>
 </div>
 

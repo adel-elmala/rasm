@@ -11,6 +11,8 @@
 
 namespace rasm
 {
+    struct EntityAnimation;
+
     // A mesh's keyframes on the CPU, laid out as the animation pool has them.
     struct AnimationKeys
     {
@@ -28,6 +30,14 @@ namespace rasm
         uint32_t                        trackCount      = 0;            // 0: the rest pose
         const AnimationLayerState*      layers          = nullptr;      // MAX_ANIMATION_LAYERS of them, nullptr: every layer's default
         int32_t                         rootNode        = -1;           // root motion: its translation stays at each track's first key
+        glm::vec3                       rootUp          = glm::vec3(0.0f);  // the axis in its parent's space its turn is left out about, zero: none
+    };
+
+    // A rigid move in the root's parent space: a turn about rootUp in radians, then a translation.
+    struct RootMove
+    {
+        glm::dvec3                      translation     = glm::dvec3(0.0);
+        double                          turn            = 0.0;
     };
 
     std::vector<int32_t>    buildChannelTable(const AnimationRaw& animation);
@@ -35,6 +45,7 @@ namespace rasm
     glm::vec4               sampleKeys(const AnimationSampler& sampler, float time, bool rotation);
     glm::mat4               getNodeLocal(const AnimationKeys& keys, const AnimationPoseInput& input, uint32_t node, double clock);
     glm::mat4               getNodeWorld(const AnimationKeys& keys, const AnimationPoseInput& input, uint32_t node, double clock);
-    glm::dvec3              getRootMotionStep(const AnimationKeys& keys, const AnimationPoseInput& input, double from, double to);
+    glm::vec3               getRootUp(const AnimationKeys& keys, const EntityAnimation& state);
+    RootMove                getRootMotionStep(const AnimationKeys& keys, const AnimationPoseInput& input, double from, double to);
 }
 // clang-format on

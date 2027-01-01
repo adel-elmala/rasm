@@ -500,6 +500,8 @@ def declare(lib):
         "rasm_get_animation_node_transform": (c_int32, [c_void_p, Handle, c_int32, POINTER(DMat4)]),
         "rasm_set_root_motion": (c_int32, [c_void_p, Handle, c_int32]),
         "rasm_take_root_motion": (c_int32, [c_void_p, Handle, POINTER(DVec3)]),
+        "rasm_set_root_motion_with_turn": (c_int32, [c_void_p, Handle, c_int32]),
+        "rasm_take_root_motion_with_turn": (c_int32, [c_void_p, Handle, POINTER(DVec3), POINTER(c_float * 4)]),
         "rasm_particle_emitter_desc_init": (c_int32, [POINTER(ParticleEmitterDesc), c_uint32]),
         "rasm_create_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc), POINTER(Handle)]),
         "rasm_update_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc)]),
@@ -1133,6 +1135,8 @@ def main():
         check(lib.rasm_get_attachment(renderer, entity, byref(parent), byref(node)) == ERROR_FAILED and parent.id == 0 and node.value == -1, "a quad is attached to nothing", lib)
         motion = DVec3(1.0, 2.0, 3.0)
         check(lib.rasm_take_root_motion(renderer, entity, byref(motion)) == OK and (motion.x, motion.y, motion.z) == (0.0, 0.0, 0.0), "a quad has no root motion", lib)
+        turn = (c_float * 4)()
+        check(lib.rasm_take_root_motion_with_turn(renderer, entity, byref(motion), byref(turn)) == OK and tuple(turn) == (0.0, 0.0, 0.0, 1.0), "a quad has no root turn", lib)
         check(lib.rasm_detach_entity(renderer, entity) == OK, "detaching an entity that is not attached", lib)
         expected = len(errors)
         check(lib.rasm_play_animation(renderer, entity, byref(play)) == ERROR_FAILED, "a quad has no clip to play", lib)

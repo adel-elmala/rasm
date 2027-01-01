@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    3
+#define RASM_C_API_VERSION_MINOR    4
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -2529,6 +2529,13 @@ RASM_C_API rasm_result      RASM_CALL rasm_auto_exposure_init(rasm_auto_exposure
 RASM_C_API rasm_result      RASM_CALL rasm_set_camera_auto_exposure(rasm_renderer* renderer, rasm_camera camera, const rasm_auto_exposure* settings);
 RASM_C_API rasm_result      RASM_CALL rasm_get_camera_auto_exposure(rasm_renderer* renderer, rasm_camera camera, rasm_auto_exposure* settings);
 RASM_C_API float            RASM_CALL rasm_get_camera_shown_exposure(rasm_renderer* renderer, rasm_camera camera);
+
+/* Root motion that turns (both libraries). rasm_set_root_motion_with_turn is rasm_set_root_motion, and the node's turn
+ * about the mesh's up axis leaves the pose too. rasm_take_root_motion_with_turn gives both parts of the move since the
+ * last call, in world space: position += motion, rotation = turn * rotation. rasm_take_root_motion gives the first part
+ * and drops the turn. */
+RASM_C_API rasm_result      RASM_CALL rasm_set_root_motion_with_turn(rasm_renderer* renderer, rasm_entity entity, int32_t node);
+RASM_C_API rasm_result      RASM_CALL rasm_take_root_motion_with_turn(rasm_renderer* renderer, rasm_entity entity, rasm_dvec3* motion, rasm_quat* turn);
 
 #ifdef __cplusplus
 }

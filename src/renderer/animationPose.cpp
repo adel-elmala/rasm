@@ -3,6 +3,8 @@
 #include "renderer/animation.h"
 #include "renderer/gpuScene.h"
 
+#include "glm/gtc/constants.hpp"
+#include "glm/gtc/quaternion.hpp"
 #include "spdlog/spdlog.h"
 
 #include <algorithm>
@@ -89,24 +91,89 @@ namespace rasm
             return pose;
         }
 
-        // The root's translation at a track's clip position before it wraps: a repeating clip adds a loop's travel
-        // (the last key minus the first) per wrap, a ping-pong comes back, the others hold their ends.
-        glm::dvec3 getRootPosition(const AnimationSampler &sampler, const AnimationTrack &track, double clock)
+        // The rotation without its turn about the axis since the clip's first key, as animate.slang's.
+        glm::vec4 removeTurn(glm::vec4 rotation, glm::vec4 first, glm::vec3 axis)
         {
-            clock = std::max(clock, track.play.startTime);
-            const double position = getTrackPosition(track, clock);
-            const double d = std::max(track.duration, 0.0f);
-            const glm::dvec3 first = glm::dvec3(glm::vec3(sampleKeys(sampler, 0.0f, false)));
-            if (d <= 0.0)
-                return first;
-            if (track.play.loop == AnimationLoop::REPEAT)
+            const glm::vec4 change = multiplyRotation(rotation, glm::vec4(-glm::vec3(first), first.w));
+            const glm::vec4 turn = glm::vec4(axis * glm::dot(glm::vec3(change), axis), change.w);
+            const float size = glm::dot(turn, turn);
+            if (size < 1e-12f)
+                return rotation;
+            return multiplyRotation(glm::vec4(-glm::vec3(turn), turn.w) / std::sqrt(size), rotation);
+        }
+
+        double wrapAngle(double angle)
+        {
+            return std::remainder(angle, glm::two_pi<double>());
+        }
+
+        glm::dvec3 turnAbout(const glm::dvec3 &axis, double angle, const glm::dvec3 &v)
+        {
+            return angle == 0.0 ? v : glm::angleAxis(angle, axis) * v;
+        }
+
+        // First b, then a.
+        RootMove compose(const RootMove &a, const RootMove &b, const glm::dvec3 &up)
+        {
+            return {.translation = a.translation + turnAbout(up, a.turn, b.translation), .turn = a.turn + b.turn};
+        }
+
+        RootMove invert(const RootMove &move, const glm::dvec3 &up)
+        {
+            return {.translation = -turnAbout(up, -move.turn, move.translation), .turn = -move.turn};
+        }
+
+        // The move `count` times: the steps of a walk on a circle, summed in one go.
+        RootMove repeat(const RootMove &move, double count, const glm::dvec3 &up)
+        {
+            const double half = std::sin(0.5 * move.turn);
+            if (std::abs(half) < 1e-9)
+                return {.translation = count * move.translation, .turn = count * move.turn};
+            const glm::dvec3 along = glm::dot(move.translation, up) * up;
+            const double size = std::sin(0.5 * count * move.turn) / half;
+            return {.translation = count * along + size * turnAbout(up, 0.5 * (count - 1.0) * move.turn, move.translation - along), .turn = count * move.turn};
+        }
+
+        // What the root did to the body from the clip's first key to `time`: the pose keeps the rest (removeTurn, and the
+        // first key's translation).
+        RootMove getRootMove(const AnimationKeys &keys, const AnimationNode &rest, const int32_t *channels, float time, const glm::vec3 &up)
+        {
+            RootMove move;
+            if (channels[1] >= 0 && up != glm::vec3(0.0f))
             {
-                const double loops = std::floor(position / d);
-                const glm::dvec3 last = glm::dvec3(glm::vec3(sampleKeys(sampler, static_cast<float>(d), false)));
-                const auto time = static_cast<float>(position - loops * d);
-                return glm::dvec3(glm::vec3(sampleKeys(sampler, time, false))) + loops * (last - first);
+                const AnimationSampler &sampler = keys.samplers[channels[1]];
+                const glm::vec4 first = sampleKeys(sampler, 0.0f, true);
+                const glm::vec4 change = multiplyRotation(sampleKeys(sampler, time, true), glm::vec4(-glm::vec3(first), first.w));
+                move.turn = wrapAngle(2.0 * std::atan2(static_cast<double>(glm::dot(glm::vec3(change), up)), static_cast<double>(change.w)));
             }
-            return glm::dvec3(glm::vec3(sampleKeys(sampler, getTrackClipTime(track, clock), false)));
+            // A clip that only turns the root leaves it at its rest place, and turns it there, not about the parent's origin.
+            const glm::dvec3 first = glm::dvec3(channels[0] >= 0 ? glm::vec3(sampleKeys(keys.samplers[channels[0]], 0.0f, false)) : rest.translation);
+            const glm::dvec3 place = channels[0] >= 0 ? glm::dvec3(glm::vec3(sampleKeys(keys.samplers[channels[0]], time, false))) : first;
+            move.translation = place - turnAbout(glm::dvec3(up), move.turn, first);
+            return move;
+        }
+
+        // The root's move on a track while the clock goes from `from` to `to`, seen from the body at `from`. A repeating
+        // clip goes on from where its last loop ended, a ping-pong comes back, the others hold their ends. Before the
+        // track's start time nothing moves.
+        RootMove getTrackMove(const AnimationKeys &keys, const AnimationNode &rest, const int32_t *channels, const AnimationTrack &track, double from, double to, const glm::vec3 &up)
+        {
+            const double d = std::max(track.duration, 0.0f);
+            if (d <= 0.0)
+                return {};
+            from = std::max(from, track.play.startTime);
+            to = std::max(to, track.play.startTime);
+            const glm::dvec3 axis = glm::dvec3(up);
+            if (track.play.loop != AnimationLoop::REPEAT)
+                return compose(invert(getRootMove(keys, rest, channels, getTrackClipTime(track, from), up), axis), getRootMove(keys, rest, channels, getTrackClipTime(track, to), up), axis);
+            const double start = getTrackPosition(track, from);
+            const double end = getTrackPosition(track, to);
+            const double startLoop = std::floor(start / d);
+            const double endLoop = std::floor(end / d);
+            const RootMove before = getRootMove(keys, rest, channels, static_cast<float>(start - startLoop * d), up);
+            const RootMove after = getRootMove(keys, rest, channels, static_cast<float>(end - endLoop * d), up);
+            const RootMove loops = repeat(getRootMove(keys, rest, channels, static_cast<float>(d), up), endLoop - startLoop, axis);
+            return compose(invert(before, axis), compose(loops, after, axis), axis);
         }
     }
 
@@ -215,6 +282,8 @@ namespace rasm
                 NodePose sample = sampleNode(keys, rest, channels, getTrackClipTime(track, clock));
                 if (static_cast<int32_t>(node) == input.rootNode && channels[0] >= 0)
                     sample.translation = glm::vec3(sampleKeys(keys.samplers[channels[0]], 0.0f, false));
+                if (static_cast<int32_t>(node) == input.rootNode && channels[1] >= 0 && input.rootUp != glm::vec3(0.0f))
+                    sample.rotation = removeTurn(sample.rotation, sampleKeys(keys.samplers[channels[1]], 0.0f, true), input.rootUp);
                 if (additive)
                     sample = getAdditiveDelta(sample, sampleNode(keys, rest, channels, 0.0f));
                 addToLayer(sum, sample, weight, additive ? IDENTITY_ROTATION : pose.rotation);
@@ -238,11 +307,24 @@ namespace rasm
         return world;
     }
 
-    // How far the root moved, in its parent's space, while the clock went from `from` to `to`: each track's travel along
-    // its clip, blended layer over layer by the weights at the middle of the step as the pose is.
-    glm::dvec3 getRootMotionStep(const AnimationKeys &keys, const AnimationPoseInput &input, double from, double to)
+    // The mesh's up axis (+Y) in the space of the root's parent at rest, and zero when the entity's root does not turn it.
+    glm::vec3 getRootUp(const AnimationKeys &keys, const EntityAnimation &state)
     {
-        glm::dvec3 motion(0.0);
+        if (!state.rootTurns || state.rootNode < 0 || static_cast<size_t>(state.rootNode) >= keys.nodes.size())
+            return glm::vec3(0.0f);
+        glm::mat4 world(1.0f);
+        for (int32_t parent = keys.nodes[state.rootNode].parent; parent >= 0; parent = keys.nodes[parent].parent)
+            world = keys.nodes[parent].rest * world;
+        const glm::vec3 up = glm::inverse(glm::mat3(world)) * glm::vec3(0.0f, 1.0f, 0.0f);
+        const float length = glm::length(up);
+        return std::isfinite(length) && length > 0.0f ? up / length : glm::vec3(0.0f);
+    }
+
+    // How the root moved, in its parent's space, while the clock went from `from` to `to`: each track's move along its
+    // clip, blended layer over layer by the weights at the middle of the step as the pose is.
+    RootMove getRootMotionStep(const AnimationKeys &keys, const AnimationPoseInput &input, double from, double to)
+    {
+        RootMove motion;
         if (input.rootNode < 0 || from == to)
             return motion;
         const auto node = static_cast<uint32_t>(input.rootNode);
@@ -254,7 +336,7 @@ namespace rasm
             const uint32_t layer = input.tracks[t].play.layer;
             const AnimationLayerState layerState = getLayer(input, layer);
             const bool inside = isInMask(keys, node, layerState.desc.maskNode);
-            glm::dvec3 sum(0.0);
+            RootMove sum;
             double sumWeight = 0.0;
             for (; t < input.trackCount && input.tracks[t].play.layer == layer; ++t)
             {
@@ -265,21 +347,17 @@ namespace rasm
                 const int32_t *channels = keys.channels.data() + size_t{getChannelRowIndex(keys, track.play.clip)} * keys.channelRow + size_t{node} * 3;
                 if (channels[0] < 0 && channels[1] < 0 && channels[2] < 0)
                     continue;
-                if (channels[0] >= 0)
-                {
-                    const AnimationSampler &sampler = keys.samplers[channels[0]];
-                    sum += static_cast<double>(weight) * (getRootPosition(sampler, track, to) - getRootPosition(sampler, track, from));
-                }
+                const RootMove move = getTrackMove(keys, keys.nodes[node], channels, track, from, to, input.rootUp);
+                sum.translation += static_cast<double>(weight) * move.translation;
+                sum.turn += static_cast<double>(weight) * wrapAngle(move.turn);
                 sumWeight += weight;
             }
             const double cover = std::min(sumWeight, 1.0) * getLayerWeight(layerState, middle);
             if (sumWeight <= 0.0 || cover <= 0.0)
                 continue;
-            const glm::dvec3 average = sum / sumWeight;
-            if (layerState.desc.blend == AnimationBlend::ADDITIVE)
-                motion += cover * average;
-            else
-                motion = cover >= 1.0 ? average : glm::mix(motion, average, cover);
+            const RootMove average{.translation = sum.translation / sumWeight, .turn = sum.turn / sumWeight};
+            const double keep = layerState.desc.blend == AnimationBlend::ADDITIVE ? 1.0 : 1.0 - cover;
+            motion = {.translation = keep * motion.translation + cover * average.translation, .turn = keep * motion.turn + cover * average.turn};
         }
         return motion;
     }
@@ -327,14 +405,16 @@ namespace rasm
             }
             input.layers = state.layers.empty() ? nullptr : state.layers.data();
             input.rootNode = state.rootNode;
+            input.rootUp = getRootUp(animation.meshes[mesh.index].keys, state);
         }
         const glm::mat4 nodeWorld = getNodeWorld(animation.meshes[mesh.index].keys, input, node, animation.clock);
         world = registry.entities[entity.index].transform.toMatrix() * glm::dmat4(nodeWorld);
         return true;
     }
 
-    // The entity's pose keeps the node's translation at each track's first key, and takeRootMotion gives the travel.
-    void Renderer::setRootMotion(EntityHandle entity, int32_t node)
+    // The entity's pose keeps the node's translation at each track's first key, and with turn its heading too;
+    // takeRootMotion gives the travel.
+    void Renderer::setRootMotion(EntityHandle entity, int32_t node, bool turn)
     {
         if (!isLive(entity))
         {
@@ -364,10 +444,12 @@ namespace rasm
                           animation.attachments[entity.index].parent.index);
             return;
         }
-        if (state.rootNode == node)
+        if (state.rootNode == node && state.rootTurns == turn)
             return;
         state.rootNode = node;
+        state.rootTurns = turn;
         state.rootMotion = glm::dvec3(0.0);
+        state.rootTurn = glm::dquat(1.0, 0.0, 0.0, 0.0);
         if (node >= 0)
         {
             const auto place = std::lower_bound(animation.rootMotionEntities.begin(), animation.rootMotionEntities.end(), static_cast<uint32_t>(entity.index));
@@ -378,22 +460,23 @@ namespace rasm
         applyAnimationChange(entity, true);
     }
 
-    glm::dvec3 Renderer::takeRootMotion(EntityHandle entity)
+    RootMotion Renderer::takeRootMotion(EntityHandle entity)
     {
         if (!isLive(entity))
         {
             spdlog::error("takeRootMotion: invalid entity handle.");
-            return glm::dvec3(0.0);
+            return {};
         }
         if (entity.index >= gpuAnimation->entityStates.size())
-            return glm::dvec3(0.0);
+            return {};
         EntityAnimation &state = gpuAnimation->entityStates[entity.index];
-        const glm::dvec3 motion = state.rootMotion;
+        const RootMotion motion{.translation = state.rootMotion, .turn = glm::quat(state.rootTurn)};
         state.rootMotion = glm::dvec3(0.0);
+        state.rootTurn = glm::dquat(1.0, 0.0, 0.0, 0.0);
         return motion;
     }
 
-    // Each step of the clock adds the root's travel, turned into world space by its parent nodes now and the entity's
+    // Each step of the clock adds the root's move, brought into world space by its parent nodes now and the entity's
     // transform, to what takeRootMotion gives next. Only the entities with root motion are looked at.
     void Renderer::sweepRootMotion(double from, double to)
     {
@@ -409,7 +492,9 @@ namespace rasm
             animation.rootMotionEntities[kept++] = index;
             EntityAnimation &state = animation.entityStates[index];
             const Entity &entity = registry.entities[index];
-            if (!state.playing || entity.mesh.index >= animation.meshes.size())
+            // A play on a loaded mesh that waits for the entity's first frame is posed from its start time then, so its
+            // steps count already. One made while the mesh loads has no keys to count yet.
+            if ((!state.playing && !state.pending) || entity.mesh.index >= animation.meshes.size())
                 continue;
             const AnimationKeys &keys = animation.meshes[entity.mesh.index].keys;
             if (static_cast<size_t>(state.rootNode) >= keys.nodes.size())
@@ -417,13 +502,21 @@ namespace rasm
             const AnimationPoseInput input{.tracks = state.tracks.data(),
                                            .trackCount = static_cast<uint32_t>(state.tracks.size()),
                                            .layers = state.layers.empty() ? nullptr : state.layers.data(),
-                                           .rootNode = state.rootNode};
-            const glm::dvec3 step = getRootMotionStep(keys, input, from, to);
-            if (step == glm::dvec3(0.0))
+                                           .rootNode = state.rootNode,
+                                           .rootUp = getRootUp(keys, state)};
+            const RootMove step = getRootMotionStep(keys, input, from, to);
+            if (step.translation == glm::dvec3(0.0) && step.turn == 0.0)
                 continue;
             const int32_t parent = keys.nodes[state.rootNode].parent;
-            const glm::dmat3 parentWorld = parent >= 0 ? glm::dmat3(glm::mat3(getNodeWorld(keys, input, static_cast<uint32_t>(parent), to))) : glm::dmat3(1.0);
-            state.rootMotion += glm::dmat3(entity.transform.toMatrix()) * (parentWorld * step);
+            const glm::dmat4 parentWorld = parent >= 0 ? glm::dmat4(getNodeWorld(keys, input, static_cast<uint32_t>(parent), to)) : glm::dmat4(1.0);
+            // About the mesh's origin, which is where the entity turns, and not the parent's. A mirror turns the other way.
+            const glm::dvec3 parentPosition = glm::dvec3(parentWorld[3]);
+            const double turn = glm::determinant(glm::dmat3(parentWorld)) < 0.0 ? -step.turn : step.turn;
+            const glm::dvec3 move = glm::dmat3(parentWorld) * step.translation + parentPosition - turnAbout(glm::dvec3(0.0, 1.0, 0.0), turn, parentPosition);
+            const Transform &transform = entity.transform;
+            const glm::dvec3 up = glm::dquat(transform.rotation) * glm::dvec3(0.0, 1.0, 0.0);
+            state.rootMotion += state.rootTurn * (glm::dmat3(transform.toMatrix()) * move);
+            state.rootTurn = glm::normalize(state.rootTurn * glm::angleAxis(transform.scale.x * transform.scale.z < 0.0f ? -turn : turn, up));
         }
         animation.rootMotionEntities.resize(kept);
     }

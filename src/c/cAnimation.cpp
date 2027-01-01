@@ -395,8 +395,34 @@ try
     if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::checkPointer(motion, __func__, "motion"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
-    const glm::dvec3 taken = r->takeRootMotion(c::toCpp(entity));
+    const glm::dvec3 taken = r->takeRootMotion(c::toCpp(entity)).translation;
     *motion = {taken.x, taken.y, taken.z};
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_root_motion_with_turn(rasm_renderer *renderer, rasm_entity entity, int32_t node)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setRootMotion(c::toCpp(entity), node, true);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_take_root_motion_with_turn(rasm_renderer *renderer, rasm_entity entity, rasm_dvec3 *motion, rasm_quat *turn)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::checkPointer(motion, __func__, "motion") || !c::checkPointer(turn, __func__, "turn"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const RootMotion taken = r->takeRootMotion(c::toCpp(entity));
+    *motion = {taken.translation.x, taken.translation.y, taken.translation.z};
+    *turn = {taken.turn.x, taken.turn.y, taken.turn.z, taken.turn.w};
     return errors.result();
 }
 RASM_C_CATCH_RESULT

@@ -4,6 +4,7 @@
 #include "rasm/handle.h"
 
 #include "glm/glm.hpp"
+#include "glm/gtc/quaternion.hpp"
 
 #include <cstdint>
 #include <string>
@@ -104,6 +105,14 @@ namespace rasm
         float                           weight          = 0.0f;                         // the track's weight times its layer's
         AnimationLoop                   loop            = AnimationLoop::REPEAT;
         uint32_t                        trackCount      = 0;                            // the layer's tracks, fading ones too
+    };
+
+    // How far root motion moved an entity since the last takeRootMotion, in world space. Apply both:
+    // position += translation, rotation = turn * rotation.
+    struct RootMotion
+    {
+        glm::dvec3                      translation     = glm::dvec3(0.0);
+        glm::quat                       turn            = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     };
 
     struct AnimationNode

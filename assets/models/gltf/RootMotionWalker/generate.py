@@ -1,6 +1,7 @@
 # Writes RootMotionWalker.gltf: a box figure whose clips move its root node, for root motion (examples/37_attachments).
 #   Walk  the root travels 1.2 m along +Z per 1 s loop, the body bobs, the legs and arms swing
 #   Idle  the root stays, the body breathes
+#   Turn  as Walk, on a quarter of a circle to the left: the root turns 90 degrees about +Y per loop
 # Run: python generate.py (no dependencies). The output is deterministic.
 import base64
 import json
@@ -29,6 +30,10 @@ def box(sx, sy, sz, cy):
 
 def quat_x(angle):
     return [math.sin(angle / 2), 0.0, 0.0, math.cos(angle / 2)]
+
+
+def quat_y(angle):
+    return [0.0, math.sin(angle / 2), 0.0, math.cos(angle / 2)]
 
 
 class Writer:
@@ -81,7 +86,7 @@ def main():
     ]
 
     animations = []
-    for clip in ('Walk', 'Idle'):
+    for clip in ('Walk', 'Idle', 'Turn'):
         times = [i / (KEYS - 1) for i in range(KEYS)]
         time_accessor = w.add(times, 'SCALAR', KEYS, 5126, None, ([0.0], [1.0]))
         channels, samplers = [], []
@@ -90,8 +95,13 @@ def main():
             samplers.append({'input': time_accessor, 'output': w.add([c for v in values for c in v], kind, KEYS, 5126), 'interpolation': 'LINEAR'})
             channels.append({'sampler': len(samplers) - 1, 'target': {'node': node, 'path': path}})
 
-        walking = clip == 'Walk'
+        walking = clip != 'Idle'
         root = [[0.0, 0.0, 1.2 * t if walking else 0.0] for t in times]
+        if clip == 'Turn':
+            angles = [0.5 * math.pi * t for t in times]
+            radius = 1.2 / angles[-1]
+            root = [[radius * (1.0 - math.cos(a)), 0.0, radius * math.sin(a)] for a in angles]
+            channel(0, 'rotation', [quat_y(a) for a in angles], 'VEC4')
         hips = [[0.0, 0.45 + (0.03 * abs(math.sin(2 * math.pi * t)) if walking else 0.0), 0.0] for t in times]
         swing = [0.6 * math.sin(2 * math.pi * t) if walking else 0.0 for t in times]
         breath = [0.04 * math.sin(2 * math.pi * t) if not walking else 0.0 for t in times]

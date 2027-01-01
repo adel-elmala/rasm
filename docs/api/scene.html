@@ -1404,7 +1404,7 @@ struct AnimationEventHit
 <div class="api" id="MAX_ANIMATION_LAYERS">
   <pre class="sig">constexpr uint32_t MAX_ANIMATION_LAYERS = 4;
 constexpr uint32_t MAX_ANIMATION_TRACKS = 8;</pre>
-  <div class="body"><p>Per entity. A track is one playing clip, fading ones included; an entity that blends gets a row of the blend table (496 B) while it blends, and the <code>Animate</code> pass blends its tracks in a group's shared memory before it walks the nodes. An entity that plays one clip at full weight needs no such row.</p></div>
+  <div class="body"><p>Per entity. A track is one playing clip, fading ones included; an entity that blends gets a row of the blend table (504 B) while it blends, and the <code>Animate</code> pass blends its tracks in a group's shared memory before it walks the nodes. An entity that plays one clip at full weight needs no such row.</p></div>
 </div>
 
 <div class="api" id="ALL_ANIMATION_CLIPS">
@@ -1492,13 +1492,21 @@ engine.attachEntity(sword, fox, hand);</code></pre></div>
 </div>
 
 <div class="api" id="setRootMotion">
-  <pre class="sig">void       setRootMotion(EntityHandle entity, int32_t node);
-glm::dvec3 takeRootMotion(EntityHandle entity);</pre>
-  <div class="body"><p><code>setRootMotion</code> makes <var>node</var> (<code>findAnimationNode</code>, −1 for none) the entity's root: its pose keeps the node's translation at each clip's first key, and each <code>setAnimationTime</code> adds the node's travel since the last one, across loops, blended by the tracks' and layers' weights as the pose is, and turned into world space by the node's parents and the entity's transform. <code>takeRootMotion</code> gives that sum and starts a new one; the application moves the entity by it. A clip that does not move the node holds it still by its weight, so a cross-fade to an idle slows the entity down. Translation only: a turn of the node stays in the pose (<code>D64</code>). Setting it is a jump: the pose has no motion from the frame before for one frame. An attached entity is refused, as it plays nothing. Each step's travel is weighed by the tracks' weights at the middle of the step.</p>
-  <pre><code>engine.setRootMotion(walker, engine.findAnimationNode(walkerMesh, "root"));
+  <pre class="sig">struct RootMotion
+{
+    glm::dvec3                      translation     = glm::dvec3(0.0);
+    glm::quat                       turn            = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+};
+
+void       setRootMotion(EntityHandle entity, int32_t node, bool turn = false);
+RootMotion takeRootMotion(EntityHandle entity);</pre>
+  <div class="body"><p><code>setRootMotion</code> makes <var>node</var> (<code>findAnimationNode</code>, −1 for none) the entity's root: its pose keeps the node's translation at each clip's first key, and each <code>setAnimationTime</code> adds the node's travel since the last one, across loops, blended by the tracks' and layers' weights as the pose is, and turned into world space by the node's parents and the entity's transform. <code>takeRootMotion</code> gives that sum and starts a new one; the application moves the entity by it: <code>position += translation</code>, <code>rotation = turn * rotation</code>. A clip that does not move the node holds it still by its weight, so a cross-fade to an idle slows the entity down. With <var>turn</var> the node's turn about the mesh's +Y since the clip's first key leaves the pose too and comes back in <code>RootMotion::turn</code>, for a clip that walks a curve or turns on the spot; its lean stays in the pose. Without it the turn stays in the pose, and <code>RootMotion::turn</code> is the identity (<a href="../guides/attachments-root-motion.html#root-turn">When the root turns too</a>). Setting it is a jump: the pose has no motion from the frame before for one frame. An attached entity is refused, as it plays nothing. Each step's travel is weighed by the tracks' weights at the middle of the step. A play made while its mesh loads gives nothing for the time before the mesh is ready.</p>
+  <pre><code>engine.setRootMotion(walker, engine.findAnimationNode(walkerMesh, "root"), true);
 engine.setAnimationTime(seconds);
+const rasm::RootMotion motion = engine.takeRootMotion(walker);
 rasm::Transform transform = engine.getTransform(walker);
-transform.position += engine.takeRootMotion(walker);
+transform.position += motion.translation;
+transform.rotation = glm::normalize(motion.turn * transform.rotation);
 engine.updateTransform(walker, transform);</code></pre></div>
 </div>
 

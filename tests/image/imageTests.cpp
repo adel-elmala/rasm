@@ -528,6 +528,46 @@ namespace
         return addSunsetLight(engine, assets, content, 0.6f, glm::vec3(0.4f, -0.8f, -0.45f), 3.0f);
     }
 
+    // A walker in the middle of its Turn clip, a quarter of a circle: with its root in the pose, or standing where root
+    // motion moved and turned it, at a height and a heading of its own. Both are the same picture.
+    bool buildTurning(rasm::Engine &engine, const Assets &assets, Content &content, bool rootMotion)
+    {
+        const rasm::MeshHandle walker = engine.loadGLTF("models/gltf/RootMotionWalker/RootMotionWalker.gltf");
+        engine.waitForLoads();
+        const int32_t turn = engine.findAnimation(walker, "Turn");
+        const int32_t root = engine.findAnimationNode(walker, "root");
+        if (!engine.isLoaded(walker) || turn < 0 || root < 0)
+            return false;
+        addGround(engine, assets, content, 20.0f, glm::vec3(0.55f));
+        engine.setAnimationTime(0.0);
+        rasm::Transform transform = makeTransform(glm::vec3(-0.5f, 0.1f, -0.4f), 1.3f, 0.7f);
+        const rasm::EntityHandle entity = addModel(engine, content, "Turning walker", walker, transform);
+        if (rootMotion)
+            engine.setRootMotion(entity, root, true);
+        engine.playAnimation(entity, {.clip = static_cast<uint32_t>(turn)});
+        for (const double time : {0.25, 0.5, 0.7})
+        {
+            engine.setAnimationTime(time);
+            const rasm::RootMotion motion = engine.takeRootMotion(entity);
+            transform.position += motion.translation;
+            transform.rotation = glm::normalize(motion.turn * transform.rotation);
+            engine.updateTransform(entity, transform);
+        }
+        content.eye = glm::vec3(0.0f, 1.6f, 3.6f);
+        content.center = glm::vec3(0.0f, 0.6f, 0.0f);
+        return addSunsetLight(engine, assets, content, 0.6f, glm::vec3(0.4f, -0.8f, -0.45f), 3.0f);
+    }
+
+    bool buildTurningInPose(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        return buildTurning(engine, assets, content, false);
+    }
+
+    bool buildTurningByRoot(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        return buildTurning(engine, assets, content, true);
+    }
+
     rasm::ParticleEmitterHandle addEmitter(rasm::Engine &engine, Content &content, rasm::ParticleEmitterDesc desc, const glm::vec3 &position)
     {
         desc.transform.position = glm::dvec3(position);
@@ -2325,6 +2365,8 @@ namespace
         {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0066},
         // Attachments placed by the Animate pass, each checked by a pick probe against the CPU sampler.
         {.name = "attachments",   .build = buildAttachments,   .time = 0.6, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0064},
+        {.name = "turning",       .build = buildTurningInPose, .time = 0.7},
+        {.name = "turning_root",  .build = buildTurningByRoot, .time = 0.7, .threshold = 2, .fraction = 0.0005, .sameAs = "turning"},
         {.name = "attachments_taa", .build = buildAttachments, .taa = true, .frames = 16, .time = 0.6, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
         // Particles spawned by one step at their own times, sorted, weighted, soft against the crates; then made again.
         {.name = "particles",     .build = buildParticles,     .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0038},

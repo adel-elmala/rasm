@@ -177,6 +177,18 @@ float4 multiplyRotation(float4 a, float4 b)
     return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
 }
 
+// The rotation without its turn about the axis since the clip's first key. animationPose.cpp's removeTurn.
+float4 removeTurn(float4 rotation, float4 first, float3 axis)
+{
+    float4 change = multiplyRotation(rotation, float4(-first.xyz, first.w));
+    float4 turn = float4(axis * dot(change.xyz, axis), change.w);
+    float size = dot(turn, turn);
+    // Upside down, every turn is as good as any other.
+    if (size < 1e-12)
+        return rotation;
+    return multiplyRotation(float4(-turn.xyz, turn.w) * rsqrt(size), rotation);
+}
+
 // What an additive clip adds: its pose's change from its first key.
 NodePose getAdditiveDelta(NodePose pose, NodePose reference)
 {
@@ -507,6 +519,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint channelRow = nodeCount * 3 + weightCount;
     GpuPtr<float4> locals = (*frame).pose + entity.firstNode * 6;
     int rootNode = (*blend).rootNode;
+    float3 rootUp = (*blend).rootUp;
 
     // Each track's time and weight and each layer's weight, once for the group.
     if (threadId.x < trackCount)
@@ -562,6 +575,8 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                 // Root motion: the root's translation stays at the first key, and the application moves the entity.
                 if (int(n) == rootNode && translation >= 0)
                     sample.translation = sampleChannel(mesh, translation, 0.0, false).xyz;
+                if (int(n) == rootNode && rotation >= 0 && any(rootUp != 0.0))
+                    sample.rotation = removeTurn(sample.rotation, sampleChannel(mesh, rotation, 0.0, true), rootUp);
                 if (additive)
                     sample = getAdditiveDelta(sample, sampleNode(mesh, node, translation, rotation, scale, 0.0));
                 addToLayer(sum, sample, trackWeights[t], additive ? IDENTITY_ROTATION : pose.rotation);

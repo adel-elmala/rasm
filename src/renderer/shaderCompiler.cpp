@@ -242,7 +242,7 @@ namespace rasm
                                     {{"entityRow", offsetof(gfx::AnimationBlendData, entityRow)},
                                      {"trackCount", offsetof(gfx::AnimationBlendData, trackCount)},
                                      {"rootNode", offsetof(gfx::AnimationBlendData, rootNode)},
-                                     {"padding", offsetof(gfx::AnimationBlendData, padding)},
+                                     {"rootUp", offsetof(gfx::AnimationBlendData, rootUp)},
                                      {"layers", offsetof(gfx::AnimationBlendData, layers)},
                                      {"tracks", offsetof(gfx::AnimationBlendData, tracks)}});
             valid &= validateStruct(fieldStruct(layouts, blend, "layers"), "AnimationLayerData", sizeof(gfx::AnimationLayerData),
