@@ -317,13 +317,15 @@ namespace rasm
 
         const uint32_t blockBytes = rhi::getFormatBlock(format).bytes;
         raw = {.width = width, .height = height, .format = format};
+        uint64_t total = 0;
         for (uint32_t level = 0; level < mipCount; ++level)
         {
-            const uint64_t size = rhi::getTextureLevelSize(format, std::max(1u, width >> level), std::max(1u, height >> level));
-            raw.levelSizes.push_back(size);
-            for (uint64_t offset = 0; offset < size; offset += blockBytes)
-                raw.levels.insert(raw.levels.end(), block, block + blockBytes);
+            raw.levelSizes.push_back(rhi::getTextureLevelSize(format, std::max(1u, width >> level), std::max(1u, height >> level)));
+            total += raw.levelSizes.back();
         }
+        raw.levels.resize(total);
+        for (uint64_t offset = 0; offset < total; offset += blockBytes)
+            std::memcpy(raw.levels.data() + offset, block, blockBytes);
     }
 
     // The file's levels, or the full chain for an RGBA8 texture whose file has a single level.
@@ -435,7 +437,7 @@ namespace rasm
                 error = "making the mips failed";
                 return false;
             }
-            raw.levels.insert(raw.levels.end(), mips.begin(), mips.end());
+            raw.levels.append(mips.data(), mips.size());
             for (uint32_t level = 1; level < mipCount; ++level)
                 raw.levelSizes.push_back(levels[level].size);
         }

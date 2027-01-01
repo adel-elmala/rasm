@@ -73,6 +73,7 @@ target_sources(rasm_renderer PRIVATE
     "thirdparty_impl.cpp"
     "core/cacheFile.cpp"
     "core/handle.cpp"
+    "core/pageBuffer.cpp"
     "core/rangeAllocator.cpp"
     "core/threadClock.cpp"
     "core/threadPriority.cpp"

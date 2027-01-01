@@ -11,6 +11,8 @@ namespace rasm
 {
     namespace
     {
+        constexpr uint32_t PLACEHOLDER_TEXTURE_SIZE = 4; // one block of any block format
+
         float getNumber(const tinygltf::Value &object, const char *name, float fallback)
         {
             const tinygltf::Value &value = object.Get(name);
@@ -183,18 +185,20 @@ namespace rasm
         cache.materials[materialIndex] = handle;
     }
 
-    // Color textures are sRGB; material data is linear (glTF 2.0). The worker made every level, so a texture is created
-    // here and filled by finishLoads under its budget (P2). Each key is uploaded once per model.
+    // Color textures are sRGB; material data is linear (glTF 2.0). The worker made every level, so the handle and its slot
+    // are made here and filled by finishLoads under its budget (P2). The texture is one block until its fill starts
+    // (finishTextureLoad): a model's textures never all exist beside all of its decoded levels, which would be the load's
+    // peak of memory (P68). Each key is uploaded once per model.
     TextureHandle AssetLoader::Impl::createImportTexture(const std::string &name, std::shared_ptr<const TextureRaw> levels, SamplerType sampler, uint64_t cacheKey, GltfImportCache &cache)
     {
         if (auto it = cache.imageTextures.find(cacheKey); it != cache.imageTextures.end())
             return it->second;
         auto texture = renderer->createTexture({.name = name,
-                                                .width = levels->width,
-                                                .height = levels->height,
+                                                .width = PLACEHOLDER_TEXTURE_SIZE,
+                                                .height = PLACEHOLDER_TEXTURE_SIZE,
                                                 .format = levels->format,
                                                 .usage = TextureUsage::SAMPLED,
-                                                .mipLevels = static_cast<uint32_t>(levels->levelSizes.size())});
+                                                .mipLevels = 1});
         if (!texture.isValid())
             return {};
         // Its levels take their share of the load's budget bytes with them, until the texture is filled; levels

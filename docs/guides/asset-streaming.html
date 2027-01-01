@@ -974,7 +974,7 @@
 </table>
 </div>
 
-<p>A texture can enter in two ways. <code>loadTexture</code> reads only the image's header on the main thread and creates the texture at once, so a material can use the handle before the pixels exist. The images inside a glTF file are jobs of their own: <code>finishMeshLoad</code> creates their textures, and each one is then filled like any other.</p>
+<p>A texture can enter in two ways. <code>loadTexture</code> reads only the image's header on the main thread and creates the texture at once, so a material can use the handle before the pixels exist. The images inside a glTF file are jobs of their own: <code>finishMeshLoad</code> gives each a handle to a texture of one block, and the real one is made when its copy starts (<a href="memory-footprint.html#order">make late, free early</a>).</p>
 
 <h3>Where it lives in code</h3>
 

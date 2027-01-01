@@ -599,20 +599,6 @@ struct RenderTarget
   </div>
 </div>
 
-<div class="api" id="TextureRaw">
-  <pre class="sig">struct TextureRaw
-{
-    uint32_t                    width  = 0;
-    uint32_t                    height = 0;
-    Format                      format = Format::UNKNOWN;
-    std::vector&lt;unsigned char&gt;  levels;
-    std::vector&lt;uint64_t&gt;       levelSizes;
-};</pre>
-  <div class="body">
-    <p>A decoded texture with every mip level, made on a worker thread: <code>loadTexture</code>'s worker and a glTF import fill it from a PNG or JPEG (the mips made there) or a KTX2 file, and the main thread only copies it into the texture. <code>levels</code> holds the levels one after another, level 0 first, and <code>levelSizes</code> the size of each. <code>levelSizes</code> is empty when decoding failed. Applications do not see it. See <a href="../guides/texture-uploads.html">texture uploads</a>.</p>
-  </div>
-</div>
-
 <div class="api" id="EnvironmentRaw">
   <pre class="sig">struct EnvironmentRaw
 {

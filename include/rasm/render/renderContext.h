@@ -213,6 +213,10 @@ namespace rasm
         // invalid handle.
         uint64_t                            getTextureMemoryBytes(const TextureHandle& texture) const;
         bool                                resizeBuffer(const BufferHandle& buffer, uint64_t size);
+        // resizeBuffer to a larger size that keeps the contents. It waits for the fills under way and for its own copy.
+        bool                                growBuffer(const BufferHandle& buffer, uint64_t size);
+        // A new, empty texture under the same handle and bindless slot, which no frame in flight may sample. On failure the old one stays.
+        bool                                replaceTexture(const TextureHandle& texture, const TextureDesc& desc);
         void                                bindPipeline(const CommandBufferHandle& commandBuffer, const PipelineHandle& pipeline);
         void                                bindIndexBuffer(const CommandBufferHandle& commandBuffer, const BufferHandle& buffer, uint64_t offset, Format indexType);
         // Every texture and storage image that has a slot, for the draws or dispatches with this pipeline that follow.

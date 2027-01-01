@@ -332,7 +332,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
 </div>
 <h3>Sharing out the space</h3>
 
-<p>A mega-buffer is created once, with a fixed size. Giving a mesh a range of it is <b>sub-allocation</b>, the same problem as a memory allocator:</p>
+<p>A mega-buffer is made once with a fixed size, or starts small and <a href="memory-footprint.html#grow">grows</a>. Giving a mesh a range of it is <b>sub-allocation</b>, the same problem as a memory allocator:</p>
 
 <div class="vgrid two">
   <div class="vcard">
@@ -659,27 +659,27 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
     <rect x="20" y="34" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="54" class="title">Geometry Vertex Pool</text>
     <text x="34" y="72" class="small">Vertex = VertexFull, 64 B · STORAGE · read by pointer</text>
-    <text x="34" y="88" class="small">geometryPoolVertices = 2²¹ = 128 MiB (+ 24 MiB: positions)</text>
+    <text x="34" y="88" class="small">geometryPoolVertices: up to 2²¹ = 128 MiB (+ 24 MiB: positions)</text>
 
     <rect x="20" y="110" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="130" class="title">Geometry Index Pool</text>
     <text x="34" y="148" class="small">uint32 · INDEX · bound once per scene pass</text>
-    <text x="34" y="164" class="small">geometryPoolIndices = 2²⁴ indices = 64 MiB</text>
+    <text x="34" y="164" class="small">geometryPoolIndices: up to 2²⁴ = 64 MiB</text>
 
     <rect x="20" y="186" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="206" class="title">Geometry Color Pool</text>
     <text x="34" y="224" class="small">uint32 RGBA8 per vertex, only for meshes with colors</text>
-    <text x="34" y="240" class="small">geometryPoolColors = 2²⁰ colors = 4 MiB</text>
+    <text x="34" y="240" class="small">geometryPoolColors: up to 2²⁰ = 4 MiB</text>
 
     <rect x="20" y="262" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="282" class="title">Geometry Skin Pool</text>
     <text x="34" y="300" class="small">SkinVertex, 16 B, only for skinned meshes · Skin pass</text>
-    <text x="34" y="316" class="small">geometryPoolSkins = 2²⁰ = 16 MiB</text>
+    <text x="34" y="316" class="small">geometryPoolSkins: up to 2²⁰ = 16 MiB</text>
 
     <rect x="20" y="338" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="358" class="title">Geometry Morph Pool</text>
     <text x="34" y="376" class="small">MorphDelta, 24 B per vertex and target · Skin pass</text>
-    <text x="34" y="392" class="small">geometryPoolMorphs = 2²⁰ = 24 MiB</text>
+    <text x="34" y="392" class="small">geometryPoolMorphs: up to 2²⁰ = 24 MiB</text>
 
     <rect x="20" y="414" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="434" class="title">Geometry Table</text>

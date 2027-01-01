@@ -139,6 +139,7 @@ namespace
         // What a test edits after its first frames: this material becomes these values.
         rasm::MaterialHandle edited;
         rasm::Material edit;
+        bool growPool = false; // a big mesh is made after the first frames: the geometry pool's buffers grow under the scene
         rasm::ParticleEmitterHandle trail;
         glm::dvec3 trailStart = glm::dvec3(0.0);
         glm::dvec3 trailEnd = glm::dvec3(0.0);
@@ -345,6 +346,14 @@ namespace
         content.eye = glm::vec3(0.0f, 1.4f, 3.6f);
         content.center = glm::vec3(0.0f, 1.0f, 0.0f);
         return helmet.isValid() && addSunsetLight(engine, assets, content, 1.0f, glm::vec3(0.6f, -1.0f, -0.35f), 3.0f);
+    }
+
+    // The helmet again. The mesh that nothing draws is made after the first frames, and the pool's buffers move to larger
+    // ones with the helmet in them.
+    bool buildHelmetPoolGrows(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        content.growPool = true;
+        return buildHelmet(engine, assets, content);
     }
 
     // The helmet of helmet_ibl, loaded from the .rmesh rasm-cook made at build time (BC7, BC5 and BC4 textures).
@@ -2270,6 +2279,8 @@ namespace
         {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .d3d12Threshold = 16, .d3d12Fraction = 0.0091,
          .webgpuThreshold = 16, .webgpuFraction = 0.0094},
         {.name = "determinism",   .build = buildHelmet,        .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
+        // A second scene of the helmet differs from the first by up to 4 levels, also without the growth.
+        {.name = "pool_growth",   .build = buildHelmetPoolGrows, .threshold = 4, .fraction = 0.0, .sameAs = "helmet_ibl"},
         {.name = "skinning",      .build = buildSkinning,      .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0052},
         {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0066},
         // Attachments placed by the Animate pass, each checked by a pick probe against the CPU sampler.
@@ -2883,6 +2894,20 @@ namespace
         {
             if (i == 2 && content->edited.isValid())
                 engine.updateMaterial(content->edited, content->edit);
+            if (i == 2 && content->growPool)
+            {
+                constexpr uint32_t SIDE = 500;
+                std::vector<rasm::Vertex> vertices;
+                std::vector<uint32_t> indices;
+                for (uint32_t v = 0; v < SIDE * SIDE; ++v)
+                {
+                    vertices.push_back({.pos = glm::vec3(static_cast<float>(v % SIDE), 0.0f, static_cast<float>(v / SIDE)), .normal = glm::vec3(0.0f, 1.0f, 0.0f)});
+                    if (v % SIDE + 1 < SIDE && v / SIDE + 1 < SIDE)
+                        indices.insert(indices.end(), {v, v + SIDE, v + 1, v + 1, v + SIDE, v + SIDE + 1});
+                }
+                if (!engine.createMesh(std::move(vertices), std::move(indices)).isValid())
+                    return false;
+            }
             frame();
         }
         bool taken = false;

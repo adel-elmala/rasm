@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Footprint: Peak and Steady · RASM</title>
+<meta name="description" content="How much memory a program really holds: pages and the footprint, the peak while a scene loads against the steady state after it, pools that start small and grow, growth by doubling with a largest step, freed blocks that an allocator keeps, giving pages back with mmap and munmap, making GPU textures only when their copy starts, and how RASM does it.">
+<meta name="rasm-sources" content="src/renderer/geometryPool.cpp src/renderer/geometryPool.h src/core/pageBuffer.cpp src/core/pageBuffer.h src/rhi/textureRaw.h src/thirdparty_impl.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h src/rhi/uploadManager.cpp src/rhi/uploadManager.h src/assets/materialImport.cpp src/assets/textureLoad.cpp src/assets/assetLoader.cpp tests/pageBufferTests.cpp tests/uploadManagerTests.cpp tests/image/imageTests.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/memory-footprint.js"></script>
+</head>
+<body data-root="../" data-page="guides/memory-footprint.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Foundations</p>
+<h1>Memory footprint: peak and steady</h1>
+<p class="lead">A scene needs 200 MiB of textures, but the program that shows it holds 400. Nothing leaks. The rest is memory that was reserved too early, freed but never given back, or needed for one short moment while the scene loaded. This page explains these three, and the simple rule against each. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Why does a program hold much more memory than its data, and how do you bring it down?</p>
+  <p><b>Read first</b> <a href="gpu-memory.html">GPU memory and uploads</a> (staging copies, blocks that hold many buffers). For when the old memory may be freed: <a href="resource-lifetime.html">Deferred destruction</a>.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>Measure two numbers: the <b>peak</b>, the most the program ever held, and the <b>steady</b> state after loading. The peak decides if the program runs at all on a small machine.</li>
+    <li>The system counts <b>pages</b>, not objects. A page counts from the first write until it is given back.</li>
+    <li>A pool made at its largest size costs every user the memory of the largest scene. <b>Start small and grow</b>: double the buffer, but limit the step.</li>
+    <li>A <samp>free</samp> does not always give memory back. The allocator may <b>keep big freed blocks</b>. Ask the system for the pages of big, short-lived data yourself.</li>
+    <li>Loading makes everything twice: once decoded, once on the GPU. <b>Make each GPU texture when its copy starts</b>, and free the decoded one right after.</li>
+    <li>The three rules work together. One of them alone may change nothing.</li>
+  </ul>
+</div>
+
+<h2 id="numbers"><span class="n">1</span>Two numbers: the peak and the steady state</h2>
+
+<p>Watch the memory of a program while it loads a scene. It climbs as files are read and decoded, reaches a top, and falls to a level where it stays.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Memory over time. The line climbs while images decode, jumps when the GPU textures are made, reaches the peak, then falls and stays at the steady level. The space between the peak and the steady level is memory needed only for a moment.">
+    <path d="M60,200H740" class="arrow" marker-end="url(#ah)"/>
+    <path d="M60,200V20" class="arrow" marker-end="url(#ah)"/>
+    <text x="740" y="220" class="end small">time</text>
+    <text x="52" y="28" class="end small">MiB</text>
+    <path d="M60,190 L90,186 L230,108 L250,48 L300,44 L420,112 L740,112 L740,200 L60,200 z" class="mem o-25"/>
+    <path d="M60,190 L90,186 L230,108 L250,48 L300,44 L420,112 L730,112" class="arrow mem thick"/>
+    <path d="M60,44H730" class="arrow hot dashed"/>
+    <text x="730" y="36" class="end small t-hot">peak: the program must fit this once</text>
+    <text x="730" y="132" class="end small t-mem">steady: it holds this for hours</text>
+    <text x="130" y="176" class="small">decode</text>
+    <text x="246" y="176" class="small">make textures</text>
+    <text x="356" y="176" class="small">copy, free</text>
+    <line x1="560" y1="50" x2="560" y2="106" class="arrow hot" marker-start="url(#ah-hot)" marker-end="url(#ah-hot)"/>
+    <text x="570" y="82" class="small">needed for a moment only</text>
+  </svg>
+  <figcaption>A load over about two seconds. Two different problems: a high peak comes from the <b>order</b> of the work; a high steady state comes from memory that <b>nobody uses</b>.</figcaption>
+</figure>
+
+<p>The peak is easy to miss, because it is over before you look. But it is what ends a program: a phone stops an app that passes its limit, and a PC starts to swap, or the GPU driver refuses the next texture.</p>
+
+<h2 id="pages"><span class="n">2</span>What the system counts: pages</h2>
+
+<p>The system gives memory in <b>pages</b> of 4 KiB (16 KiB on Apple silicon). It does not know your objects. It counts the pages that your program has written and not given back: the program's <b>footprint</b>.</p>
+
+<div class="legend">
+  <span><i class="mem"></i> counts</span>
+  <span><i class="paper"></i> does not count</span>
+  <span><i class="hot"></i> counts, and nobody uses it</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 232" role="img" aria-label="Four rows of pages. Reserved but never written: no page counts. Written: the written pages count. Freed to the allocator: the pages still count, although no object is in them. Given back to the system: no page counts.">
+    <text x="10" y="36" class="small">1. asked for, not written</text>
+    <text x="10" y="86" class="small">2. written by the program</text>
+    <text x="10" y="136" class="small">3. freed, kept by the allocator</text>
+    <text x="10" y="186" class="small">4. given back to the system</text>
+    <g class="paper"><rect x="210" y="18" width="40" height="28" rx="2"/><rect x="254" y="18" width="40" height="28" rx="2"/><rect x="298" y="18" width="40" height="28" rx="2"/><rect x="342" y="18" width="40" height="28" rx="2"/><rect x="386" y="18" width="40" height="28" rx="2"/><rect x="430" y="18" width="40" height="28" rx="2"/></g>
+    <g class="mem"><rect x="210" y="68" width="40" height="28" rx="2"/><rect x="254" y="68" width="40" height="28" rx="2"/><rect x="298" y="68" width="40" height="28" rx="2"/><rect x="342" y="68" width="40" height="28" rx="2"/></g>
+    <g class="paper"><rect x="386" y="68" width="40" height="28" rx="2"/><rect x="430" y="68" width="40" height="28" rx="2"/></g>
+    <g class="hot"><rect x="210" y="118" width="40" height="28" rx="2"/><rect x="254" y="118" width="40" height="28" rx="2"/><rect x="298" y="118" width="40" height="28" rx="2"/><rect x="342" y="118" width="40" height="28" rx="2"/></g>
+    <g class="paper"><rect x="386" y="118" width="40" height="28" rx="2"/><rect x="430" y="118" width="40" height="28" rx="2"/></g>
+    <g class="paper"><rect x="210" y="168" width="40" height="28" rx="2"/><rect x="254" y="168" width="40" height="28" rx="2"/><rect x="298" y="168" width="40" height="28" rx="2"/><rect x="342" y="168" width="40" height="28" rx="2"/><rect x="386" y="168" width="40" height="28" rx="2"/><rect x="430" y="168" width="40" height="28" rx="2"/></g>
+    <text x="490" y="36" class="small">0 pages: an address range, no memory yet</text>
+    <text x="490" y="86" class="small">4 pages: the first write to each brings it in</text>
+    <text x="490" y="136" class="small t-hot">still 4 pages: your objects are gone</text>
+    <text x="490" y="186" class="small">0 pages</text>
+    <text x="10" y="222" class="small t-faint">A GPU buffer that the driver makes resident counts whole from the start, written or not.</text>
+  </svg>
+  <figcaption>For CPU memory, asking for much costs little: only written pages count. For GPU memory do not rely on that. On a Mac a 128 MiB GPU buffer adds 128 MiB to the footprint when it is made resident, even when one mesh is in it.</figcaption>
+</figure>
+
+<p>So "how much did I allocate" is the wrong question. Three kinds of memory count and hold nothing useful:</p>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A large pool with a small used part at the left.">
+      <rect x="20" y="40" width="200" height="40" rx="3" class="hot"/>
+      <rect x="20" y="40" width="30" height="40" rx="3" class="mem"/>
+      <text x="35" y="100" class="mid small">used</text>
+      <text x="135" y="65" class="mid small">for the biggest scene</text>
+    </svg>
+    <h4>Reserved too early</h4>
+    <p>A pool is made for the biggest scene, and a small scene pays for it.</p>
+    <p class="cost"><b>Rule:</b> <a href="#grow">grow with the need</a></p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The program frees blocks to the allocator. The arrow from the allocator to the system is missing.">
+      <rect x="12" y="44" width="62" height="36" rx="4" class="cpu"/><text x="43" y="66" class="mid small">program</text>
+      <rect x="98" y="34" width="66" height="56" rx="4" class="hot"/><text x="131" y="66" class="mid small">allocator</text>
+      <rect x="188" y="44" width="44" height="36" rx="4" class="paper"/><text x="210" y="66" class="mid small">OS</text>
+      <line x1="76" y1="62" x2="94" y2="62" class="arrow" marker-end="url(#ah)"/>
+      <path d="M170,54L182,70M182,54L170,70" class="arrow bad"/>
+      <text x="131" y="112" class="mid small t-hot">"maybe you need it again"</text>
+    </svg>
+    <h4>Freed, but kept</h4>
+    <p>The allocator holds big freed blocks for the next request, which may never come.</p>
+    <p class="cost"><b>Rule:</b> <a href="#back">give big blocks back yourself</a></p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The decoded images and the GPU textures, both complete, exist at the same time.">
+      <rect x="24" y="24" width="88" height="66" rx="3" class="cpu"/><text x="68" y="61" class="mid small">all decoded</text>
+      <rect x="128" y="24" width="88" height="66" rx="3" class="mem"/><text x="172" y="61" class="mid small">all textures</text>
+      <text x="120" y="112" class="mid small t-hot">both at once</text>
+    </svg>
+    <h4>Everything at once</h4>
+    <p>The same pixels exist twice for a moment: as decoded images and as textures.</p>
+    <p class="cost"><b>Rule:</b> <a href="#order">make late, free early</a></p>
+  </div>
+</div>
+
+<h2 id="grow"><span class="n">3</span>Pools that start small and grow</h2>
+
+<p>A renderer keeps all meshes in a few big buffers, so that one draw call can reach any of them. The simple way is to make each buffer once, as large as it may ever get. The other way is to start small. When the next mesh does not fit, make a larger buffer, copy the old one into it, and free the old one.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 226" role="img" aria-label="Three steps of a growth. 1: the buffer of 96 MiB is full and a mesh of 12 MiB does not fit. 2: a new buffer of 160 MiB is made and the GPU copies the 96 MiB into it; both exist. 3: the handle points to the new buffer, the mesh is written behind the copied data, and the old buffer is freed after the last frame that reads it.">
+    <circle cx="20" cy="24" r="10" class="badge"/><text x="20" y="28" class="badge-n">1</text>
+    <text x="38" y="28" class="small">the new mesh does not fit</text>
+    <rect x="10" y="48" width="132" height="34" rx="3" class="mem"/><text x="76" y="69" class="mid small">96 MiB, full</text>
+    <rect x="156" y="48" width="18" height="34" rx="3" class="cpu"/><text x="165" y="100" class="mid small">12</text>
+
+    <circle cx="262" cy="24" r="10" class="badge"/><text x="262" y="28" class="badge-n">2</text>
+    <text x="280" y="28" class="small">a larger buffer, and a copy</text>
+    <rect x="252" y="48" width="132" height="34" rx="3" class="mem"/><text x="318" y="69" class="mid small">old</text>
+    <rect x="252" y="130" width="220" height="34" rx="3" class="paper"/>
+    <rect x="252" y="130" width="132" height="34" rx="3" class="mem o-50"/>
+    <text x="428" y="151" class="mid small">160 MiB</text>
+    <line x1="318" y1="86" x2="318" y2="126" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+    <text x="334" y="110" class="small t-gpu">GPU copy</text>
+    <text x="252" y="186" class="small t-hot">for a moment: 96 + 160 = 256 MiB</text>
+
+    <circle cx="524" cy="24" r="10" class="badge"/><text x="524" y="28" class="badge-n">3</text>
+    <text x="542" y="28" class="small">use the new one</text>
+    <rect x="514" y="48" width="132" height="34" rx="3" class="paper"/><text x="580" y="69" class="mid small">freed later</text>
+    <rect x="514" y="130" width="220" height="34" rx="3" class="paper"/>
+    <rect x="514" y="130" width="132" height="34" rx="3" class="mem"/>
+    <rect x="646" y="130" width="17" height="34" class="cpu"/>
+    <text x="700" y="151" class="mid small">free</text>
+    <text x="514" y="186" class="small">offsets stay the same</text>
+    <text x="514" y="204" class="small">the address changes: read it again</text>
+  </svg>
+  <figcaption>A mesh's place is an offset from the start of the buffer, and the copy keeps it. Only the buffer's address is new. Frames that are still on the GPU read the old buffer, so it is freed <a href="resource-lifetime.html">after them</a>.</figcaption>
+</figure>
+
+<p>How large should the new buffer be? If it is exactly as large as needed, every mesh causes a copy of everything before it. If it doubles, there are few copies, but almost half may be empty. A largest step keeps both small:</p>
+
+<div class="formula">
+  <p class="eq">new size = min(limit, max(needed, size + min(size, step)))</p>
+  <dl>
+    <dt>needed</dt><dd>the end of the last range in use, with the new mesh</dd>
+    <dt>size</dt><dd>what the buffer has now</dd>
+    <dt>step</dt><dd>the most it takes beyond the need: 64 MiB here</dd>
+    <dt>limit</dt><dd>the size the application allows, or the largest buffer the GPU allows</dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="pool-growth" data-title="A pool for models of 12 MiB">
+  <figcaption>The limit is 512 MiB, and a growing pool starts at 2. Amber is used; the empty part above it is held for nothing. A growth copies the whole old buffer.</figcaption>
+</figure>
+
+<h3 id="example-pool">Ten models of 12 MiB</h3>
+
+<p>These are the lab's start values: 120 MiB of meshes, loaded one model after another.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>The pool</th><th>Its sizes, in MiB</th><th>Holds</th><th>Unused</th><th>Copied</th></tr>
+  <tr><td>full size at once</td><td>512</td><td>512</td><td>392</td><td>0</td></tr>
+  <tr><td>grows to what is needed</td><td>2, 12, 24, 36, … 120</td><td>120</td><td>0</td><td>542</td></tr>
+  <tr><td>doubles</td><td>2, 12, 24, 48, 96, 192</td><td>192</td><td>72</td><td>182</td></tr>
+  <tr><td>doubles, by at most 64</td><td>2, 12, 24, 48, 96, 160</td><td>160</td><td>40</td><td>182</td></tr>
+</table>
+</div>
+
+<p>There is one better case. When all ten models are known before the first is written, take all their ranges first. Then the pool grows <b>once</b>, from 2 to 120 MiB, and copies 2.</p>
+
+<h2 id="back"><span class="n">4</span>Give big blocks back</h2>
+
+<p>A decoded 2048 × 2048 image with its mips is 21 MiB, and it lives for a few milliseconds. You free it, and the footprint does not move. The allocator kept the block, because the next request may be as large.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Through the allocator: images of different sizes come and go, and the footprint climbs in steps and never falls.">
+      <path d="M20,112H300" class="arrow"/>
+      <path d="M20,108V84H70V60H130V40H190V30H300" class="arrow hot thick"/>
+      <path d="M20,108V88H50V106H70V82H110V106H130V80H170V106H190V86H230V106H300" class="arrow cpu"/>
+      <text x="300" y="22" class="end small t-hot">footprint</text>
+      <text x="300" y="98" class="end small t-cpu">in use</text>
+      <text x="160" y="132" class="mid small">time</text>
+    </svg>
+    <h4>Through the allocator</h4>
+    <p>A block that does not fit the next image stays next to it. The footprint only climbs.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Straight from the system: the footprint follows the memory in use, up and down.">
+      <path d="M20,112H300" class="arrow"/>
+      <path d="M20,108V88H50V106H70V82H110V106H130V80H170V106H190V86H230V106H300" class="arrow ok thick"/>
+      <text x="160" y="50" class="mid small t-ok">footprint = in use</text>
+      <text x="160" y="132" class="mid small">time</text>
+    </svg>
+    <h4>Straight from the system</h4>
+    <p>The pages go back at the free. The footprint is what the program uses.</p>
+  </div>
+</div>
+
+<p>On Linux and macOS, <samp>mmap</samp> gives you pages and <samp>munmap</samp> takes them back. It has a price, so use it only for big blocks:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>From the allocator</th><th>Pages from the system</th></tr>
+  <tr><td>Get and free</td><td>fast: no system call when a block is at hand</td><td>two system calls, and a page fault for each page at its first write</td></tr>
+  <tr><td>Size</td><td>any</td><td>whole pages: 100 bytes cost 16 KiB on Apple silicon</td></tr>
+  <tr><td>After the free</td><td>may stay with the program</td><td>gone at once</td></tr>
+  <tr><td>Use it for</td><td>almost everything</td><td>decoded images, files, other big data that lives for a short time</td></tr>
+</table>
+</div>
+
+<div class="callout">
+  <strong>It depends on the system</strong>
+  Windows gives a big block back by itself when it is freed. glibc on Linux starts to use <samp>mmap</samp> at 128 KiB, but raises that limit to the size of each big block you free, up to 32 MiB, and then keeps such blocks too. macOS has a call to return free memory (<samp>malloc_zone_pressure_relief</samp>); on macOS 26 it returned nothing in our test. So measure on each system.
+</div>
+
+<h2 id="order"><span class="n">5</span>Make late, free early</h2>
+
+<p>A model's images are decoded by many threads. Then the GPU textures are made and filled one by one. A common way is to make all textures first, since the materials need to refer to them. At that moment all pixels exist twice.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 150" role="img" aria-label="All textures made first: the decoded images shrink step by step on top of a full block of textures. The first step is twice as high as the last.">
+      <path d="M20,124H300" class="arrow"/>
+      <g class="mem"><rect x="30" y="74" width="44" height="50"/><rect x="80" y="74" width="44" height="50"/><rect x="130" y="74" width="44" height="50"/><rect x="180" y="74" width="44" height="50"/><rect x="230" y="74" width="44" height="50"/></g>
+      <g class="cpu"><rect x="30" y="24" width="44" height="50"/><rect x="80" y="36" width="44" height="38"/><rect x="130" y="49" width="44" height="25"/><rect x="180" y="62" width="44" height="12"/></g>
+      <text x="300" y="34" class="end small t-bad">peak: 2 ×</text>
+      <text x="152" y="142" class="mid small">copy and free, step by step</text>
+    </svg>
+    <h4>All textures first</h4>
+    <p>The peak is the images plus the textures.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 150" role="img" aria-label="Each texture made when its copy starts: the textures grow as the decoded images shrink, and the sum stays level.">
+      <path d="M20,124H300" class="arrow"/>
+      <g class="mem"><rect x="30" y="112" width="44" height="12"/><rect x="80" y="99" width="44" height="25"/><rect x="130" y="86" width="44" height="38"/><rect x="180" y="74" width="44" height="50"/><rect x="230" y="74" width="44" height="50"/></g>
+      <g class="cpu"><rect x="30" y="62" width="44" height="50"/><rect x="80" y="62" width="44" height="37"/><rect x="130" y="62" width="44" height="24"/><rect x="180" y="62" width="44" height="12"/></g>
+      <text x="300" y="46" class="end small t-ok">peak: the textures + 1</text>
+      <text x="152" y="142" class="mid small">copy and free, step by step</text>
+    </svg>
+    <h4>Each when its copy starts</h4>
+    <p>One image leaves, one texture comes.</p>
+  </div>
+</div>
+
+<p>The materials still need something to refer to. Give them a <b>handle</b> to a tiny texture, and put the real one behind the same handle later. No frame may draw with it before it is filled, so nobody sees the difference.</p>
+
+<figure class="lab" data-lab="load-peak" data-title="The memory of a load, step by step">
+  <figcaption>Change one thing at a time. Each of the two changes alone leaves the peak at twice the textures.</figcaption>
+</figure>
+
+<h2 id="example"><span class="n">6</span>Worked example: ten images of 20 MiB</h2>
+
+<p>The start values of the lab: 10 images, and each decoded image is as large as its texture. The textures alone need 10 · 20 = 200 MiB.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Textures made</th><th>Freed images</th><th>Peak</th><th>After the load</th></tr>
+  <tr><td>all first</td><td>kept by the allocator</td><td>200 + 200 = <b>400</b></td><td>200 + 200 = <b>400</b></td></tr>
+  <tr><td>all first</td><td>given back</td><td>200 + 200 = <b>400</b></td><td><b>200</b></td></tr>
+  <tr><td>at each copy</td><td>kept by the allocator</td><td>200 + 200 = <b>400</b></td><td>200 + 200 = <b>400</b></td></tr>
+  <tr><td>at each copy</td><td>given back</td><td>200 + 20 = <b>220</b></td><td><b>200</b></td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>400 → 220</b><span>MiB at the peak</span><small>the textures, plus one image that is being copied</small></div>
+  <div><b>400 → 200</b><span>MiB after the load</span><small>only what the GPU reads</small></div>
+  <div><b>0</b><span>gain from making the textures late alone</span><small>the kept blocks fill the space it saves</small></div>
+</div>
+
+<p>In step <samp>k</samp> of the good case there are <samp>k</samp> textures and 10 − <samp>k</samp> + 1 images: always 11 · 20 = 220 MiB. So the peak does not depend on when you look, and decoding fewer images at once does not lower it further. It helps only if the decoded images are larger than their textures, which is the case for <a href="texture-compression.html">compressed</a> textures made from plain pixels.</p>
+
+<h2 id="pitfalls"><span class="n">7</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Ten small growths, one per mesh, each with a copy arrow.">
+      <path d="M20,96H220" class="arrow"/>
+      <path d="M24,92V86H44V78H64V70H84V62H104V54H124V46H144V38H164V30H184V22H216" class="arrow mem thick"/>
+      <path d="M44,104V112M64,104V112M84,104V112M104,104V112M124,104V112M144,104V112M164,104V112M184,104V112" class="arrow hot thick"/>
+      <text x="214" y="116" class="mid small t-hot">copies</text>
+    </svg>
+    <h4>Loading stops at each mesh</h4>
+    <p>The pool grows for one mesh at a time. Each growth copies all the meshes before it, and waits.</p>
+    <p class="cost"><b>Fix:</b> take every range of a model first, then grow once.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A shader's pointer still goes to the old buffer, which is freed. The new buffer is not read.">
+      <rect x="14" y="48" width="64" height="30" rx="4" class="shader"/><text x="46" y="67" class="mid small">address</text>
+      <rect x="140" y="20" width="86" height="28" rx="3" class="paper"/><text x="183" y="38" class="mid small">old, freed</text>
+      <rect x="140" y="78" width="86" height="28" rx="3" class="mem"/><text x="183" y="96" class="mid small">new</text>
+      <line x1="80" y1="58" x2="136" y2="38" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="76" y="120" class="mid small t-bad">a stored address</text>
+    </svg>
+    <h4>Broken meshes after a growth</h4>
+    <p>An address of the old buffer was stored somewhere: in a table, or in a constant that is written once.</p>
+    <p class="cost"><b>Fix:</b> store offsets, and read the address again in each frame.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The upload of mesh A goes into the old buffer after the copy has read it. The new buffer has a hole.">
+      <rect x="14" y="22" width="96" height="28" rx="3" class="mem"/><rect x="82" y="22" width="28" height="28" class="bad"/><text x="96" y="40" class="mid small">A</text>
+      <rect x="130" y="76" width="96" height="28" rx="3" class="mem"/><rect x="198" y="76" width="28" height="28" class="paper"/><text x="212" y="94" class="mid small">?</text>
+      <line x1="90" y1="54" x2="150" y2="74" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <text x="52" y="76" class="mid small">copied first</text>
+      <text x="170" y="36" class="mid small t-bad">A written later</text>
+    </svg>
+    <h4>One mesh is missing</h4>
+    <p>A mesh's upload was still waiting when the pool grew. It went into the old buffer after the copy.</p>
+    <p class="cost"><b>Fix:</b> send the waiting uploads first, and let the copy wait for them, on every queue.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Many small blocks, each alone in a page that is mostly empty.">
+      <g class="paper"><rect x="16" y="38" width="48" height="44" rx="2"/><rect x="70" y="38" width="48" height="44" rx="2"/><rect x="124" y="38" width="48" height="44" rx="2"/><rect x="178" y="38" width="48" height="44" rx="2"/></g>
+      <g class="mem"><rect x="16" y="38" width="6" height="44"/><rect x="70" y="38" width="6" height="44"/><rect x="124" y="38" width="6" height="44"/><rect x="178" y="38" width="6" height="44"/></g>
+      <text x="120" y="108" class="mid small t-bad">1 KiB used of each 16 KiB page</text>
+    </svg>
+    <h4>More memory, and slower</h4>
+    <p>Small blocks were taken from the system too. Each one fills a whole page and costs two system calls.</p>
+    <p class="cost"><b>Fix:</b> a smallest size, such as 256 KiB. Below it, use the allocator.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A measuring point after the load shows a low value; the peak before it was not seen.">
+      <path d="M20,100H220" class="arrow"/>
+      <path d="M20,96L70,60L84,20L100,22L130,72H216" class="arrow mem thick"/>
+      <circle cx="190" cy="72" r="6" class="ok"/>
+      <text x="190" y="60" class="mid small t-ok">measured</text>
+      <text x="126" y="24" class="small t-bad">not seen</text>
+    </svg>
+    <h4>It runs here, and is killed there</h4>
+    <p>Somebody measured after the load. The peak was over, and only the small machine met it.</p>
+    <p class="cost"><b>Fix:</b> read the lifetime peak from the system, not only the value now.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">8</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A pool holds 160 MiB, of which 156 are used. A model of 30 MiB arrives; the step is at most 64 MiB. How large is the new buffer, and how much memory does the pool take while it grows?</summary>
+  <p>Needed are 156 + 30 = 186 MiB. The size plus a step is 160 + 64 = 224, which is more, so the new buffer has <b>224 MiB</b>. Until the last frame that reads the old one is done, both exist: 160 + 224 = <b>384 MiB</b>. A growth has a peak of its own, and this is one more reason to grow once for a whole model.</p>
+</details>
+
+<details class="quiz">
+  <summary>You free 1 GiB of decoded images. The footprint stays the same. Then you load a second scene with the same images, and it does not rise. Was the memory lost?</summary>
+  <p>No. The allocator kept the blocks, and the second scene used them again. That is why allocators do it. It is a good trade for data that comes again and again. It is a bad one for data that is needed once, such as the images of a scene that now stays on the screen for an hour.</p>
+</details>
+
+<details class="quiz">
+  <summary>Your textures are block-compressed: 20 MiB of plain pixels become a texture of 5 MiB, and the program compresses them while it loads. Ten images are all decoded first. What is the peak if each texture is made at its copy and freed pages go back? What lowers it now?</summary>
+  <p>Before the first copy there are 10 · 20 = 200 MiB of pixels, and the first texture adds 5: <b>205 MiB</b>, against 50 in the end. The order of the copies cannot help, because the decoded images alone are the peak. Now it does help to <b>decode fewer at once</b>, with a <a href="job-system.html#budget">budget</a> for decoded bytes: with two images at a time the peak is at most 50 + 40 = 90 MiB.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+
+<p>A model passes through three places that each follow one of the rules. Its images are decoded into pages from the system, its geometry goes into pools that grow, and each texture gets its memory when its copy starts.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="Workers decode images into PageBuffers. On the main thread, finishMeshLoad takes all geometry ranges, grows each pool at most once, and makes a texture of 4 by 4 texels for each image. finishTextureLoad then, for one texture after another, calls replaceTexture to make the real one behind the same handle, and copies the levels. freeOnWorker frees the PageBuffer, and its pages go back to the system.">
+    <text x="10" y="24" class="small t-cpu">workers</text>
+    <rect x="80" y="8" width="190" height="44" rx="5" class="cpu"/>
+    <text x="175" y="27" class="mid small">decode the images</text>
+    <text x="175" y="43" class="mid small mono">PageBuffer</text>
+    <rect x="550" y="8" width="200" height="44" rx="5" class="cpu"/>
+    <text x="650" y="27" class="mid small mono">freeOnWorker</text>
+    <text x="650" y="43" class="mid small">the pages go back to the system</text>
+
+    <text x="10" y="116" class="small t-cpu">main</text>
+    <rect x="80" y="86" width="290" height="62" rx="5" class="cpu"/>
+    <text x="225" y="105" class="mid small mono">finishMeshLoad</text>
+    <text x="225" y="122" class="mid small">all geometry ranges, then the writes</text>
+    <text x="225" y="138" class="mid small">a 4 × 4 texture for each image</text>
+    <rect x="430" y="86" width="320" height="62" rx="5" class="cpu"/>
+    <text x="590" y="105" class="mid small mono">finishTextureLoad</text>
+    <text x="590" y="122" class="mid small">one texture after another:</text>
+    <text x="590" y="138" class="mid small">the real texture, then its copy</text>
+    <line x1="175" y1="54" x2="175" y2="82" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="372" y1="117" x2="426" y2="117" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="650" y1="84" x2="650" y2="56" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+
+    <text x="10" y="228" class="small t-mem">GPU</text>
+    <rect x="80" y="196" width="290" height="66" rx="5" class="zone"/>
+    <rect x="92" y="206" width="80" height="20" rx="2" class="mem"/><rect x="172" y="206" width="30" height="20" rx="2" class="paper"/>
+    <text x="214" y="220" class="small">vertices, positions</text>
+    <rect x="92" y="232" width="56" height="20" rx="2" class="mem"/><rect x="148" y="232" width="20" height="20" rx="2" class="paper"/>
+    <text x="214" y="246" class="small">indices, meshlets</text>
+    <rect x="430" y="196" width="320" height="66" rx="5" class="zone"/>
+    <rect x="444" y="208" width="42" height="42" rx="2" class="mem"/><rect x="492" y="208" width="42" height="42" rx="2" class="mem"/><rect x="540" y="208" width="42" height="42" rx="2" class="mem"/>
+    <rect x="596" y="238" width="12" height="12" class="mem"/><rect x="616" y="238" width="12" height="12" class="mem"/><rect x="636" y="238" width="12" height="12" class="mem"/>
+    <text x="740" y="220" class="end small">not yet filled</text>
+    <line x1="225" y1="150" x2="225" y2="192" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="235" y="176" class="small mono">fitStream</text>
+    <line x1="590" y1="150" x2="590" y2="192" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="600" y="176" class="small mono">replaceTexture</text>
+    <text x="80" y="288" class="small">A pool grows at most once for a model. An entity is drawn only when its textures are filled.</text>
+  </svg>
+  <figcaption>The scene's materials hold texture handles from the start. <code>RenderContext::replaceTexture</code> puts the real texture behind the handle and its bindless slot, while no frame can read it yet.</figcaption>
+</figure>
+
+<h3>What it gives</h3>
+
+<p>The peak of the whole process, in MiB, on a Mac with an M4 Pro. "Without" is a build whose pools are made at their full size, whose images come from the allocator, and which makes all of a model's textures first.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Scene</th><th>Without</th><th>With</th></tr>
+  <tr><td>1,000 objects</td><td>929</td><td>664</td></tr>
+  <tr><td>Sponza</td><td>1,658</td><td>1,087</td></tr>
+  <tr><td>FlightHelmet</td><td>1,779</td><td>939</td></tr>
+  <tr><td>Bistro</td><td>4,677 to 5,708</td><td>3,293</td></tr>
+</table>
+</div>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>First size and step</td><td>2 MiB (<code>FIRST_STREAM_BYTES</code>), then doubled, by at most 64 MiB more than it had (<code>MAX_STREAM_STEP_BYTES</code>). The limits are the <code>geometryPool*</code> fields of <a href="../api/engine.html#EngineConfig"><code>RendererConfig</code></a>.</td></tr>
+  <tr><td>Streams few scenes need</td><td>Colors, skins and morph targets have no buffer until the first mesh that has them.</td></tr>
+  <tr><td>Points</td><td>The point pool is made at its full size with the first chunk: an application sets that size to what it streams.</td></tr>
+  <tr><td>Going back down</td><td>Never. A pool keeps its largest size, and freed ranges are used again.</td></tr>
+  <tr><td>Pages</td><td>From 256 KiB up, on macOS and Linux. Windows and web pages use the allocator.</td></tr>
+  <tr><td>Which data</td><td>Decoded pixels: the texture levels (<code>TextureRaw</code>) and what stb_image allocates.</td></tr>
+  <tr><td>A texture of one's own</td><td><code>loadTexture</code> makes it at its full size at once, since the application may ask for its size.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The growing pools</td><td><code>fitStream</code>, <code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
+  <tr><td>A larger buffer with the same contents</td><td><code>RenderContext::growBuffer</code> in <code>src/rhi/renderContext.cpp</code>, <code>UploadManager::copyBuffer</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
+  <tr><td>Pages from the system</td><td><code>allocatePages</code>, <code>PageBuffer</code> in <code>src/core/pageBuffer.h</code>; stb_image's in <code>src/thirdparty_impl.cpp</code></td></tr>
+  <tr><td>Textures made late</td><td><code>createImportTexture</code> in <code>src/assets/materialImport.cpp</code>, <code>finishTextureLoad</code> in <code>src/assets/textureLoad.cpp</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/pageBufferTests.cpp</code>, <code>tests/uploadManagerTests.cpp</code>, and the image test <samp>pool_growth</samp></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>Never store a pool buffer's GPU address. Store offsets, and read the address in each frame.</li>
+    <li>Take all ranges of a model before the first write, so that each pool grows once.</li>
+    <li><code>growBuffer</code> sends the waiting uploads first, and returns when its copy is done. What is written later lands on top of it.</li>
+    <li><code>replaceTexture</code> is only for a texture that no frame in flight reads.</li>
+    <li>Big data that lives for a short time goes into a <code>PageBuffer</code>, not a <samp>std::vector</samp>.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Apple, <a href="https://developer.apple.com/documentation/xcode/reducing-your-app-s-memory-use">Reducing your app's memory use</a>, and the talk <a href="https://developer.apple.com/videos/play/wwdc2018/416/">iOS Memory Deep Dive</a>: pages, dirty memory and the footprint.</li>
+  <li>Linux manual, <a href="https://man7.org/linux/man-pages/man2/mmap.2.html">mmap and munmap</a>, and <a href="https://man7.org/linux/man-pages/man3/mallopt.3.html">mallopt</a>: <samp>M_MMAP_THRESHOLD</samp>, and how glibc raises it.</li>
+  <li>Related guides: <a href="gpu-memory.html">GPU memory and uploads</a>, <a href="texture-uploads.html">texture uploads</a>, <a href="frame-allocations.html">heap memory in the frame</a> (what it costs to free a big block), <a href="job-system.html">job systems</a> (the budget for decoded data), <a href="memory-aliasing.html">transient memory and aliasing</a> (render targets that share memory).</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

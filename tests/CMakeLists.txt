@@ -38,6 +38,7 @@ add_executable(rasm_tests
             "meshletTests.cpp"
             "meshTests.cpp"
             "morphTargetsTests.cpp"
+            "pageBufferTests.cpp"
             "pathTests.cpp"
             "pickingTests.cpp"
             "clipPlaneTests.cpp"
