@@ -3,6 +3,7 @@
 #include "followCamera.h"
 #include "game.h"
 #include "level.h"
+#include "shades.h"
 
 #include "glm/glm.hpp"
 
@@ -34,11 +35,28 @@ namespace
     Game startInField()
     {
         Game game = startGame();
-        game.level.boxes.resize(1);
+        game.level.boxes.resize(2);
         game.level.boxes[0] = {.min = glm::vec3(-1.0f, 0.0f, 3.0f), .max = glm::vec3(1.0f, 1.0f, 5.0f)};
-        game.level.gate = 0;
+        // The gate has a height of its own, so it is another box, far away.
+        game.level.boxes[1] = {.min = glm::vec3(100.0f, 0.0f, 100.0f), .max = glm::vec3(101.0f, 1.0f, 101.0f)};
+        game.level.gate = 1;
         game.fox.position = glm::vec3(0.0f);
+        // The shades wait far away, and each test brings the one it needs.
+        for (uint32_t i = 0; i < SHADE_COUNT; ++i)
+        {
+            game.level.posts[i] = {{glm::vec3(200.0f, 0.0f, 0.0f), glm::vec3(210.0f, 0.0f, 0.0f)}};
+            game.shades[i].position = game.level.posts[i].ends[0];
+        }
+        for (glm::vec3 &lantern : game.level.lanterns)
+            lantern = glm::vec3(-100.0f, 0.6f, 0.0f);
         return game;
+    }
+
+    // A shade that stands at a place and has its post there.
+    void placeShade(Game &game, const glm::vec3 &position)
+    {
+        game.level.posts[0] = {{position, position}};
+        game.shades[0] = {.position = position, .strength = 1.0f};
     }
 }
 
@@ -61,6 +79,7 @@ TEST_CASE("fox game: the demo lights every lantern, passes the gate and wins")
     CHECK(game.won);
     CHECK(countLit(game) == LANTERN_COUNT);
     CHECK(game.gateOpen == 1.0f);
+    CHECK(game.caughtCount == 0);
     CHECK(outside);
     CHECK(cameraFree);
 }
@@ -203,6 +222,7 @@ TEST_CASE("fox game: the demo wins at any frame rate")
                 time += seconds;
             }
             CHECK(game.won);
+            CHECK(game.caughtCount == 0);
         }
     }
 }
@@ -212,8 +232,6 @@ TEST_CASE("fox game: a box that the fox slowly leaves does not throw it")
     Game game = startInField();
     game.fox.position = glm::vec3(0.0f, 1.0f, 3.05f);
     game.fox.velocity.z = -0.4f;
-    game.level.gate = 1;
-    game.level.boxes.push_back({.min = glm::vec3(100.0f, 0.0f, 100.0f), .max = glm::vec3(101.0f, 1.0f, 101.0f)});
     float fastest = 0.0f;
     for (int i = 0; i < 120; ++i)
     {
@@ -237,4 +255,76 @@ TEST_CASE("fox game: nobody wins with the gate shut, and no wall can be climbed 
     run(game, {.move = glm::vec2(0.0f, -1.0f)}, 3.0f, FRAME);
     CHECK(game.fox.position.z == -COURT_HALF);
     CHECK(game.fox.position.y > 3.0f);
+}
+
+TEST_CASE("fox game: a shade that sees the fox catches it, and the fox wakes in the light of its last lantern")
+{
+    Game game = startInField();
+    placeShade(game, glm::vec3(6.0f, 0.0f, 0.0f));
+    game.wakePlace = glm::vec3(-20.0f, 0.0f, 0.0f);
+    updateGame(game, {}, 0.3f);
+    CHECK(game.shades[0].state == ShadeState::PATROL);
+    updateGame(game, {}, 0.4f);
+    CHECK(game.shades[0].state == ShadeState::CHASE);
+    run(game, {}, 2.0f, FRAME);
+    CHECK(game.caught > 0.0f);
+    // It lies still for a moment, whatever the keys say.
+    const glm::vec3 place = game.fox.position;
+    updateGame(game, {.move = glm::vec2(1.0f, 0.0f)}, 0.1f);
+    CHECK(game.fox.position == place);
+    run(game, {}, 1.5f, FRAME);
+    CHECK(game.caughtCount == 1);
+    CHECK(game.caught == 0.0f);
+    CHECK(game.fox.position.x == doctest::Approx(-20.0f));
+}
+
+TEST_CASE("fox game: a shade sees through no wall, and gives up a fox it has lost")
+{
+    Game game = startInField();
+    // The box of the field is between them.
+    placeShade(game, glm::vec3(0.0f, 0.0f, 6.5f));
+    game.level.boxes[0].max.y = 2.0f;
+    run(game, {}, 3.0f, FRAME);
+    CHECK(game.shades[0].state == ShadeState::PATROL);
+
+    game.shades[0].state = ShadeState::CHASE;
+    run(game, {}, 1.3f, FRAME);
+    CHECK(game.shades[0].state == ShadeState::CHASE);
+    run(game, {}, 0.4f, FRAME);
+    CHECK(game.shades[0].state == ShadeState::FADE);
+    // It is at its post again, and there is as much of it as before.
+    run(game, {}, 3.0f, FRAME);
+    CHECK(game.shades[0].state == ShadeState::PATROL);
+    CHECK(game.shades[0].strength == 1.0f);
+    CHECK(game.caughtCount == 0);
+}
+
+TEST_CASE("fox game: no shade comes into a lantern's light, and the last lantern ends them all")
+{
+    Game game = startInField();
+    game.level.lanterns[0] = glm::vec3(0.0f, 0.6f, 1.0f);
+    placeShade(game, glm::vec3(7.0f, 0.0f, 0.0f));
+    updateGame(game, {}, FRAME);
+    CHECK(game.lanterns[0].lit);
+    for (int i = 0; i < 60 * 20; ++i)
+        updateGame(game, {}, FRAME);
+    CHECK(game.caughtCount == 0);
+    CHECK(game.wakePlace == glm::vec3(0.0f));
+
+    for (Lantern &lantern : game.lanterns)
+        lantern.lit = true;
+    run(game, {}, 5.0f, FRAME);
+    for (const Shade &shade : game.shades)
+        CHECK(shade.strength == 0.0f);
+}
+
+TEST_CASE("fox game: a pillar is out of a shade's reach")
+{
+    Game game = startInField();
+    game.fox.position = glm::vec3(0.0f, 1.0f, 4.0f);
+    placeShade(game, glm::vec3(0.0f, 0.0f, 9.0f));
+    run(game, {}, 6.0f, FRAME);
+    CHECK(game.shades[0].state == ShadeState::CHASE);
+    CHECK(game.caughtCount == 0);
+    CHECK(game.fox.position.y == 1.0f);
 }

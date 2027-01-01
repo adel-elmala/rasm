@@ -124,6 +124,12 @@ Level makeLevel()
         addBox(level, 4.1f, 0.0f, z - 0.4f, 4.9f, heights[i + 5], z + 0.4f);
     }
 
+    // The shades: in the hall, on the way to the gate, around the tower and in front of the turns in the north west.
+    level.posts[0] = {{glm::vec3(-20.4f, 0.15f, -6.4f), glm::vec3(-11.0f, 0.15f, -6.4f)}};
+    level.posts[1] = {{glm::vec3(0.0f, 0.0f, -8.0f), glm::vec3(0.0f, 0.0f, -16.0f)}};
+    level.posts[2] = {{glm::vec3(20.8f, 0.0f, -21.5f), glm::vec3(20.8f, 0.0f, -9.5f)}};
+    level.posts[3] = {{glm::vec3(-18.0f, 0.0f, -14.0f), glm::vec3(-8.6f, 0.0f, -14.0f)}};
+
     // Behind the gate: three round steps would be nicer, but boxes are what this level has.
     addBox(level, -4.0f, 0.0f, -37.0f, 4.0f, 0.3f, -29.0f);
     addBox(level, -2.8f, 0.0f, -35.8f, 2.8f, 0.6f, -30.2f);
@@ -131,6 +137,41 @@ Level makeLevel()
     addWall(level, {10.0f, -25.0f}, {10.0f, -41.0f}, 2.0f, 1.2f);
     addWall(level, {-10.0f, -41.0f}, {10.0f, -41.0f}, 0.9f, 0.3f);
     return level;
+}
+
+glm::vec2 getOffset(const Box &box, const glm::vec3 &position)
+{
+    const glm::vec2 p(position.x, position.z);
+    return p - glm::clamp(p, glm::vec2(box.min.x, box.min.z), glm::vec2(box.max.x, box.max.z));
+}
+
+void applyPush(glm::vec3 &position, glm::vec3 &velocity, const glm::vec2 &push)
+{
+    const float length = glm::length(push);
+    if (length == 0.0f)
+        return;
+    const glm::vec2 away = push / length;
+    const float speed = std::min(velocity.x * away.x + velocity.z * away.y, 0.0f);
+    position += glm::vec3(push.x, 0.0f, push.y);
+    velocity -= glm::vec3(away.x, 0.0f, away.y) * speed;
+}
+
+void pushOutOfWalls(const Level &level, glm::vec3 &position, glm::vec3 &velocity, float radius, float height)
+{
+    // Twice: the way out of one wall can lead into the next.
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (const Box &box : level.boxes)
+        {
+            if (box.max.y <= position.y + STEP_HEIGHT || box.min.y >= position.y + height)
+                continue;
+            const glm::vec2 offset = getOffset(box, position);
+            const float distance = glm::length(offset);
+            if (distance >= radius || distance <= 0.0f)
+                continue;
+            applyPush(position, velocity, offset * ((radius - distance) / distance));
+        }
+    }
 }
 
 float castRay(const std::vector<Box> &boxes, const glm::vec3 &from, const glm::vec3 &to, float margin)

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "level.h"
+#include "shades.h"
 
 #include "glm/glm.hpp"
 
@@ -43,6 +44,10 @@ struct Game
     Level                   level;
     Fox                     fox;
     Lantern                 lanterns[LANTERN_COUNT];
+    Shade                   shades[SHADE_COUNT];
+    glm::vec3               wakePlace       = glm::vec3(0.0f);      // in the light of the last lantern the fox was at
+    float                   caught          = 0.0f;                 // seconds since a shade touched the fox; 0: none did
+    uint32_t                caughtCount     = 0;
     float                   gateOpen        = 0.0f;                 // 0 to 1
     bool                    won             = false;
     double                  seconds         = 0.0;                  // until it was won
