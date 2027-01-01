@@ -12,6 +12,9 @@ RasmLab.register("weighted-pixel", function (lab) {
     const errorOut = lab.readout("difference from exact");
     const coverOut = lab.readout("coverage");
     const note = lab.note();
+    const plainTask = lab.task("With no weight, bring the difference to 3 % or less. What must be true for a plain mean to be right?");
+    const thickTask = lab.task("Keep the weight that falls with depth, set alpha to 0.7 or more, and place the layers so that the difference is 5 % or less.");
+    const wrongTask = lab.task("Make the weight that falls with depth wrong by 25 % or more.");
 
     const EYE_X = 40;
     const NEAR = 90;
@@ -92,9 +95,14 @@ RasmLab.register("weighted-pixel", function (lab) {
         lab.set(coverBar, { width: 200 * coverage });
         const error = Math.max(Math.abs(got[0] - c[0]), Math.abs(got[1] - c[1]), Math.abs(got[2] - c[2]));
         const ok = error < 0.06;
-        errorOut.set(`${Math.round(error * 100)} %`, ok ? "ok" : "bad");
+        const percent = Math.round(error * 100);
+        const byDepth = weightChoice.value === "depth";
+        plainTask.reach(!byDepth && percent <= 3);
+        thickTask.reach(byDepth && alpha >= 0.7 && percent <= 5);
+        wrongTask.reach(byDepth && percent >= 25);
+        errorOut.set(`${percent} %`, ok ? "ok" : "bad");
         coverOut.set(`${Math.round(coverage * 100)} %`, "gpu");
-        if (weightChoice.value === "none")
+        if (!byDepth)
             note.set(ok ? "Close: the layers are thin or alike, so a plain mean is near the exact mix." : "A plain mean lets the far layer count as much as the near one: the near layer should hide more of it.", ok ? "ok" : "bad");
         else
             note.set(ok ? "The near layer weighs more, as it hides the ones behind it: close to the exact mix, in any order." : "The weights do not match how much each layer hides here (layers far apart, or thick): the coverage is exact, the mix is not.", ok ? "ok" : "bad");
@@ -102,8 +110,8 @@ RasmLab.register("weighted-pixel", function (lab) {
 });
 
 // The weight of a few layers across a scene's depth, for a scene drawn at any scale. A weight with fixed metres in
-// it (McGuire and Bavoil's eq. 8: 10 / (1e-5 + (z / 5)^2 + (z / 200)^6), kept between 0.01 and 3000) works for a scene
-// a few metres deep and loses its depth order when the scene is kilometres away; a weight from the layer's place in
+// it (McGuire and Bavoil's eq. 7: 10 / (1e-5 + (z / 5)^2 + (z / 200)^6), kept between 0.01 and 3000) works for a scene
+// of the size of a room or a street and loses its depth order when the scene is kilometres away; a weight from the layer's place in
 // the see-through draws' own depth range (halving every fifth of it; log of the depth with perspective, the depth
 // orthographic) is the same at every scale.
 RasmLab.register("weight-scale", function (lab) {
@@ -113,6 +121,7 @@ RasmLab.register("weight-scale", function (lab) {
     const fixedOut = lab.readout("fixed metres: near / far weight");
     const rangeOut = lab.readout("range: near / far weight");
     const note = lab.note();
+    const flatTask = lab.task("Move the scene to where the fixed weight cannot tell the nearest layer from the farthest (less than 1.1 : 1).");
 
     const G = { x: 70, y: 30, w: 620, h: 170 };
     // Five layers between 4 and 12 units from the eye, scaled with the scene.
@@ -130,7 +139,7 @@ RasmLab.register("weight-scale", function (lab) {
     lab.el(svg, "text", { x: G.x + G.w - 6, y: G.y + 34, class: "end small t-gpu", text: "place in the range" });
 
     function formatMetres(m) {
-        return m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${m.toFixed(0)} m`;
+        return m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${m < 10 ? +m.toFixed(1) : m.toFixed(0)} m`;
     }
     function lx(i) {
         return G.x + 40 + i * (G.w - 80) / (LAYERS.length - 1);
@@ -169,6 +178,7 @@ RasmLab.register("weight-scale", function (lab) {
         lab.set(rangeLine, { d: rangePath });
         const fixedRatio = fixed[0] / fixed[fixed.length - 1];
         const rangeRatio = range[0] / range[range.length - 1];
+        flatTask.reach(fixedRatio < 1.1);
         fixedOut.set(`${fixedRatio.toFixed(fixedRatio < 10 ? 2 : 0)} : 1`, fixedRatio > 2 ? "ok" : "bad");
         rangeOut.set(`${rangeRatio.toFixed(0)} : 1`, "ok");
         note.set(fixedRatio > 2 ? "At this distance both weights fall with depth: the near layer counts more." : "The fixed weight is flat here: every layer counts the same, and the far ones bleed through. The range's weight has not changed.", fixedRatio > 2 ? "ok" : "bad");
