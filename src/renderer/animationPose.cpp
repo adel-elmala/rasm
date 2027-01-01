@@ -136,7 +136,7 @@ namespace rasm
 
         // What the root did to the body from the clip's first key to `time`: the pose keeps the rest (removeTurn, and the
         // first key's translation).
-        RootMove getRootMove(const AnimationKeys &keys, const int32_t *channels, float time, const glm::vec3 &up)
+        RootMove getRootMove(const AnimationKeys &keys, const AnimationNode &rest, const int32_t *channels, float time, const glm::vec3 &up)
         {
             RootMove move;
             if (channels[1] >= 0 && up != glm::vec3(0.0f))
@@ -146,31 +146,33 @@ namespace rasm
                 const glm::vec4 change = multiplyRotation(sampleKeys(sampler, time, true), glm::vec4(-glm::vec3(first), first.w));
                 move.turn = wrapAngle(2.0 * std::atan2(static_cast<double>(glm::dot(glm::vec3(change), up)), static_cast<double>(change.w)));
             }
-            if (channels[0] >= 0)
-            {
-                const AnimationSampler &sampler = keys.samplers[channels[0]];
-                move.translation = glm::dvec3(glm::vec3(sampleKeys(sampler, time, false))) - turnAbout(glm::dvec3(up), move.turn, glm::dvec3(glm::vec3(sampleKeys(sampler, 0.0f, false))));
-            }
+            // A clip that only turns the root leaves it at its rest place, and turns it there, not about the parent's origin.
+            const glm::dvec3 first = glm::dvec3(channels[0] >= 0 ? glm::vec3(sampleKeys(keys.samplers[channels[0]], 0.0f, false)) : rest.translation);
+            const glm::dvec3 place = channels[0] >= 0 ? glm::dvec3(glm::vec3(sampleKeys(keys.samplers[channels[0]], time, false))) : first;
+            move.translation = place - turnAbout(glm::dvec3(up), move.turn, first);
             return move;
         }
 
         // The root's move on a track while the clock goes from `from` to `to`, seen from the body at `from`. A repeating
-        // clip goes on from where its last loop ended, a ping-pong comes back, the others hold their ends.
-        RootMove getTrackMove(const AnimationKeys &keys, const int32_t *channels, const AnimationTrack &track, double from, double to, const glm::vec3 &up)
+        // clip goes on from where its last loop ended, a ping-pong comes back, the others hold their ends. Before the
+        // track's start time nothing moves.
+        RootMove getTrackMove(const AnimationKeys &keys, const AnimationNode &rest, const int32_t *channels, const AnimationTrack &track, double from, double to, const glm::vec3 &up)
         {
             const double d = std::max(track.duration, 0.0f);
             if (d <= 0.0)
                 return {};
+            from = std::max(from, track.play.startTime);
+            to = std::max(to, track.play.startTime);
             const glm::dvec3 axis = glm::dvec3(up);
             if (track.play.loop != AnimationLoop::REPEAT)
-                return compose(invert(getRootMove(keys, channels, getTrackClipTime(track, from), up), axis), getRootMove(keys, channels, getTrackClipTime(track, to), up), axis);
-            const double start = getTrackPosition(track, std::max(from, track.play.startTime));
-            const double end = getTrackPosition(track, std::max(to, track.play.startTime));
+                return compose(invert(getRootMove(keys, rest, channels, getTrackClipTime(track, from), up), axis), getRootMove(keys, rest, channels, getTrackClipTime(track, to), up), axis);
+            const double start = getTrackPosition(track, from);
+            const double end = getTrackPosition(track, to);
             const double startLoop = std::floor(start / d);
             const double endLoop = std::floor(end / d);
-            const RootMove before = getRootMove(keys, channels, static_cast<float>(start - startLoop * d), up);
-            const RootMove after = getRootMove(keys, channels, static_cast<float>(end - endLoop * d), up);
-            const RootMove loops = repeat(getRootMove(keys, channels, static_cast<float>(d), up), endLoop - startLoop, axis);
+            const RootMove before = getRootMove(keys, rest, channels, static_cast<float>(start - startLoop * d), up);
+            const RootMove after = getRootMove(keys, rest, channels, static_cast<float>(end - endLoop * d), up);
+            const RootMove loops = repeat(getRootMove(keys, rest, channels, static_cast<float>(d), up), endLoop - startLoop, axis);
             return compose(invert(before, axis), compose(loops, after, axis), axis);
         }
     }
@@ -345,7 +347,7 @@ namespace rasm
                 const int32_t *channels = keys.channels.data() + size_t{getChannelRowIndex(keys, track.play.clip)} * keys.channelRow + size_t{node} * 3;
                 if (channels[0] < 0 && channels[1] < 0 && channels[2] < 0)
                     continue;
-                const RootMove move = getTrackMove(keys, channels, track, from, to, input.rootUp);
+                const RootMove move = getTrackMove(keys, keys.nodes[node], channels, track, from, to, input.rootUp);
                 sum.translation += static_cast<double>(weight) * move.translation;
                 sum.turn += static_cast<double>(weight) * wrapAngle(move.turn);
                 sumWeight += weight;
@@ -490,7 +492,8 @@ namespace rasm
             animation.rootMotionEntities[kept++] = index;
             EntityAnimation &state = animation.entityStates[index];
             const Entity &entity = registry.entities[index];
-            // A play that waits for the entity's first frame is posed from its start time then, so its steps count already.
+            // A play on a loaded mesh that waits for the entity's first frame is posed from its start time then, so its
+            // steps count already. One made while the mesh loads has no keys to count yet.
             if ((!state.playing && !state.pending) || entity.mesh.index >= animation.meshes.size())
                 continue;
             const AnimationKeys &keys = animation.meshes[entity.mesh.index].keys;

@@ -98,7 +98,13 @@ namespace
         stand.info = {.name = "stand", .duration = 1.0f};
         stand.samplers.push_back(makeLinear({0.0f, 1.0f}, {glm::vec4(0.0f), glm::vec4(0.0f)}));
         stand.channels.push_back({.node = 1, .path = AnimationPath::TRANSLATION, .sampler = 0});
-        raw.clips = {turn, stand};
+        // The same turn with no travel, on the spot where the root rests.
+        raw.nodes[1].translation = glm::vec3(0.1f, 0.0f, 1.0f);
+        AnimationClipRaw spot;
+        spot.info = {.name = "spot", .duration = 1.0f};
+        spot.samplers.push_back(makeLinear(times, rotations));
+        spot.channels.push_back({.node = 1, .path = AnimationPath::ROTATION, .sampler = 0});
+        raw.clips = {turn, stand, spot};
         return buildAnimationKeys(raw);
     }
 
@@ -212,6 +218,21 @@ TEST_CASE("getRootMotionStep: the root's travel across wraps, ping-pong and clam
     CHECK(near(getRootMotionStep(keys, makeInput(slide, 0), 0.0, 1.0).translation, glm::dvec3(0.0, 0.0, 0.5 * WALK_SPEED)));
 }
 
+TEST_CASE("getRootMotionStep: nothing moves before a track starts, whatever its loop")
+{
+    const AnimationKeys keys = makeTurn();
+    for (const AnimationLoop loop : {AnimationLoop::REPEAT, AnimationLoop::CLAMP, AnimationLoop::ONCE, AnimationLoop::PING_PONG})
+    {
+        std::vector<AnimationTrack> tracks = {makeTrack(0, loop, 1.0f)};
+        tracks[0].play.startTime = 1.0;
+        tracks[0].play.clipTime = 0.5f;
+        const AnimationPoseInput input = makeInput(tracks, 1);
+        CHECK(near(getRootMotionStep(keys, input, 0.0, 1.0).translation, glm::dvec3(0.0)));
+        // A step across the start counts from it.
+        CHECK(near(getRootMotionStep(keys, input, 0.0, 1.25).translation, getRootMotionStep(keys, input, 1.0, 1.25).translation));
+    }
+}
+
 TEST_CASE("getRootMotionStep follows layers: override by cover, additive adds, a mask that leaves the root out")
 {
     const AnimationKeys keys = buildAnimationKeys(makeAnimation());
@@ -283,6 +304,21 @@ TEST_CASE("a root's turn leaves the pose, and the move times the pose is the cli
     AnimationPoseInput blended = makeInput(mixed, 1);
     blended.rootUp = up;
     CHECK(getRootMotionStep(keys, blended, 0.2, 0.4).turn == doctest::Approx(0.1 * glm::half_pi<double>()).epsilon(1e-3));
+    // Without a translation the root turns on the spot where it rests, which is not its parent's origin.
+    const std::vector<AnimationTrack> spot = {makeTrack(2, AnimationLoop::REPEAT, 1.0f)};
+    AnimationPoseInput onSpot = makeInput(spot, 1);
+    onSpot.rootUp = up;
+    for (const double time : {0.5, 0.9})
+    {
+        const glm::dmat4 pose = getNodeLocal(keys, onSpot, 1, time);
+        CHECK(getDifference(toMatrix(getRootMotionStep(keys, onSpot, 0.0, time), up) * pose, getNodeLocal(keys, makeInput(spot), 1, time)) < 1e-5);
+    }
+    // There and back: a ping-pong's move from 0.8 to 1.2 is none, and its second half undoes its first.
+    const std::vector<AnimationTrack> swing = {makeTrack(0, AnimationLoop::PING_PONG, 1.0f)};
+    AnimationPoseInput swinging = makeInput(swing, 1);
+    swinging.rootUp = up;
+    CHECK(getDifference(toMatrix(getRootMotionStep(keys, swinging, 0.8, 1.2), up), glm::dmat4(1.0)) < 1e-5);
+    CHECK(getRootMotionStep(keys, swinging, 1.0, 2.0).turn == doctest::Approx(-glm::half_pi<double>()).epsilon(1e-4));
     // Without turns the pose turns, and only the travel is given.
     CHECK(getRootMotionStep(keys, makeInput(turn, 1), 0.0, 0.5).turn == 0.0);
 }

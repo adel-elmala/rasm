@@ -8,10 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `EngineConfig::occlusionMinDraws` (1024): a view with fewer draws skips occlusion culling, which would cost it more than it saves. In the C API (now 2.1), `rasm_renderer_config::occlusion_min_draws`.
+- `EngineConfig::occlusionMinDraws` (1024): a view with fewer draws skips occlusion culling, which would cost it more than it saves. In the C API (now 2.4), `rasm_renderer_config::occlusion_min_draws`.
+- Ambient occlusion: corners and the places under things are darker, as less of the sky reaches them, and polished surfaces no longer mirror a sky that something hides. Off by default (`EngineConfig::ambientOcclusion`, `View::ambientOcclusion`, `setCameraAmbientOcclusion`).
+- Auto exposure: a camera measures how bright its image is and adapts, as an eye does. Off by default (`setCameraAutoExposure`).
+- Root motion that turns: with `setRootMotion`'s `turn`, a clip that walks a curve or turns on the spot turns its entity too (`D64`). In the C API, `rasm_set_root_motion_with_turn` and `rasm_take_root_motion_with_turn`.
+- Sockets: a named empty node under an animated one is kept at import, so `findAnimationNode` finds it and `attachEntity` can hang a sword on it (`D66`). Models must be cooked again for it.
 
 ### Changed
 
+- `takeRootMotion` returns a `RootMotion`, the travel (`translation`) and the turn, in place of the travel alone.
+- The mips of a cut-out texture keep how much of it shows, so leaves and fences no longer get thin at a distance (`D25`). Models must be cooked again for it.
 - Shadow maps are drawn without occlusion culling, which cost more than it saved in every scene measured. With `occlusionMinDraws`, a frame of Sponza takes 40 % less GPU time than in 0.3.0, one of FlightHelmet 60 % less, and one of 1,000 separate objects about 40 % less.
 - A directional light's shadow is drawn faster: a cascade's map takes only the objects whose shadow can reach the part of the view it serves. The picture does not change. The Bistro street takes 26 % less GPU time a frame.
 - Shadow maps read less of each vertex: the Bistro street takes another 4 % less.

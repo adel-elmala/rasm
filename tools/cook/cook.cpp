@@ -41,7 +41,7 @@ namespace rasm
     namespace
     {
         // Bumped whenever the cook makes other bytes from the same input: every package is cooked again.
-        constexpr uint32_t COOK_VERSION = 4; // 2: a mesh without normals keeps them 0 (B26). 3: a sampler per pair of wrap modes (B29). 4: a cut-out's mips keep its coverage (D25)
+        constexpr uint32_t COOK_VERSION = 5; // 2: a mesh without normals keeps them 0 (B26). 3: a sampler per pair of wrap modes (B29). 4: a cut-out's mips keep its coverage (D25). 5: sockets are kept (D66)
         // zstd's level for BC and UASTC files. Part of the options hash, like every encoder setting below.
         constexpr uint32_t ZSTD_LEVEL = 18;
         constexpr uint32_t VK_FORMAT_R8_UNORM = 9;
