@@ -10,6 +10,7 @@ namespace
     constexpr float SHADE_RADIUS = 0.5f;
     constexpr float PATROL_SPEED = 1.2f; // m/s
     constexpr float CHASE_SPEED = 3.9f;  // less than the fox runs, more than it walks
+    constexpr float SINK_SPEED = 3.0f;   // smoke does not fall, it sinks
     constexpr float SIGHT = 7.5f;        // m
     constexpr float NOTICE_SECONDS = 0.5f;
     constexpr float LOSE_SECONDS = 1.5f;
@@ -35,6 +36,7 @@ namespace
         shade.velocity += (wanted - shade.velocity) * (1.0f - std::exp(-5.0f * seconds));
         shade.position += shade.velocity * seconds;
         pushOutOfWalls(world.level, shade.position, shade.velocity, SHADE_RADIUS, SHADE_HEIGHT);
+        shade.position.y = std::max(getFloor(world.level, shade.position, SHADE_RADIUS), shade.position.y - SINK_SPEED * seconds);
         if (glm::length(shade.velocity) > 0.1f)
         {
             const float turn = std::remainder(std::atan2(shade.velocity.x, shade.velocity.z) - shade.yaw, glm::two_pi<float>());
@@ -55,7 +57,7 @@ void updateShade(Shade &shade, const ShadePost &post, const ShadeWorld &world, f
     {
         const glm::vec3 &end = post.ends[shade.goal];
         move(shade, world, glm::vec2(end.x, end.z), PATROL_SPEED, seconds);
-        if (glm::distance(shade.position, end) < 0.4f)
+        if (glm::distance(glm::vec2(shade.position.x, shade.position.z), glm::vec2(end.x, end.z)) < 0.4f)
             shade.goal = 1 - shade.goal;
         shade.strength = std::min(shade.strength + seconds / FORM_SECONDS, 1.0f);
         // A glimpse is not enough.
@@ -101,5 +103,5 @@ bool isInLight(const ShadeWorld &world, const glm::vec3 &position)
 bool touchesFox(const Shade &shade, const glm::vec3 &fox)
 {
     const glm::vec3 offset = fox - shade.position;
-    return shade.strength > 0.7f && glm::length(glm::vec2(offset.x, offset.z)) < TOUCH_DISTANCE && std::abs(offset.y) < 1.0f;
+    return shade.state != ShadeState::FADE && shade.strength > 0.7f && glm::length(glm::vec2(offset.x, offset.z)) < TOUCH_DISTANCE && std::abs(offset.y) < 1.0f;
 }

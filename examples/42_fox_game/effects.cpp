@@ -189,7 +189,7 @@ namespace
                 .albedo = texture,
                 .tint = glm::mix(glm::vec4(0.34f, 0.30f, 0.25f, 1.0f), glm::vec4(1.0f, 0.66f, 0.16f, 1.0f), flame),
                 .opacity = 0.9f,
-                .priority = -1};
+                .priority = 1};
     }
 
     void addPrint(rasm::Engine &engine, Effects &effects, const glm::vec3 &position, float yaw)
@@ -280,11 +280,13 @@ void updateEffects(rasm::Engine &engine, Effects &effects, const Game &game, flo
         const Shade &shade = game.shades[i];
         const glm::vec3 middle = shade.position + glm::vec3(0.0f, 0.72f, 0.0f);
         const bool smoking = shade.state != ShadeState::FADE;
-        if (smoking != look.smoking)
+        // A shade that stands at its post again left no trail on the way.
+        if (smoking != look.smoking || glm::distance(middle, look.middle) > 1.0f)
             engine.updateParticleEmitter(look.smoke, getSmoke(middle, smoking));
         else if (smoking)
             engine.setParticleEmitterTransform(look.smoke, {.position = middle});
         look.smoking = smoking;
+        look.middle = middle;
         setEyes(engine, look, shade, engine.getAnimationTime());
     }
 

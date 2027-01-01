@@ -46,6 +46,8 @@ glm::vec2                   getOffset(const Box& box, const glm::vec3& position)
 void                        applyPush(glm::vec3& position, glm::vec3& velocity, const glm::vec2& push);
 // Moves a circle with its feet at position out of every box that is too high to step on.
 void                        pushOutOfWalls(const Level& level, glm::vec3& position, glm::vec3& velocity, float radius, float height);
+// The highest thing under a circle that it can stand on, or step on from position.
+float                       getFloor(const Level& level, const glm::vec3& position, float radius);
 // How far along from -> to (0 to 1) the first box is, each grown by margin; 1 when the way is free.
 float                       castRay(const std::vector<Box>& boxes, const glm::vec3& from, const glm::vec3& to, float margin);
 // clang-format on

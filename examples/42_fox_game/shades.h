@@ -22,7 +22,7 @@ enum class ShadeState : uint32_t
 
 struct Shade
 {
-    glm::vec3               position        = glm::vec3(0.0f);      // on the floor below it
+    glm::vec3               position        = glm::vec3(0.0f);      // on the floor, or sinking to it
     glm::vec3               velocity        = glm::vec3(0.0f);
     float                   yaw             = 0.0f;                 // as Fox::yaw
     ShadeState              state           = ShadeState::PATROL;

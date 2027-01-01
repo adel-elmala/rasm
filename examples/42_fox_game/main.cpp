@@ -353,6 +353,7 @@ int main(int argc, char **argv)
             sunHeight = NIGHT_SUN;
             wonShown = false;
             caughtShown = 0;
+            darkness = 0.0f;
         }
         if (player.toggleMouse)
             mouseGrabbed = !mouseGrabbed;

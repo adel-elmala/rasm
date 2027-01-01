@@ -18,6 +18,7 @@ struct ShadeLook
     rasm::EntityHandle      eyes;
     rasm::MaterialHandle    eyeMaterial;
     bool                    smoking         = false;
+    glm::vec3               middle          = glm::vec3(0.0f);      // of its smoke, in the last frame
 };
 
 struct LanternLook

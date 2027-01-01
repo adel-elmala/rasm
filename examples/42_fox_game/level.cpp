@@ -145,6 +145,17 @@ glm::vec2 getOffset(const Box &box, const glm::vec3 &position)
     return p - glm::clamp(p, glm::vec2(box.min.x, box.min.z), glm::vec2(box.max.x, box.max.z));
 }
 
+float getFloor(const Level &level, const glm::vec3 &position, float radius)
+{
+    float floor = 0.0f;
+    for (const Box &box : level.boxes)
+    {
+        if (box.max.y <= position.y + STEP_HEIGHT && glm::length(getOffset(box, position)) < 0.6f * radius)
+            floor = std::max(floor, box.max.y);
+    }
+    return floor;
+}
+
 void applyPush(glm::vec3 &position, glm::vec3 &velocity, const glm::vec2 &push)
 {
     const float length = glm::length(push);

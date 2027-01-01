@@ -57,14 +57,14 @@
 <p>Write down what the enemy can do. For each of these states say how it moves, and what ends it. That is the whole design:</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Three states with arrows between them. Patrol leads to chase when the enemy has seen the player for half a second. Chase leads to fade when it has not seen the player for one and a half seconds, or when it touched the player. Fade leads to patrol when it is gone. Light leads from every state to fade.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Three states with arrows between them. Patrol leads to chase when the enemy has seen the player for half a second. Chase leads to fade when it has not seen the player for one and a half seconds. Fade leads to patrol when it is gone. Light, or a player who was caught, leads from every state to fade.">
     <rect x="30" y="70" width="170" height="70" rx="10" class="shader"/><text x="115" y="100" class="mid title">patrol</text><text x="115" y="120" class="mid small">up and down, slowly</text>
     <rect x="300" y="70" width="170" height="70" rx="10" class="bad"/><text x="385" y="100" class="mid title">chase</text><text x="385" y="120" class="mid small">straight to the player</text>
     <rect x="570" y="70" width="170" height="70" rx="10" class="box"/><text x="655" y="100" class="mid title">fade</text><text x="655" y="120" class="mid small">dissolve, stand still</text>
     <path d="M200,105H297" class="arrow bad thick" marker-end="url(#ah-bad)"/><text x="248" y="60" class="mid small">seen for 0.5 s</text>
-    <path d="M470,105H567" class="arrow thick" marker-end="url(#ah)"/><text x="518" y="44" class="mid small">not seen for 1.5 s,</text><text x="518" y="60" class="mid small">or it touched the player</text>
+    <path d="M470,105H567" class="arrow thick" marker-end="url(#ah)"/><text x="518" y="60" class="mid small">not seen for 1.5 s</text>
     <path d="M655,140V205H115V143" class="arrow thick" marker-end="url(#ah)"/><text x="385" y="197" class="mid small">all gone: stand at the post again</text>
-    <text x="385" y="236" class="mid small t-hot">and from every state: light → fade</text>
+    <text x="385" y="236" class="mid small t-hot">from every state: light, or the player was caught → fade</text>
   </svg>
   <figcaption>Read an arrow as "when this happens, go there". What is not an arrow cannot happen: a shade never starts to chase while it fades, so nobody has to forbid it.</figcaption>
 </figure>
@@ -185,7 +185,7 @@
 
 <h2 id="hunt"><span class="n">5</span>All of it, live</h2>
 
-<p>These are the rules of the sections above and nothing more, in the order in which the game asks them.</p>
+<p>These are the rules of the sections above and nothing more, in the order in which the game asks them. Only the moment in which a caught fox lies still is left out.</p>
 
 <figure class="lab" data-lab="hunt" data-title="The hunt">
   <figcaption>Drag the point, and the fox runs there at 5 m/s. The shade sees 7.5 m far, in all directions.</figcaption>
@@ -288,7 +288,7 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>The engine has no enemies. The shades live in the game of <samp>examples/42_fox_game</samp>, and they show how little is needed to make one visible: a shade has no model. It is an emitter of dark smoke and two glowing eyes, and its state is the color of its eyes.</p>
+<p>The engine has no enemies. The shades live in the game of <samp>examples/42_fox_game</samp>, and they show how little is needed to make one visible: a shade has no model. It is an emitter of smoke and two glowing eyes, and its state is the color of its eyes.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 290" role="img" aria-label="At the left the rules: a shade's position, state and strength. Arrows lead to what draws it: a particle emitter, an entity with a glowing material. Below, the fox's steps lead to paw prints, and a lantern's flame to sparks and to the sign on the ground.">
@@ -298,7 +298,7 @@
     <rect x="450" y="70" width="290" height="46" rx="6" class="gpu"/><text x="595" y="90" class="mid mono">updateMaterial</text><text x="595" y="106" class="mid small">blue or red eyes, above 1: they bloom</text>
     <path d="M240,62C340,62 350,37 447,37" class="arrow gpu" marker-end="url(#ah-gpu)"/><path d="M240,84C340,84 350,93 447,93" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="20" y="160" width="220" height="46" rx="6" class="cpu"/><text x="130" y="180" class="mid mono">getAnimationEvents</text><text x="130" y="196" class="mid small">a paw came down</text>
-    <rect x="450" y="160" width="290" height="46" rx="6" class="mem"/><text x="595" y="180" class="mid mono">createDecal, updateDecal</text><text x="595" y="196" class="mid small">the newest 160 prints</text>
+    <rect x="450" y="160" width="290" height="46" rx="6" class="mem"/><text x="595" y="180" class="mid mono">createDecal, updateDecal</text><text x="595" y="196" class="mid small">a ring of 160 prints</text>
     <path d="M240,183H447" class="arrow mem" marker-end="url(#ah-mem)"/><text x="345" y="175" class="mid small">where the paw is now</text>
     <rect x="20" y="226" width="220" height="46" rx="6" class="cpu"/><text x="130" y="246" class="mid mono">Lantern::flame</text><text x="130" y="262" class="mid small">0 to 1</text>
     <rect x="450" y="226" width="290" height="46" rx="6" class="mem"/><text x="595" y="246" class="mid mono">updateParticleEmitter, updateDecal</text><text x="595" y="262" class="mid small">sparks, and the sign turns to gold</text>
@@ -315,10 +315,10 @@
   <tr><td>Sight</td><td>7.5 m, in all directions, from its eyes to the fox's back (<code>castRay</code>)</td></tr>
   <tr><td>Timers</td><td>0.5 s to notice, 1.5 s to give up</td></tr>
   <tr><td>Speeds</td><td>1.2 m/s on patrol, 3.9 m/s in a chase; the fox walks with 1.4 and runs with 5</td></tr>
-  <tr><td>Safe places</td><td>4.5 m around a lit lantern (<code>LIGHT_RADIUS</code>), if no wall keeps the light away; and pillars it cannot climb</td></tr>
+  <tr><td>Safe places</td><td>4.5 m around a lit lantern (<code>LIGHT_RADIUS</code>), if no wall keeps the light away: no shade stays in it, and none catches a fox in it; and pillars of 1 m and more, which it cannot climb</td></tr>
   <tr><td>Caught</td><td>the fox lies still for 1.2 s, then it wakes where it was last in the light (<code>Game::wakePlace</code>)</td></tr>
-  <tr><td>Smoke</td><td><code>ParticleBlend::SORTED</code>, nearly black, and it takes 0.9 of the shade's speed with it (<code>inheritVelocity</code>). Without that a running shade loses its body.</td></tr>
-  <tr><td>Prints</td><td>a ring of 160 <a href="decals.html">decals</a>. The oldest 32 fade, one step with each new print.</td></tr>
+  <tr><td>Smoke</td><td><code>ParticleBlend::SORTED</code>, nearly black: a pale shape while the night has the camera wide open, and dark smoke by day. It takes 0.9 of the shade's speed with it (<code>inheritVelocity</code>). Without that a running shade loses its body.</td></tr>
+  <tr><td>Prints</td><td>a ring of 160 <a href="decals.html">decals</a>. The oldest ones fade, one step with each new print. The signs have a higher priority (<code>DecalDesc::priority</code>), because a cluster has room for 32 decals and a fox that waits leaves more.</td></tr>
 </table>
 </div>
 
@@ -342,7 +342,7 @@
   <ul>
     <li>A shade's rules include no header of the engine. What it looks like is never asked by a rule.</li>
     <li>The demo must win without being caught. The unit test checks it, so a new post or speed cannot break the game unseen.</li>
-    <li>Particles take no light. Smoke is darker than any night, and the dust is told how bright the day is.</li>
+    <li>Particles take no light. The smoke is so dark that only the darkest night is darker, and the dust is told how bright the day is.</li>
   </ul>
 </div>
 

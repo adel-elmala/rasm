@@ -318,6 +318,59 @@ TEST_CASE("fox game: no shade comes into a lantern's light, and the last lantern
         CHECK(shade.strength == 0.0f);
 }
 
+TEST_CASE("fox game: nothing catches a fox at the edge of the light, and one touch counts once")
+{
+    // Nobody presses a key, and a shade can come near from outside the light.
+    for (const glm::vec3 &place : {glm::vec3(-19.1f, 0.15f, -5.4f), glm::vec3(-16.5f, 0.0f, -21.0f)})
+    {
+        Game game = startGame();
+        game.lanterns[1].lit = true;
+        game.lanterns[3].lit = true;
+        game.fox.position = place;
+        run(game, {}, 30.0f, FRAME);
+        CHECK(game.caughtCount == 0);
+    }
+
+    // It is touched one step outside, and wakes one step inside, where the shade still stands.
+    Game game = startInField();
+    game.level.lanterns[0] = glm::vec3(0.0f, 0.6f, -4.6f);
+    game.lanterns[0].lit = true;
+    game.fox.position = glm::vec3(0.0f, 0.0f, 0.3f);
+    game.wakePlace = glm::vec3(0.0f, 0.0f, -0.3f);
+    placeShade(game, glm::vec3(0.0f, 0.0f, 2.0f));
+    run(game, {}, 8.0f, FRAME);
+    CHECK(game.caughtCount == 1);
+}
+
+TEST_CASE("fox game: a fox that is caught in a jump falls")
+{
+    Game game = startInField();
+    placeShade(game, glm::vec3(0.5f, 0.0f, 0.0f));
+    updateGame(game, {.jump = true}, FRAME);
+    run(game, {}, 0.15f, FRAME);
+    REQUIRE(game.caught > 0.0f);
+    REQUIRE(game.fox.position.y > 0.1f);
+    run(game, {}, 0.9f, FRAME);
+    CHECK(game.caught > 0.0f);
+    CHECK(game.fox.position.y == 0.0f);
+}
+
+TEST_CASE("fox game: a shade walks on the floor and follows the fox up the stairs")
+{
+    Game game = startGame();
+    // At the foot of the tower's stairs, and the fox on the third of its steps.
+    placeShade(game, glm::vec3(17.0f, 0.0f, -12.5f));
+    game.fox.position = glm::vec3(17.0f, 1.5f, -18.5f);
+    float highest = 0.0f;
+    for (int i = 0; i < 60 * 4 && game.caughtCount == 0; ++i)
+    {
+        updateGame(game, {}, FRAME);
+        highest = std::max(highest, game.shades[0].position.y);
+    }
+    CHECK(highest > 0.5f);
+    CHECK(game.caughtCount == 1);
+}
+
 TEST_CASE("fox game: a pillar is out of a shade's reach")
 {
     Game game = startInField();

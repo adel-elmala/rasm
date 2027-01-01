@@ -40,18 +40,6 @@ namespace
         applyPush(position, velocity, inside - glm::vec2(position.x, position.z));
     }
 
-    // The highest thing under the fox that it can stand on.
-    float getFloor(const Level &level, const glm::vec3 &position)
-    {
-        float floor = 0.0f;
-        for (const Box &box : level.boxes)
-        {
-            if (box.max.y <= position.y + STEP_HEIGHT && glm::length(getOffset(box, position)) < 0.6f * FOX_RADIUS)
-                floor = std::max(floor, box.max.y);
-        }
-        return floor;
-    }
-
     void stepFox(Fox &fox, const Level &level, const GameInput &input, bool gateOpen, float seconds)
     {
         // The fox takes a moment to reach its speed, and turns to where it goes.
@@ -78,7 +66,7 @@ namespace
         pushOutOfWalls(level, fox.position, fox.velocity, FOX_RADIUS, FOX_HEIGHT);
         keepInside(fox.position, fox.velocity, gateOpen);
 
-        const float floor = getFloor(level, fox.position);
+        const float floor = getFloor(level, fox.position, FOX_RADIUS);
         const bool stays = !fox.jumping && fox.sinceGround == 0.0f && fox.position.y - floor <= STEP_HEIGHT;
         fox.velocity.y -= GRAVITY * seconds;
         fox.position.y += fox.velocity.y * seconds;
@@ -115,10 +103,12 @@ namespace
         for (uint32_t i = 0; i < SHADE_COUNT; ++i)
         {
             updateShade(game.shades[i], game.level.posts[i], world, seconds);
-            if (game.caught == 0.0f && touchesFox(game.shades[i], game.fox.position))
+            // In the light nothing catches it, not even from the edge.
+            if (game.caught == 0.0f && touchesFox(game.shades[i], game.fox.position) && !isInLight(world, game.fox.position))
             {
                 game.caught = seconds;
-                game.fox.velocity = glm::vec3(0.0f);
+                game.fox.velocity.x = 0.0f;
+                game.fox.velocity.z = 0.0f;
             }
         }
     }
@@ -167,8 +157,9 @@ void updateGame(Game &game, const GameInput &input, float seconds)
     const float part = seconds / static_cast<float>(steps);
     for (int index = 0; index < steps; ++index)
     {
-        if (!stepCaught(game, part))
-            stepFox(game.fox, game.level, step, game.gateOpen == 1.0f, part);
+        // A fox that is caught does nothing any more, but it still falls.
+        const bool lies = stepCaught(game, part);
+        stepFox(game.fox, game.level, lies ? GameInput{} : step, game.gateOpen == 1.0f, part);
         step.jump = false;
         stepShades(game, part);
 
