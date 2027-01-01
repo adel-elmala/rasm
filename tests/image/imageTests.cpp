@@ -172,6 +172,7 @@ namespace
         uint32_t samples = 1; // MSAA
         bool taa = false;
         bool bloom = false;
+        bool occlusion = false; // ambient occlusion
         rasm::DebugView view = rasm::DebugView::NONE;
         uint32_t frames = 4;                 // rendered before the frame that is read
         double time = 0.0;                   // the animation clock of every frame, in seconds
@@ -353,6 +354,13 @@ namespace
     bool buildHelmetPoolGrows(rasm::Engine &engine, const Assets &assets, Content &content)
     {
         content.growPool = true;
+        return buildHelmet(engine, assets, content);
+    }
+
+    // The helmet through an orthographic box.
+    bool buildHelmetOrtho(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        content.orthoHeight = 3.0f;
         return buildHelmet(engine, assets, content);
     }
 
@@ -2267,6 +2275,10 @@ namespace
          .webgpuFraction = 0.0065},
         {.name = "bloom",         .build = buildEmissive,      .bloom = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0038, .webgpuThreshold = 16,
          .webgpuFraction = 0.0038},
+        // Occlusion from the depth of cut-outs and far walls, from parallel rays, and from a mesh shader's depth.
+        {.name = "occlusion",     .build = buildSponza,        .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
+         .metalFraction = 0.031},
+        {.name = "occlusion_ortho", .build = buildHelmetOrtho, .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.014},
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
@@ -2379,6 +2391,7 @@ namespace
         // another mip (0.0203% here); positions and interpolated values are the same, and with MSAA the whole image.
         {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl", .metalThreshold = 3, .metalFraction = 0.0003},
         {.name = "mesh_sponza",   .build = buildSponza,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza", .d3d12Threshold = 3, .d3d12Fraction = 0.0045, .webgpuThreshold = 3, .webgpuFraction = 0.004, .metalThreshold = 3, .metalFraction = 0.004},
+        {.name = "mesh_occlusion", .build = buildSponza,       .occlusion = true, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "occlusion", .d3d12Threshold = 3, .d3d12Fraction = 0.0045, .webgpuThreshold = 3, .webgpuFraction = 0.004, .metalThreshold = 3, .metalFraction = 0.004},
         {.name = "mesh_msaa4",    .build = buildSponza,        .samples = 4, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza_msaa4", .d3d12Threshold = 3, .d3d12Fraction = 0.0047},
         {.name = "mesh_taa",      .build = buildHelmet,        .taa = true, .frames = 16, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "taa", .d3d12Threshold = 3, .d3d12Fraction = 0.0002, .webgpuThreshold = 3, .webgpuFraction = 0.0001, .metalThreshold = 3, .metalFraction = 0.0001},
         {.name = "mesh_normals",  .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "debug_normals"},
@@ -2584,7 +2597,7 @@ namespace
         for (uint32_t i = 0; i < shadowCount; ++i)
             if (!shadows[i].map.isValid())
                 return false;
-        if (!engine.addScenePasses(graph, content.scene, camera, sceneTarget, shadows, shadowCount))
+        if (!engine.addScenePasses(graph, content.scene, camera, sceneTarget, shadows, shadowCount, nullptr, 0, test.occlusion))
             return false;
         rasm::RenderTargetHandle resolved = sceneTarget;
         if (test.samples > 1)
