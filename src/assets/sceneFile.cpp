@@ -331,6 +331,7 @@ namespace rasm
                 if (state.rootNode >= 0)
                 {
                     saved.rootNode = state.rootNode;
+                    saved.rootTurns = state.rootTurns;
                     if (static_cast<size_t>(state.rootNode) < mesh.animationNodeNames.size())
                         saved.rootNodeName = mesh.animationNodeNames[state.rootNode];
                 }
@@ -628,7 +629,7 @@ namespace rasm
             if (saved.rootNode >= 0)
             {
                 const int32_t node = saved.rootNodeName.empty() || !renderer.isLoaded(mesh) ? -1 : renderer.findAnimationNode(mesh, saved.rootNodeName);
-                renderer.setRootMotion(entity, node >= 0 ? node : saved.rootNode);
+                renderer.setRootMotion(entity, node >= 0 ? node : saved.rootNode, saved.rootTurns);
             }
             if (saved.receivesDecals != DecalReceive::AUTO)
                 renderer.setReceivesDecals(entity, saved.receivesDecals);

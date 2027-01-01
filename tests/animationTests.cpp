@@ -97,6 +97,24 @@ TEST_CASE("a clip keeps the nodes it moves, parents first, under a node that hol
     CHECK(turn.samplers[0].values[1].y == doctest::Approx(0.7071068f));
 }
 
+TEST_CASE("a named empty node under a kept one is a socket, and is kept")
+{
+    const ClipBuffer clip = makeClipBuffer();
+    // The hand is kept for its mesh. Under it a socket, the tip of a bone (Blender's name) and a node with no name; the
+    // other socket is under a node that no clip moves.
+    const rasm::GLTFRaw raw = importGltf(clip.buffer, clip.views, clip.accessors + R"(,
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "nodes":[{"name":"body","mesh":0,"children":[1,5]},{"name":"hand","mesh":0,"children":[2,3,4]},{"name":"socket_sword","translation":[0,0.5,0]},
+                 {"name":"hand_end"},{},{"name":"socket_hat"}],
+        "scenes":[{"nodes":[0]}],
+        "animations":[{"samplers":[{"input":1,"output":2}],"channels":[{"sampler":0,"target":{"node":1,"path":"rotation"}}]}])");
+
+    CHECK(raw.animation.nodeNames == std::vector<std::string>{"hand", "socket_sword"});
+    REQUIRE(raw.animation.nodes.size() == 2);
+    CHECK(raw.animation.nodes[1].parent == 0);
+    CHECK(raw.animation.nodes[1].translation == glm::vec3(0.0f, 0.5f, 0.0f));
+}
+
 TEST_CASE("a model whose clips move no mesh has no animation")
 {
     const ClipBuffer clip = makeClipBuffer();

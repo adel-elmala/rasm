@@ -507,7 +507,7 @@ namespace rasm::gfx
         uint32_t        entityRow;                  // in AnimationFrame::entities, UINT32_MAX: a free row
         uint32_t        trackCount;
         int32_t         rootNode;                   // its translation stays at each track's first key (root motion), -1: none
-        uint32_t        padding;
+        glm::vec3       rootUp;                     // the axis in its parent's space its turn is left out about, zero: none
         AnimationLayerData  layers[MAX_ANIMATION_LAYERS];
         AnimationTrackData  tracks[MAX_ANIMATION_TRACKS];
     };
@@ -1146,8 +1146,8 @@ namespace rasm::gfx
     static_assert(sizeof(AnimatedEntity) == 120, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, firstWeight) == 112, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, firstSkinnedVertex) == 108, "AnimatedEntity must match the shader's scalar layout");
-    static_assert(sizeof(AnimationBlendData) == 496, "AnimationBlendData must match the shader's scalar layout");
-    static_assert(offsetof(AnimationBlendData, tracks) == 112, "AnimationBlendData must match the shader's scalar layout");
+    static_assert(sizeof(AnimationBlendData) == 504, "AnimationBlendData must match the shader's scalar layout");
+    static_assert(offsetof(AnimationBlendData, tracks) == 120, "AnimationBlendData must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, mesh) == 64, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, translationLow) == 48, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(InstanceTransform, translationLow) == 48, "InstanceTransform must match the shader's scalar layout");

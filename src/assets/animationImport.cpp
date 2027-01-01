@@ -118,9 +118,9 @@ namespace rasm
     // Keeps the part of the node tree that a clip can move: a node is kept when a clip moves it or one of its parents,
     // and it holds a mesh or is the parent of a kept node. A skin's joint is always kept, moved or not, since its
     // matrix places the skinned vertices; a skinned mesh's own node is not, since its matrix is ignored. The node of a
-    // morphed mesh that is not skinned is always kept too: it places the vertices the Skin pass poses. A kept node
-    // whose parent is not kept hangs below a node that holds that parent's world matrix, so the GPU never walks
-    // static nodes.
+    // morphed mesh that is not skinned is always kept too: it places the vertices the Skin pass poses. So is a socket, a
+    // named empty node below a kept one. A kept node whose parent is not kept hangs below a node that holds that parent's
+    // world matrix, so the GPU never walks static nodes.
     AnimationRaw importAnimations(const tinygltf::Model &model, const GltfNodeWalk &walk, std::vector<SubGLTFRaw> &subMeshes)
     {
         AnimationRaw raw;
@@ -188,6 +188,15 @@ namespace rasm
             const int parent = walk.parents[node];
             if (kept[node] && parent >= 0 && moved[parent])
                 kept[parent] = true;
+        }
+        // A named empty node at the end of a kept one is a socket, made to hang something on. Blender ends each chain of
+        // bones with a node for the last bone's tip, which is none.
+        for (int node : walk.order)
+        {
+            const tinygltf::Node &source = model.nodes[node];
+            const int parent = walk.parents[node];
+            if (source.children.empty() && source.mesh < 0 && !source.name.empty() && !source.name.ends_with("_end") && parent >= 0 && kept[parent])
+                kept[node] = true;
         }
 
         std::vector<int> keptIndex(nodeCount, -1);

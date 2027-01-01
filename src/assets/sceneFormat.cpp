@@ -445,6 +445,8 @@ namespace rasm
                 if (!entity.rootNodeName.empty())
                     putStringKey(out, first, "rootMotionNode", entity.rootNodeName);
                 putUintKey(out, first, "rootMotionNodeIndex", static_cast<uint64_t>(entity.rootNode));
+                if (entity.rootTurns)
+                    putBoolKey(out, first, "rootMotionTurns", true);
             }
             if (entity.receivesDecals != DecalReceive::AUTO)
                 putEnumKey(out, first, "receivesDecals", DECAL_RECEIVES, std::size(DECAL_RECEIVES), static_cast<uint32_t>(entity.receivesDecals));
@@ -1320,11 +1322,13 @@ namespace rasm
             const Json *parentNodeIndex = find(object, "parentNodeIndex");
             const Json *rootNodeName = find(object, "rootMotionNode");
             const Json *rootNodeIndex = find(object, "rootMotionNodeIndex");
+            const Json *rootTurns = find(object, "rootMotionTurns");
             if ((parentKey != nullptr && !readUint(*parentKey, reader, "parent", MAX_ENTITIES_PER_SCENE, parent)) ||
                 (parentNodeName != nullptr && !readString(*parentNodeName, reader, "parentNode", entity.parentNodeName)) ||
                 (parentNodeIndex != nullptr && !readUint(*parentNodeIndex, reader, "parentNodeIndex", INT32_MAX, parentNode)) ||
                 (rootNodeName != nullptr && !readString(*rootNodeName, reader, "rootMotionNode", entity.rootNodeName)) ||
-                (rootNodeIndex != nullptr && !readUint(*rootNodeIndex, reader, "rootMotionNodeIndex", INT32_MAX, rootNode)))
+                (rootNodeIndex != nullptr && !readUint(*rootNodeIndex, reader, "rootMotionNodeIndex", INT32_MAX, rootNode)) ||
+                (rootTurns != nullptr && !readBool(*rootTurns, reader, "rootMotionTurns", entity.rootTurns)))
                 return false;
             if ((parent == UINT32_MAX) != (parentNode == UINT32_MAX))
                 return fail(reader, "parent", "an attachment needs both parent and parentNodeIndex");

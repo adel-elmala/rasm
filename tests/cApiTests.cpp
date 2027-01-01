@@ -1514,6 +1514,9 @@ TEST_CASE("the attachment, node transform and root motion calls check their argu
     CHECK(rasm_set_root_motion(nullptr, none, -1) == RASM_ERROR_INVALID_ARGUMENT);
     rasm_dvec3 motion = {1.0, 2.0, 3.0};
     CHECK(rasm_take_root_motion(nullptr, none, &motion) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_quat turn = {0.0f, 0.0f, 0.0f, 1.0f};
+    CHECK(rasm_set_root_motion_with_turn(nullptr, none, -1) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_take_root_motion_with_turn(nullptr, none, &motion, &turn) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(sizeof(rasm_dmat4) == 16 * sizeof(double));
 }
 

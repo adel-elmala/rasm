@@ -160,13 +160,13 @@ struct AnimationBlendData
     uint32_t            entityRow;          // in AnimationFrame::entities, NO_BLEND_ROW: a free row
     uint32_t            trackCount;
     int32_t             rootNode;           // its translation stays at each track's first key (root motion), -1: none
-    uint32_t            padding;
+    float3              rootUp;             // the axis in its parent's space its turn is left out about, zero: none
     AnimationLayerData  layers[MAX_ANIMATION_LAYERS];
     AnimationTrackData  tracks[MAX_ANIMATION_TRACKS];
 };
 
-static const uint ANIMATION_BLEND_LAYERS_OFFSET     = 16;
-static const uint ANIMATION_BLEND_TRACKS_OFFSET     = 112;
+static const uint ANIMATION_BLEND_LAYERS_OFFSET     = 24;
+static const uint ANIMATION_BLEND_TRACKS_OFFSET     = 120;
 
 // A sub-mesh of an entity attached to a node of an animated one: its transform is the parent entity's matrix, times the
 // node's world matrix, times local.

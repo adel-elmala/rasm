@@ -93,6 +93,7 @@ namespace
                          .maskNode = "b_Neck_04"};
         fox.rootNode = 3;
         fox.rootNodeName = "b_Root_00";
+        fox.rootTurns = true;
         data.entities.push_back(fox);
         SceneFileEntity cube = {.name = "cube", .mesh = 1};
         cube.tracks.push_back({.track = {.play = {.clip = ALL_ANIMATION_CLIPS}, .weightFrom = 1.0f, .weightTo = 1.0f}});
@@ -198,6 +199,7 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.entities[4].parent == 0);
     CHECK(parsed.entities[4].parentNode == 11);
     CHECK(parsed.entities[4].parentNodeName == "b_RightHand_08");
+    CHECK(parsed.entities[0].rootTurns);
     CHECK(parsed.entities[4].rootNode == -1);
     CHECK(parsed.materials[0].textures[3] == 1);
     CHECK(parsed.materials[0].material.texCoords[3] == 1);
