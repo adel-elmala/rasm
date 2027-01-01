@@ -123,7 +123,7 @@ const SECTIONS = [
             { path: "guides/cascaded-shadows.html",      title: "Cascaded shadow maps",                blurb: "One shadow map per slice of the view: sharp near, still there far.", bar: true },
             { path: "guides/local-light-shadows.html",   title: "Shadows of spot and point lights",    blurb: "A perspective map along a cone, and a cube map of six faces.", bar: true },
             { path: "guides/soft-shadows.html",          title: "Soft shadows",                        blurb: "A light with a size: edges that are sharp at the foot and soft far away, found with two looks into the shadow map.", bar: true },
-            { path: "guides/normal-mapping.html",        title: "Normal mapping and tangent space",    blurb: "Fine surface detail from a texture." },
+            { path: "guides/normal-mapping.html",        title: "Normal mapping and tangent space",    blurb: "Fine surface detail from a texture.", bar: true },
             { path: "guides/coordinate-spaces.html",     title: "Coordinate spaces and the view matrix", blurb: "Object, world, view, clip, NDC, pixels.", bar: true },
             { path: "guides/large-world-precision.html", title: "Large worlds: float precision",       blurb: "Doubles on the CPU, the camera at the origin, and a high/low split: a planet-sized world with no jitter.", bar: true },
             { path: "guides/map-projections.html",       title: "Map projections",                     blurb: "From a scan's x and y to a place on Earth: Mercator, UTM, Lambert, datums, and how a file names its system.", bar: true },
