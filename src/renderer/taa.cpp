@@ -81,8 +81,8 @@ namespace rasm
     }
 
     // One compute pass that blends the source's color into a history target, a storage target with a copy per frame
-    // slot, which it returns for the bloom and the tone map. The scene view that draws the source is jittered from
-    // now on. The pass drops its history when it was just made, when its textures were made again (a resize, a new
+    // slot, which it returns for the bloom and the tone map. The scene view that draws the source is jittered in
+    // the frames of this graph. The pass drops its history when it was just made, when its textures were made again (a resize, a new
     // swapchain), after resetCameraHistory, and when the camera jumps (isCameraJump); it reads the camera when it
     // runs, so the result depends only on the frames.
     RenderTargetHandle Renderer::addTaaPass(RenderGraph &graph, const RenderTargetHandle &source, CameraHandle camera)
@@ -116,13 +116,16 @@ namespace rasm
             spdlog::error("addTaaPass needs a target with a SCENE_COLOR_FORMAT color, a MOTION_FORMAT color and D32_SFLOAT depth.");
             return {};
         }
-        // The view that draws the source writes its motion; once the pass is added, it is jittered too.
+        // The view that draws the source writes its motion; once the pass is added, it is jittered too in this graph's frames.
         SceneView *sourceView = nullptr;
-        for (uint32_t heldView : graph.sceneViews)
+        bool *jitter = nullptr;
+        for (size_t i = 0; i < graph.sceneViews.size(); ++i)
         {
-            SceneView &view = gpuScene->views[heldView];
-            if (view.renderTarget == source && !view.depthOnly)
-                sourceView = &view;
+            SceneView &view = gpuScene->views[graph.sceneViews[i]];
+            if (view.renderTarget != source || view.depthOnly)
+                continue;
+            sourceView = &view;
+            jitter = graph.sceneViewJitter[i].get();
         }
         if (!sourceView)
         {
@@ -138,7 +141,7 @@ namespace rasm
             return {};
         }
 
-        sourceView->jitter = true;
+        *jitter = true;
         graph.addComputePass(
 
             "TAA",

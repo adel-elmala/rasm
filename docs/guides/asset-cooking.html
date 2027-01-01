@@ -260,7 +260,7 @@
   </dl>
 </div>
 
-<p>To encode a texture is the slowest part of a cook, so textures have a <b>cache of their own</b>. Its key is a hash of the image's bytes, of its use (color, normal map, ...) and of the settings. A model with a changed mesh cooks again, and finds all its textures in that cache.</p>
+<p>To encode a texture is the slowest part of a cook, so textures have a <b>cache of their own</b>. Its key is a hash of the image's bytes, of its use (color, normal map, ...; for a <a href="cutout-mips.html">cut-out</a>, its cutoff) and of the settings. A model with a changed mesh cooks again, and finds all its textures in that cache.</p>
 
 <p>Try it: click a file to edit it, then cook.</p>
 

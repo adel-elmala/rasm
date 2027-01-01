@@ -305,6 +305,7 @@ namespace rasm
         transientLastPasses = std::move(other.transientLastPasses);
         transientsPlaced = other.transientsPlaced;
         sceneViews = std::exchange(other.sceneViews, {});
+        sceneViewJitter = std::exchange(other.sceneViewJitter, {});
         animationPass = std::exchange(other.animationPass, false);
         inspectPass = std::exchange(other.inspectPass, UINT32_MAX);
         renderer = other.renderer;
@@ -331,6 +332,7 @@ namespace rasm
                 renderer->releaseSceneView(view);
         }
         sceneViews.clear();
+        sceneViewJitter.clear();
     }
 
     void RenderGraph::addPass(std::string name, const std::function<void(PassBuilder &)> &setup, std::function<void(RenderContext &)> execute)

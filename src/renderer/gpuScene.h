@@ -230,7 +230,7 @@ namespace rasm
         glm::vec4                       frozenViewPoint                                                     = glm::vec4(0.0f);
         uint32_t                        width                                                               = 0;
         uint32_t                        height                                                              = 0;
-        bool                            jitter                                                              = false;    // addTaaPass: the projection takes a sub-pixel offset per frame
+        bool                            jitter                                                              = false;    // the graph that runs has a TAA pass: the projection takes a sub-pixel offset per frame
         bool                            exported                                                            = false;    // an export's view: its pipelines are the RASM_EXPORT_VIEW variants
         bool                            clipped                                                             = false;    // its camera has clip planes: rasm.slang's pipelines are the RASM_CLIP variants
         uint32_t                        jitterFrame                                                         = 0;        // counts the jittered frames, for getTaaJitter

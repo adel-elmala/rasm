@@ -5,6 +5,7 @@
 #include "rasm/render/resource.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -164,6 +165,7 @@ namespace rasm
         uint64_t                                                    transientUses[QUEUE_COUNT] = {}; // per queue, the batch value of this frame's last pass that used a transient target
         bool                                                        transientsPlaced = false;
         std::vector<uint32_t>                                       sceneViews;     // Renderer::addScenePasses's views
+        std::vector<std::shared_ptr<bool>>                          sceneViewJitter;    // one for each of them: a TAA pass of this graph draws from it
         bool                                                        animationPass = false;  // Renderer::addAnimationPass ran
         uint32_t                                                    inspectPass = UINT32_MAX;   // Renderer::updateInspectPass's: it runs right after the last pass it reads from
         Renderer*                                                   renderer = nullptr;

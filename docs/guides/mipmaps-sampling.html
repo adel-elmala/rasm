@@ -325,7 +325,7 @@
     </svg>
     <h4>Color with alpha</h4>
     <p>Weight each color by its alpha before averaging (<b>premultiply</b>), so that invisible texels do not bleed their color into the edges. Alpha itself is linear.</p>
-    <p class="cost">For cut-out foliage, small levels lose coverage and leaves thin out; some tools rescale alpha per level to keep it.</p>
+    <p class="cost">For cut-out foliage, small levels lose coverage and leaves thin out; <a href="cutout-mips.html">Cut-outs at a distance</a> shows how to keep it.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A 2 by 2 block with the numbers 0.2, 0.4, 0.6 and 0.8 becomes one texel with their plain average, 0.5.">
@@ -981,6 +981,7 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
   <tr><td>Which textures have mips</td><td>Loaded images, 8-bit and 16-bit, have the full chain. So does a <code>TextureUsage::SAMPLED</code> texture in an RGBA8 or BGRA8 format that you make with <code>mipLevels</code> 0. Render targets have one level.</td></tr>
   <tr><td>The filter</td><td>The default of stb_image_resize2 (Mitchell), each level from the one above. It clamps at the edges, also for a texture that tiles, so small levels can show a faint seam.</td></tr>
   <tr><td>Color</td><td>sRGB formats: averaged in linear light, weighted by alpha.</td></tr>
+  <tr><td>Cut-outs</td><td>The base color image of a glTF <code>MASK</code> material: each level's alpha is then scaled to keep the coverage (<a href="cutout-mips.html">Cut-outs at a distance</a>).</td></tr>
   <tr><td>Data and normal maps</td><td>UNORM formats: the stored numbers. A glTF normal map is also renormalized in each level. <code>loadTexture</code> does not know what the image is for, so it does not renormalize.</td></tr>
   <tr><td>Samplers</td><td>18 shared ones (<code>SamplerType</code>): <code>LINEAR_*</code> is trilinear with 8× anisotropy, <code>NEAREST_*</code> is nearest for everything. Each comes with nine pairs of wrap modes for <var>u</var> and <var>v</var>: repeat, mirrored repeat, clamp to edge. In <code>LINEAR_REPEAT_CLAMP</code>, <var>u</var> repeats and <var>v</var> clamps.</td></tr>
   <tr><td>glTF samplers</td><td>Both wrap modes are kept. One filter serves near and far: <code>magFilter</code>, or <code>minFilter</code> if the file gives only that.</td></tr>

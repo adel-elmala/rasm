@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -40,7 +41,7 @@ namespace rasm
     namespace
     {
         // Bumped whenever the cook makes other bytes from the same input: every package is cooked again.
-        constexpr uint32_t COOK_VERSION = 3; // 2: a mesh without normals keeps them 0 (B26). 3: a sampler per pair of wrap modes (B29)
+        constexpr uint32_t COOK_VERSION = 4; // 2: a mesh without normals keeps them 0 (B26). 3: a sampler per pair of wrap modes (B29). 4: a cut-out's mips keep its coverage (D25)
         // zstd's level for BC and UASTC files. Part of the options hash, like every encoder setting below.
         constexpr uint32_t ZSTD_LEVEL = 18;
         constexpr uint32_t VK_FORMAT_R8_UNORM = 9;
@@ -68,8 +69,8 @@ namespace rasm
             CacheKey hash;
         };
 
-        // The encoded texture cache: an image's bytes, its kind of slot and the options give its KTX2 file, so a model
-        // whose geometry changed encodes nothing again.
+        // The encoded texture cache: an image's bytes, its kind of slot, a cut-out's cutoff and the options give its
+        // KTX2 file, so a model whose geometry changed encodes nothing again.
         struct TextureCache
         {
             std::filesystem::path folder;
@@ -345,17 +346,18 @@ namespace rasm
             return textures;
         }
 
-        CacheKey getTextureKey(const TextureCache &cache, const std::vector<unsigned char> &image, KtxSlot slot)
+        CacheKey getTextureKey(const TextureCache &cache, const std::vector<unsigned char> &image, KtxSlot slot, float alphaCutoff)
         {
             CacheKey key = cache.options;
             hashString(key, "texture");
             hashNumber(key, static_cast<uint64_t>(slot));
+            hashNumber(key, std::bit_cast<uint32_t>(alphaCutoff));
             hashBytes(key, image.data(), image.size());
             return key;
         }
 
         // The image's levels as the runtime makes them for its slot (sRGB-aware mips, renormalized normals), encoded.
-        bool cookImage(const std::vector<unsigned char> &image, const std::string &name, KtxSlot slot, const CookOptions &options, uint32_t threads, std::vector<unsigned char> &ktx2,
+        bool cookImage(const std::vector<unsigned char> &image, const std::string &name, KtxSlot slot, float alphaCutoff, const CookOptions &options, uint32_t threads, std::vector<unsigned char> &ktx2,
                        std::string &error)
         {
             int width = 0, height = 0, channels = 0;
@@ -369,7 +371,7 @@ namespace rasm
             const auto w = static_cast<uint32_t>(width);
             const auto h = static_cast<uint32_t>(height);
             const Format format = slot == KtxSlot::COLOR ? Format::R8G8B8A8_SRGB : Format::R8G8B8A8_UNORM;
-            const bool built = rhi::buildTextureLevels(rgba, w, h, format, slot == KtxSlot::NORMAL, rhi::getFullMipCount(w, h), levels);
+            const bool built = rhi::buildTextureLevels(rgba, w, h, format, slot == KtxSlot::NORMAL, rhi::getFullMipCount(w, h), levels, alphaCutoff);
             stbi_image_free(rgba);
             if (!built)
             {
@@ -379,14 +381,14 @@ namespace rasm
             return encodeTexture(levels, slot, options.textures, options.quality, threads, ktx2, error);
         }
 
-        bool cookCachedImage(const TextureCache &cache, const std::vector<unsigned char> &image, const std::string &name, KtxSlot slot, const CookOptions &options,
+        bool cookCachedImage(const TextureCache &cache, const std::vector<unsigned char> &image, const std::string &name, KtxSlot slot, float alphaCutoff, const CookOptions &options,
                              uint32_t threads, std::vector<unsigned char> &ktx2, bool &reused, std::string &error)
         {
-            const std::filesystem::path file = cache.folder / (toHex(getTextureKey(cache, image, slot)) + ".ktx2");
+            const std::filesystem::path file = cache.folder / (toHex(getTextureKey(cache, image, slot, alphaCutoff)) + ".ktx2");
             reused = readFile(file, ktx2) && !ktx2.empty();
             if (reused)
                 return true;
-            if (!cookImage(image, name, slot, options, threads, ktx2, error))
+            if (!cookImage(image, name, slot, alphaCutoff, options, threads, ktx2, error))
                 return false;
             writeFile(file, ktx2.data(), ktx2.size());
             return true;
@@ -470,7 +472,9 @@ namespace rasm
                                 return;
                             }
                             bool fromCache = false;
-                            if (!cookCachedImage(cache, image.image, name, static_cast<KtxSlot>(blobs[i].second), options, encodeThreads, blobBytes[i], fromCache, errors[i]))
+                            const auto slot = static_cast<KtxSlot>(blobs[i].second);
+                            const float alphaCutoff = slot == KtxSlot::COLOR ? getImageCutoff(*raw.model, blobs[i].first) : 0.0f;
+                            if (!cookCachedImage(cache, image.image, name, slot, alphaCutoff, options, encodeThreads, blobBytes[i], fromCache, errors[i]))
                                 failed = true;
                             reused[i] = fromCache ? 1 : 0; });
             for (uint8_t fromCache : reused)
@@ -517,7 +521,7 @@ namespace rasm
             std::vector<unsigned char> ktx2;
             std::string error;
             bool reused = false;
-            if (!readFile(root / toPath(job.source), image) || !cookCachedImage(cache, image, job.source, job.slot, options, threads, ktx2, reused, error))
+            if (!readFile(root / toPath(job.source), image) || !cookCachedImage(cache, image, job.source, job.slot, 0.0f, options, threads, ktx2, reused, error))
             {
                 spdlog::error("rasm-cook: {}: {}", job.source, error.empty() ? "can't read it" : error);
                 return false;
