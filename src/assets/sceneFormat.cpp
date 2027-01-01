@@ -625,6 +625,15 @@ namespace rasm
             }
             putFloatKey(out, first, "exposure", camera.exposure);
             putFloatKey(out, first, "bloomStrength", camera.bloomStrength);
+            if (camera.ambientOcclusion != AmbientOcclusion{})
+            {
+                putKey(out, first, "ambientOcclusion");
+                out += '{';
+                firstField = true;
+                putFloatKey(out, firstField, "radius", camera.ambientOcclusion.radius);
+                putFloatKey(out, firstField, "strength", camera.ambientOcclusion.strength);
+                out += '}';
+            }
             if (camera.grid != Grid{})
             {
                 const Grid &grid = camera.grid;
@@ -783,7 +792,7 @@ namespace rasm
                                             grid.xAxisColor.x, grid.xAxisColor.y, grid.xAxisColor.z, grid.xAxisColor.w, grid.zAxisColor.x, grid.zAxisColor.y, grid.zAxisColor.z, grid.zAxisColor.w,
                                             grid.fadeDistance};
                 const bool gridFinite = isFinite(gridValues, std::size(gridValues)) && std::isfinite(grid.origin.x) && std::isfinite(grid.origin.y) && std::isfinite(grid.origin.z) && std::isfinite(grid.cellSize);
-                const float values[] = {camera.exposure, camera.bloomStrength};
+                const float values[] = {camera.exposure, camera.bloomStrength, camera.ambientOcclusion.radius, camera.ambientOcclusion.strength};
                 if (!projectionFinite || !isFinite(camera.transform) || (camera.hasController && !controllerFinite) || !isFinite(values, std::size(values)) || !gridFinite)
                 {
                     error = fmt::format("camera {} has a value that is not finite", i);
@@ -1420,15 +1429,30 @@ namespace rasm
             return true;
         }
 
+        bool readAmbientOcclusion(const Json &object, Reader &reader, AmbientOcclusion &occlusion)
+        {
+            reader.group = "ambientOcclusion";
+            if (!readOptional(object, reader, "radius", occlusion.radius) || !readOptional(object, reader, "strength", occlusion.strength))
+                return false;
+            if (!(occlusion.radius > 0.0f))
+                return fail(reader, "radius", "must be greater than 0");
+            if (!(occlusion.strength >= 0.0f && occlusion.strength <= 1.0f))
+                return fail(reader, "strength", "must be from 0 to 1");
+            reader.group = nullptr;
+            return true;
+        }
+
         bool readCamera(const Json &object, Reader &reader, SceneFileCamera &camera)
         {
             const Json *projection = nullptr;
             const Json *controller = nullptr;
+            const Json *occlusion = nullptr;
             const Json *grid = nullptr;
             if (!readObject(object, reader, "projection", projection) || (projection != nullptr && !readProjection(*projection, reader, camera.projection)) ||
                 !readTransform(object, reader, camera.transform) || !readObject(object, reader, "controller", controller) ||
                 (controller != nullptr && !readController(*controller, reader, camera.controller)) || !readOptional(object, reader, "exposure", camera.exposure) ||
-                !readOptional(object, reader, "bloomStrength", camera.bloomStrength) || !readObject(object, reader, "grid", grid) ||
+                !readOptional(object, reader, "bloomStrength", camera.bloomStrength) || !readObject(object, reader, "ambientOcclusion", occlusion) ||
+                (occlusion != nullptr && !readAmbientOcclusion(*occlusion, reader, camera.ambientOcclusion)) || !readObject(object, reader, "grid", grid) ||
                 (grid != nullptr && !readGrid(*grid, reader, camera.grid)) || !readClipPlanes(object, reader, camera.clipPlanes))
                 return false;
             camera.hasController = controller != nullptr;

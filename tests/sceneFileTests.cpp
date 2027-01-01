@@ -112,6 +112,7 @@ namespace
                                   .easingSpeed = 6.0f};
         perspective.exposure = 1.5f;
         perspective.bloomStrength = 0.1f;
+        perspective.ambientOcclusion = {.radius = 1.25f, .strength = 0.75f};
         perspective.grid.enabled = true;
         perspective.grid.cellSize = 0.125;
         perspective.grid.subdivisions = 4;
@@ -203,6 +204,8 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.textures[1].format == Format::R8G8B8A8_UNORM);
     CHECK(parsed.cameras[0].controller.trackBall.style == CameraController::OrbitStyle::ARCBALL);
     CHECK(parsed.cameras[0].grid.cellSize == 0.125);
+    CHECK(parsed.cameras[0].ambientOcclusion == AmbientOcclusion{.radius = 1.25f, .strength = 0.75f});
+    CHECK(parsed.cameras[1].ambientOcclusion == AmbientOcclusion{});
     CHECK(parsed.cameras[0].clipPlanes == makeClipBox(glm::dvec3(6370000.25, 0.1, -3.0), glm::dvec3(1.0, 2.0, 3.0)));
     CHECK(parsed.cameras[1].clipPlanes.count == 0);
     CHECK_FALSE(parsed.materials[0].material.clipped);
@@ -416,6 +419,8 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "textures": [{"path": "a.png", "format": "BC7"}]})", "textures[0].format: unknown value"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"exposure": 0}]})", "cameras[0].exposure"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"bloomStrength": 2}]})", "bloomStrength"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"ambientOcclusion": {"radius": 0}}]})", "cameras[0].ambientOcclusion.radius"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"ambientOcclusion": {"strength": 1.5}}]})", "cameras[0].ambientOcclusion.strength"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"projection": {"type": "FISHEYE"}}]})", "cameras[0].projection.type"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"grid": {"subdivisions": -2}}]})", "cameras[0].grid.subdivisions"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"clipPlanes": [{"normal": [0, 0, 0]}]}]})", "cameras[0].clipPlanes.normal"},

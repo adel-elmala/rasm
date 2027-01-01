@@ -375,6 +375,7 @@ namespace rasm
                                     .controller = camera.rig.controller,
                                     .exposure = camera.exposure,
                                     .bloomStrength = camera.bloomStrength,
+                                    .ambientOcclusion = camera.ambientOcclusion,
                                     .grid = camera.grid,
                                     .clipPlanes = camera.clipPlanes});
         }
@@ -663,6 +664,7 @@ namespace rasm
                 renderer.setCameraController(camera, saved.controller);
             renderer.setCameraExposure(camera, saved.exposure);
             renderer.setCameraBloomStrength(camera, saved.bloomStrength);
+            renderer.setCameraAmbientOcclusion(camera, saved.ambientOcclusion);
             if (saved.grid != Grid{} && !renderer.setCameraGrid(camera, saved.grid))
             {
                 error = fmt::format("camera {}'s grid is not valid", i);
