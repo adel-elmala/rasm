@@ -138,6 +138,7 @@ const SECTIONS = [
             { path: "guides/attachments-root-motion.html", title: "Attachments and root motion",         blurb: "Objects on animated nodes, pose queries on the CPU, and clips that move the character.", bar: true },
             { path: "guides/character-movement.html",    title: "A character and its camera",          blurb: "Walls that push back, stairs, jumps, keys that come late, and a camera that stays in the room.", bar: true },
             { path: "guides/enemy-behavior.html",        title: "Enemies that see, chase and give up", blurb: "One state at a time, three tests for sight, two timers, and a live hunt.", bar: true },
+            { path: "guides/game-sound.html",            title: "Sound in a 3D game",                  blurb: "Samples, a thread that is never late, two ears, walls, loops without a click, and a shade you can hear.", bar: true },
             { path: "guides/gpu-particles.html",          title: "GPU particles",                       blurb: "Rings of slots, spawning from the clock, simulation, soft particles and sorting: fire, smoke and sparks." },
             { path: "guides/decals.html",                 title: "Decals",                              blurb: "Oriented boxes that paint surfaces: projection, the angle fade, mips from the position, normals in the box's frame, clustered lists." },
             { path: "guides/skinning.html",              title: "Skinning",                            blurb: "Joints, weights and bind poses: a mesh that bends, skinned once per frame for every view.", bar: true },
