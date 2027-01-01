@@ -1574,6 +1574,8 @@ namespace rasm
         if (view == UINT32_MAX)
             return false;
         graph.sceneViews.push_back(view);
+        const auto jitter = std::make_shared<bool>(false);
+        graph.sceneViewJitter.push_back(jitter);
         if (ambientOcclusion)
         {
             const RenderTarget &target = ctx.getRenderTarget(renderTarget);
@@ -1678,10 +1680,11 @@ namespace rasm
                     if (sceneView.meshletVisibility.isValid())
                         builder.readPrevious(sceneView.meshletVisibility);
                 },
-                [this, view, occlusionTargets](RenderContext &)
+                [this, view, occlusionTargets, jitter](RenderContext &)
                 {
-                    // Graphs may share the view, and the targets are of the one that runs.
+                    // Graphs may share the view, and the targets and the jitter are of the one that runs.
                     gpuScene->views[view].occlusionTargets = occlusionTargets;
+                    gpuScene->views[view].jitter = *jitter;
                     prepareSceneView(view);
                     recordSceneCulling(&view, 1, CULL_EARLY);
                     if (gpuScene->views[view].ready)

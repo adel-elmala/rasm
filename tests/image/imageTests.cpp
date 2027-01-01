@@ -1971,6 +1971,29 @@ namespace
         ctx.draw(commandBuffer, 3);
     }
 
+    // Two graphs of one scene, camera and target share its scene view. Only the first has TAA: its jitter must not reach
+    // the second (D27), whose image is then one without TAA.
+    bool buildSharedViewPasses(rasm::Engine &engine, const Content &content, rasm::CameraHandle camera, rasm::RenderGraph &graph)
+    {
+        const rasm::RenderTargetHandle target = engine.createRenderTarget({
+            .name = "shared_hdr",
+            .swapchainScale = 1.0f,
+            .colorFormats = {rasm::SCENE_COLOR_FORMAT, rasm::MOTION_FORMAT},
+            .depthFormat = rasm::Format::D32_SFLOAT,
+        });
+        rasm::RenderGraph jittered = engine.createRenderGraph();
+        if (!target.isValid() || !engine.addScenePasses(jittered, content.scene, camera, target) || !engine.addScenePasses(graph, content.scene, camera, target))
+            return false;
+        const rasm::RenderTargetHandle resolved = engine.addTaaPass(jittered, target, camera);
+        if (!resolved.isValid() || !engine.addToneMapPass(jittered, resolved, camera))
+            return false;
+        engine.waitForLoads();
+        for (int i = 0; i < 3; ++i)
+            jittered.execute(camera);
+        const rasm::RenderTargetHandle bloom = engine.addBloomPasses(graph, target, camera);
+        return bloom.isValid() && engine.addToneMapPass(graph, target, camera, bloom);
+    }
+
     // examples/01_render_graph's graph: the scene passes into an HDR target, a history target that keeps a fading trail,
     // a pass with two color attachments, and the present pass that samples both. Its shaders are the example's.
     bool buildRenderGraphPasses(rasm::Engine &engine, const Content &content, rasm::CameraHandle camera, rasm::RenderGraph &graph)
@@ -2366,6 +2389,7 @@ namespace
         {.name = "weighted_ortho", .build = buildWeightedOrtho, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0281},
         // No light and no environment: the light loops run for no light (B38).
         {.name = "no_light",      .build = buildNoLight, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
+        {.name = "shared_view",   .build = buildNoLight, .threshold = 1, .fraction = 0.0, .sameAs = "no_light", .passes = buildSharedViewPasses},
         // A camera's clip planes, with MSAA, TAA, points by triangles, mesh shaders and a debug view.
         {.name = "clip",          .build = buildClip,          .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "clip_msaa4",    .build = buildClip,          .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0078}, // on WebGPU points by triangles, as points_msaa4
