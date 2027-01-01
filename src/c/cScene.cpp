@@ -79,6 +79,37 @@ namespace
                 .brighten_seconds = settings.brightenSeconds,
                 .darken_seconds = settings.darkenSeconds};
     }
+
+    rasm_sky toC(const SkyDesc &desc)
+    {
+        return {.size = sizeof(rasm_sky),
+                .sun_direction = {desc.sunDirection.x, desc.sunDirection.y, desc.sunDirection.z},
+                .sun_intensity = desc.sunIntensity,
+                .altitude = desc.altitude,
+                .haze = desc.haze,
+                .ground_color = {desc.groundColor.x, desc.groundColor.y, desc.groundColor.z},
+                .sun_disk = desc.sunDisk ? RASM_TRUE : RASM_FALSE};
+    }
+
+    SkyDesc toCpp(const rasm_sky &sky)
+    {
+        return {.sunDirection = {sky.sun_direction.x, sky.sun_direction.y, sky.sun_direction.z},
+                .sunIntensity = sky.sun_intensity,
+                .altitude = sky.altitude,
+                .haze = sky.haze,
+                .groundColor = {sky.ground_color.x, sky.ground_color.y, sky.ground_color.z},
+                .sunDisk = sky.sun_disk != 0};
+    }
+
+    // False with an error for a null pointer or a size this version does not know.
+    bool readSky(const rasm_sky *sky, SkyDesc &desc, const char *function)
+    {
+        rasm_sky values = toC(SkyDesc{});
+        if (!c::checkPointer(sky, function, "sky") || !c::readSized(sky, sizeof(rasm_sky), &values, sizeof(values), function, "sky"))
+            return false;
+        desc = toCpp(values);
+        return true;
+    }
 }
 
 rasm_result RASM_CALL rasm_grid_init(rasm_grid *grid, uint32_t size)
@@ -817,4 +848,64 @@ try
     return r != nullptr && r->isLoaded(c::toCpp(environment)) ? RASM_TRUE : RASM_FALSE;
 }
 RASM_C_CATCH(RASM_FALSE)
+
+rasm_result RASM_CALL rasm_sky_init(rasm_sky *sky, uint32_t size)
+try
+{
+    const rasm_sky defaults = toC(SkyDesc{});
+    return c::initSized(sky, size, sizeof(rasm_sky), &defaults, sizeof(defaults), __func__, "sky");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_create_sky(rasm_renderer *renderer, const rasm_sky *sky, rasm_environment *environment)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    SkyDesc desc;
+    if (r == nullptr || !readSky(sky, desc, __func__) || !c::checkPointer(environment, __func__, "environment"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    *environment = c::toC(r->createSky(desc));
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_update_sky(rasm_renderer *renderer, rasm_environment environment, const rasm_sky *sky)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    SkyDesc desc;
+    if (r == nullptr || !c::checkHandle(environment.id, __func__, "environment") || !readSky(sky, desc, __func__))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->updateSky(c::toCpp(environment), desc);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_sky(rasm_renderer *renderer, rasm_environment environment, rasm_sky *sky)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(environment.id, __func__, "environment"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    SkyDesc desc;
+    if (!r->getSky(c::toCpp(environment), desc))
+        return RASM_ERROR_FAILED;
+    const rasm_sky values = toC(desc);
+    return c::writeSized(sky, sizeof(rasm_sky), &values, sizeof(values), __func__, "sky") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_sun_color(const rasm_sky *sky, rasm_vec3 *color)
+try
+{
+    SkyDesc desc;
+    if (!readSky(sky, desc, __func__) || !c::checkPointer(color, __func__, "color"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const glm::vec3 found = getSunColor(desc);
+    *color = {found.x, found.y, found.z};
+    return RASM_OK;
+}
+RASM_C_CATCH_RESULT
 // NOLINTEND(readability-identifier-naming)

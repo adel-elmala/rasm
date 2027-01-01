@@ -183,6 +183,11 @@ namespace rasm
         addCompute(requests, "environmentDownsample", environment, "downsampleMain");
         addCompute(requests, "environmentSpecular", environment, "specularMain");
         addCompute(requests, "environmentIrradiance", environment, "irradianceMain");
+        const std::string sky = readShaderFile(config, "passes/skyAtmosphere.slang");
+        addCompute(requests, "skyTransmittance", sky, "transmittanceMain");
+        addCompute(requests, "skyScattering", sky, "scatteringMain");
+        addCompute(requests, "skyView", sky, "skyViewMain");
+        addCompute(requests, "skyCube", sky, "skyCubeMain");
         const std::string sort = readShaderFile(config, "passes/sort.slang");
         for (const char *entryPoint : {"sortKeysMain", "sortMergeMain", "sortLocalMergeMain", "sortWriteMain"})
             addCompute(requests, "blendSort", sort, entryPoint);

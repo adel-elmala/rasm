@@ -139,6 +139,8 @@ namespace
         // What a test edits after its first frames: this material becomes these values.
         rasm::MaterialHandle edited;
         rasm::Material edit;
+        rasm::EnvironmentHandle sky; // or this sky becomes skyLater, as the time of day changes
+        rasm::SkyDesc skyLater;
         bool growPool = false; // a big mesh is made after the first frames: the geometry pool's buffers grow under the scene
         rasm::ParticleEmitterHandle trail;
         glm::dvec3 trailStart = glm::dvec3(0.0);
@@ -348,6 +350,33 @@ namespace
         content.eye = glm::vec3(0.0f, 1.4f, 3.6f);
         content.center = glm::vec3(0.0f, 1.0f, 0.0f);
         return helmet.isValid() && addSunsetLight(engine, assets, content, 1.0f, glm::vec3(0.6f, -1.0f, -0.35f), 3.0f);
+    }
+
+    // An evening sky behind the helmet, which lights it with the sun's color at this hour.
+    bool addEvening(rasm::Engine &engine, const Assets &assets, Content &content, const rasm::SkyDesc &first)
+    {
+        const rasm::SkyDesc evening{.sunDirection = glm::vec3(-0.35f, 0.11f, -1.0f), .haze = 2.0f};
+        const rasm::MeshHandle helmet = engine.loadGLTF("models/gltf/DamagedHelmet/DamagedHelmet.gltf");
+        addGround(engine, assets, content, 30.0f, glm::vec3(0.5f));
+        addModel(engine, content, "helmet", helmet, rasm::Transform{glm::vec3(0.5f, 1.0f, 0.0f), glm::angleAxis(glm::radians(-25.0f), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(1.0f)});
+        content.eye = glm::vec3(0.0f, 1.0f, 4.6f);
+        content.center = glm::vec3(0.0f, 1.3f, 0.0f);
+        content.sky = engine.createSky(first);
+        content.skyLater = evening;
+        engine.setSceneEnvironment(content.scene, {.environment = content.sky});
+        content.sun = addLight(engine, content, engine.createLight(rasm::LightType::DIRECTIONAL, rasm::getSunColor(evening), glm::vec3(0.0f), -glm::normalize(evening.sunDirection), evening.sunIntensity, 0.0f));
+        return helmet.isValid() && content.sky.isValid() && content.sun.isValid();
+    }
+
+    bool buildSky(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        return addEvening(engine, assets, content, {.sunDirection = glm::vec3(-0.35f, 0.11f, -1.0f), .haze = 2.0f});
+    }
+
+    // The same evening, after a noon that was baked and drawn.
+    bool buildSkyLater(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        return addEvening(engine, assets, content, {.sunDirection = glm::vec3(0.1f, 1.0f, 0.0f)});
     }
 
     // The helmet again. The mesh that nothing draws is made after the first frames, and the pool's buffers move to larger
@@ -2343,10 +2372,19 @@ namespace
         {.name = "occlusion",     .build = buildSponza,        .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
          .metalFraction = 0.031},
         {.name = "occlusion_ortho", .build = buildHelmetOrtho, .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.014},
+<<<<<<< HEAD
         // The arcade is dark: its exposure goes up, by what its tiles measure. The brighter image shows more of sponza's
         // filtering differences: 2.64 % of the pixels past 16 levels on WARP, 3.3 % on an Apple M4.
         {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0274, .webgpuThreshold = 16, .webgpuFraction = 0.034, .metalThreshold = 16,
          .metalFraction = 0.034},
+        {.name = "sky",           .build = buildSky,           .frames = 8},
+=======
+        // The arcade is dark: its exposure goes up, by what its tiles measure.
+        {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
+         .metalFraction = 0.031},
+        {.name = "sky",           .build = buildSky,           .frames = 8, .d3d12Threshold = 16, .d3d12Fraction = 0.0035, .webgpuThreshold = 16, .webgpuFraction = 0.0035},
+>>>>>>> edda53d6 (test: the golden of the sky test)
+        {.name = "sky_later",     .build = buildSkyLater,      .frames = 8, .threshold = 0, .fraction = 0.0, .sameAs = "sky"},
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
@@ -2980,6 +3018,8 @@ namespace
         {
             if (i == 2 && content->edited.isValid())
                 engine.updateMaterial(content->edited, content->edit);
+            if (i == 2 && content->sky.isValid())
+                engine.updateSky(content->sky, content->skyLater);
             if (i == 2 && content->growPool)
             {
                 constexpr uint32_t SIDE = 500;

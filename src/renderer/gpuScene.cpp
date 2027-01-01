@@ -3138,15 +3138,18 @@ namespace rasm
             return;
         const SceneView &view = gpuScene->views[viewIndex];
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
-        const std::vector<TextureHandle> &textures = gpuScene->drawLists[view.scene.index].passTextures;
-        ctx.addPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
+        // The environment's first: a pass that names more textures than it has slots goes without the last ones.
         const EnvironmentHandle environment = registry.scenes[view.scene.index].environment.environment;
         if (environment.isValid() && environment.index < environments->environments.size())
         {
             const Environment &source = environments->environments[environment.index];
             const TextureHandle environmentTextures[4] = {environments->brdfLut, source.specular, source.irradiance, source.cube};
             ctx.addPassTextures(commandBuffer, environmentTextures, 4);
+            if (source.isSky)
+                ctx.addPassTextures(commandBuffer, &source.sky.tables[SKY_VIEW_TABLE], 1);
         }
+        const std::vector<TextureHandle> &textures = gpuScene->drawLists[view.scene.index].passTextures;
+        ctx.addPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
         // A view with decals samples each decal's maps by the decal's index, as the GPU's clusters find them.
         if (view.decals)
         {

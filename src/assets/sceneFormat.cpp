@@ -290,6 +290,20 @@ namespace rasm
             putVec3Key(out, first, "scale", transform.scale);
         }
 
+        void putAtmosphere(std::string &out, bool &first, const SkyDesc &sky)
+        {
+            putKey(out, first, "atmosphere");
+            bool firstField = true;
+            out += '{';
+            putVec3Key(out, firstField, "sunDirection", sky.sunDirection);
+            putFloatKey(out, firstField, "sunIntensity", sky.sunIntensity);
+            putFloatKey(out, firstField, "altitude", sky.altitude);
+            putFloatKey(out, firstField, "haze", sky.haze);
+            putVec3Key(out, firstField, "groundColor", sky.groundColor);
+            putBoolKey(out, firstField, "sunDisk", sky.sunDisk);
+            out += '}';
+        }
+
         void putEnvironment(std::string &out, const SceneFileData &data)
         {
             const SceneEnvironment &environment = data.environment;
@@ -297,6 +311,8 @@ namespace rasm
             out += '{';
             if (!data.environmentPath.empty())
                 putStringKey(out, first, "path", data.environmentPath);
+            if (data.atmosphere.has_value())
+                putAtmosphere(out, first, *data.atmosphere);
             putFloatKey(out, first, "intensity", environment.intensity);
             putFloatKey(out, first, "rotation", environment.rotation);
             putBoolKey(out, first, "sky", environment.sky);
@@ -1108,6 +1124,31 @@ namespace rasm
             const Json *path = find(object, "path");
             if (path != nullptr && !readPath(*path, reader, "path", data.environmentPath))
                 return false;
+            const Json *atmosphere = nullptr;
+            if (!readObject(object, reader, "atmosphere", atmosphere))
+                return false;
+            if (atmosphere != nullptr)
+            {
+                if (path != nullptr)
+                    return fail(reader, "atmosphere", "an environment has a path or an atmosphere, not both");
+                SkyDesc &sky = data.atmosphere.emplace();
+                reader.section = "environment.atmosphere";
+                if (!readOptional(*atmosphere, reader, "sunDirection", sky.sunDirection) || !readOptional(*atmosphere, reader, "sunIntensity", sky.sunIntensity) ||
+                    !readOptional(*atmosphere, reader, "altitude", sky.altitude) || !readOptional(*atmosphere, reader, "haze", sky.haze) ||
+                    !readOptional(*atmosphere, reader, "groundColor", sky.groundColor) || !readOptional(*atmosphere, reader, "sunDisk", sky.sunDisk))
+                    return false;
+                if (!(glm::length(sky.sunDirection) > 0.0f))
+                    return fail(reader, "sunDirection", "must not be 0");
+                if (!(sky.sunIntensity >= 0.0f))
+                    return fail(reader, "sunIntensity", "must be 0 or more");
+                if (!(sky.altitude >= 0.0f))
+                    return fail(reader, "altitude", "must be 0 or more");
+                if (!(sky.haze >= 0.0f))
+                    return fail(reader, "haze", "must be 0 or more");
+                if (!glm::all(glm::greaterThanEqual(sky.groundColor, glm::vec3(0.0f))) || !glm::all(glm::lessThanEqual(sky.groundColor, glm::vec3(1.0f))))
+                    return fail(reader, "groundColor", "must be from 0 to 1");
+                reader.section = "environment";
+            }
             SceneEnvironment &environment = data.environment;
             if (!readOptional(object, reader, "intensity", environment.intensity) || !readOptional(object, reader, "rotation", environment.rotation) ||
                 !readOptional(object, reader, "sky", environment.sky) || !readOptional(object, reader, "orientation", environment.orientation))

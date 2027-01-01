@@ -13,6 +13,7 @@
 #include "rasm/light.h"
 #include "rasm/render/resource.h"
 #include "rasm/scene.h"
+#include "rasm/sky.h"
 #include "rasm/input.h"
 #include "rasm/types.h"
 #include "rasm/terrain.h"
@@ -1608,4 +1609,24 @@ TEST_CASE("the renderer config checks the present mode")
     rasm_renderer *renderer = nullptr;
     CHECK(rasm_renderer_create(RASM_C_API_VERSION, &config, &renderer) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(contains(rasm_get_last_error(), "present_mode"));
+}
+
+TEST_CASE("C API: a sky's defaults are the C++ ones, and its sun's color needs no renderer")
+{
+    rasm_sky sky{};
+    REQUIRE(rasm_sky_init(&sky, sizeof(sky)) == RASM_OK);
+    const rasm::SkyDesc defaults;
+    CHECK(sky.sun_intensity == defaults.sunIntensity);
+    CHECK(sky.haze == defaults.haze);
+    CHECK(sky.sun_disk == RASM_TRUE);
+    rasm_vec3 color{};
+    REQUIRE(rasm_get_sun_color(&sky, &color) == RASM_OK);
+    CHECK(color.x > color.z);
+    CHECK(color.z > 0.5f);
+    CHECK(rasm_get_sun_color(nullptr, &color) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_get_sun_color(&sky, nullptr) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_environment environment{};
+    CHECK(rasm_create_sky(nullptr, &sky, &environment) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_update_sky(nullptr, environment, &sky) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_get_sky(nullptr, environment, &sky) == RASM_ERROR_INVALID_ARGUMENT);
 }

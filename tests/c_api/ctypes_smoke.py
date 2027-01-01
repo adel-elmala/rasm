@@ -221,6 +221,10 @@ class AutoExposure(Structure):
     _fields_ = [("size", c_uint32), ("enabled", c_uint32), ("minimum", c_float), ("maximum", c_float), ("brighten_seconds", c_float), ("darken_seconds", c_float)]
 
 
+class Sky(Structure):
+    _fields_ = [("size", c_uint32), ("sun_direction", Vec3), ("sun_intensity", c_float), ("altitude", c_float), ("haze", c_float), ("ground_color", Vec3), ("sun_disk", c_uint32)]
+
+
 class AmbientOcclusion(Structure):
     _fields_ = [("size", c_uint32), ("radius", c_float), ("strength", c_float)]
 
@@ -472,6 +476,12 @@ def declare(lib):
         "rasm_get_camera_auto_exposure": (c_int32, [c_void_p, Handle, POINTER(AutoExposure)]),
         "rasm_get_camera_shown_exposure": (c_float, [c_void_p, Handle]),
         "rasm_get_camera_exposure": (c_float, [c_void_p, Handle]),
+        "rasm_sky_init": (c_int32, [POINTER(Sky), c_uint32]),
+        "rasm_create_sky": (c_int32, [c_void_p, POINTER(Sky), POINTER(Handle)]),
+        "rasm_update_sky": (c_int32, [c_void_p, Handle, POINTER(Sky)]),
+        "rasm_get_sky": (c_int32, [c_void_p, Handle, POINTER(Sky)]),
+        "rasm_get_sun_color": (c_int32, [POINTER(Sky), POINTER(Vec3)]),
+        "rasm_destroy_environment": (c_int32, [c_void_p, Handle]),
         "rasm_ambient_occlusion_init": (c_int32, [POINTER(AmbientOcclusion), c_uint32]),
         "rasm_set_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
         "rasm_get_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
@@ -1137,6 +1147,20 @@ def main():
         check(lib.rasm_take_root_motion(renderer, entity, byref(motion)) == OK and (motion.x, motion.y, motion.z) == (0.0, 0.0, 0.0), "a quad has no root motion", lib)
         turn = (c_float * 4)()
         check(lib.rasm_take_root_motion_with_turn(renderer, entity, byref(motion), byref(turn)) == OK and tuple(turn) == (0.0, 0.0, 0.0, 1.0), "a quad has no root turn", lib)
+        sky = Sky()
+        check(lib.rasm_sky_init(byref(sky), ctypes.sizeof(sky)) == OK and sky.sun_intensity == 3.0 and sky.sun_disk == 1, "rasm_sky_init", lib)
+        atmosphere = Handle()
+        check(lib.rasm_create_sky(renderer, byref(sky), byref(atmosphere)) == OK and atmosphere.id != 0, "rasm_create_sky", lib)
+        sky.sun_direction = Vec3(1.0, 0.05, 0.0)
+        check(lib.rasm_update_sky(renderer, atmosphere, byref(sky)) == OK, "rasm_update_sky", lib)
+        daylight = Vec3()
+        check(lib.rasm_get_sun_color(byref(sky), byref(daylight)) == OK and daylight.x > 4.0 * daylight.z > 0.0, "a low sun is red", lib)
+        sky.haze = -1.0
+        before = len(errors)
+        check(lib.rasm_update_sky(renderer, atmosphere, byref(sky)) != OK, "a negative haze is refused", lib)
+        del errors[before:]
+        check(lib.rasm_get_sky(renderer, atmosphere, byref(sky)) == OK and sky.haze == 1.0, "rasm_get_sky", lib)
+        check(lib.rasm_destroy_environment(renderer, atmosphere) == OK, "rasm_destroy_environment", lib)
         check(lib.rasm_detach_entity(renderer, entity) == OK, "detaching an entity that is not attached", lib)
         expected = len(errors)
         check(lib.rasm_play_animation(renderer, entity, byref(play)) == ERROR_FAILED, "a quad has no clip to play", lib)

@@ -432,7 +432,7 @@ namespace rasm
             const auto found = layouts.find(pcName);
             const StructLayout *pushConstants = found != layouts.end() ? &found->second : nullptr;
 
-            // The tone-map pass, the MSAA resolve, TAA, the bloom passes, the environment bake, the UI pass and the Inspect
+            // The tone-map pass, the MSAA resolve, TAA, the bloom passes, the environment's and the sky's bake, the UI pass and the Inspect
             // pass have their own push constants.
             if (pcName == "ToneMapPushConstants")
             {
@@ -532,6 +532,23 @@ namespace rasm
                                        {"target", offsetof(gfx::EnvironmentPushConstants, target)},
                                        {"roughness", offsetof(gfx::EnvironmentPushConstants, roughness)},
                                        {"size", offsetof(gfx::EnvironmentPushConstants, size)}});
+            }
+            if (pcName == "SkyPushConstants")
+            {
+                const bool valid = validateStruct(pushConstants, "SkyPushConstants", sizeof(gfx::SkyPushConstants),
+                                                  {{"params", offsetof(gfx::SkyPushConstants, params)},
+                                                   {"target", offsetof(gfx::SkyPushConstants, target)},
+                                                   {"size", offsetof(gfx::SkyPushConstants, size)}});
+                return validateStruct(fieldStruct(layouts, pushConstants, "params"), "SkyParams", sizeof(gfx::SkyParams),
+                                      {{"sunDirection", offsetof(gfx::SkyParams, sunDirection)},
+                                       {"sunIntensity", offsetof(gfx::SkyParams, sunIntensity)},
+                                       {"groundColor", offsetof(gfx::SkyParams, groundColor)},
+                                       {"height", offsetof(gfx::SkyParams, height)},
+                                       {"haze", offsetof(gfx::SkyParams, haze)},
+                                       {"transmittance", offsetof(gfx::SkyParams, transmittance)},
+                                       {"scattering", offsetof(gfx::SkyParams, scattering)},
+                                       {"skyView", offsetof(gfx::SkyParams, skyView)}}) &&
+                       valid;
             }
 
             if (pcName == "AnimatePushConstants")
@@ -685,7 +702,12 @@ namespace rasm
                                      {"occlusionStrength", offsetof(gfx::SceneData, occlusionStrength)},
                                      {"occlusionPixelsPerUnit", offsetof(gfx::SceneData, occlusionPixelsPerUnit)},
                                      {"occlusionDepthTexture", offsetof(gfx::SceneData, occlusionDepthTexture)},
-                                     {"occlusionPadding", offsetof(gfx::SceneData, occlusionPadding)}});
+                                     {"skyView", offsetof(gfx::SceneData, skyView)},
+                                     {"skyHorizonAngle", offsetof(gfx::SceneData, skyHorizonAngle)},
+                                     {"skyPadding", offsetof(gfx::SceneData, skyPadding)},
+                                     {"sunDirection", offsetof(gfx::SceneData, sunDirection)},
+                                     {"sunDiskColor", offsetof(gfx::SceneData, sunDiskColor)},
+                                     {"skyPadding2", offsetof(gfx::SceneData, skyPadding2)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
                                     {{"centerHigh", offsetof(gfx::Decal, centerHigh)},

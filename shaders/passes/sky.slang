@@ -1,9 +1,10 @@
 // clang-format off
 // The sky: one triangle over the whole target at the far plane (depth 0 in reversed-Z), drawn after the scene in the
 // view's last draw pass. The depth test (GREATER_OR_EQUAL) passes only where nothing was drawn, and there it shows the
-// environment's cube in the pixel's view direction.
+// environment's cube in the pixel's view direction, or an atmosphere's table of the sky and the sun's disk.
 
 #include "core.slang"
+#include "atmosphere.slang"
 #include "environment.slang"
 
 struct VSOutput
@@ -32,6 +33,20 @@ struct FragmentOutput
 };
 #endif
 
+// The sky in a direction, in the environment's frame.
+float3 getSkyColor(float3 direction)
+{
+    if (!hasTexture((*pc.scene).skyView))
+        return getCubeTexture((*pc.scene).environmentSky).SampleLevel(direction, 0.0).rgb;
+    float3 sun      = (*pc.scene).sunDirection;
+    float horizon   = (*pc.scene).skyHorizonAngle;
+    float3 color    = getTexture((*pc.scene).skyView).SampleLevel(getSkyViewUV(direction, sun, horizon), 0.0).rgb;
+    // The disk, with an edge a pixel wide. Its angle from the chord: an acos near 1 has no precision left.
+    float angle     = 2.0 * asin(min(0.5 * length(direction - sun), 1.0));
+    float disk      = saturate((SUN_RADIUS - angle) / max(pixelChange(angle), 1e-6) + 0.5);
+    return direction.y > cos(horizon) ? color + (*pc.scene).sunDiskColor * disk : color;
+}
+
 [shader("fragment")]
 #if defined(RASM_MOTION_VECTORS)
 FragmentOutput fragMain(VSOutput input)
@@ -52,8 +67,9 @@ float4 fragMain(VSOutput input) : SV_TARGET
         viewRay         = float3(ndc.x / projection[0][0], ndc.y / projection[1][1], -1.0);
     // The view matrix's 3x3 is a rotation, so its transpose turns view space back into world space.
     float3 direction    = normalize(mul(transpose((float3x3)(*pc.scene).view), viewRay));
-    float3 color        = getCubeTexture((*pc.scene).environmentSky).SampleLevel(toEnvironment(direction, (*pc.scene).environmentRotation, (*pc.scene).environmentOrientation), 0.0).rgb;
-    float4 sky          = float4(color * (*pc.scene).environmentIntensity, 1.0);
+    float3 color        = getSkyColor(toEnvironment(direction, (*pc.scene).environmentRotation, (*pc.scene).environmentOrientation));
+    // The sun's disk may be brighter than the target's half floats hold.
+    float4 sky          = float4(min(color * (*pc.scene).environmentIntensity, 65504.0), 1.0);
 #if defined(RASM_MOTION_VECTORS)
     // A direction has w = 0, so the camera's move drops out and only its turn moves the sky. An orthographic camera
     // shows one direction at every pixel, so its sky has no motion.

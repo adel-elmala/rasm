@@ -8,10 +8,12 @@
 #include "rasm/light.h"
 #include "rasm/particles.h"
 #include "rasm/scene.h"
+#include "rasm/sky.h"
 #include "rasm/transform.h"
 #include "renderer/animationPlayback.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -100,6 +102,7 @@ namespace rasm
     {
         double                          animationTime   = 0.0;
         std::string                     environmentPath;
+        std::optional<SkyDesc>          atmosphere;                     // the environment is a sky, and has no path
         SceneEnvironment                environment     = {};
         std::vector<std::string>        meshes;
         std::vector<SceneFileTexture>   textures;

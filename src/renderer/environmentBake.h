@@ -3,6 +3,7 @@
 
 #include "rasm/handle.h"
 #include "rasm/scene.h"
+#include "rasm/sky.h"
 #include "rasm/types.h"
 
 #include <cstdint>
@@ -24,6 +25,9 @@ namespace rasm
     constexpr uint32_t          SPECULAR_MIPS               = 6;        // roughness 0, 0.2, ... 1
     constexpr uint32_t          IRRADIANCE_CUBE_SIZE        = 32;
     constexpr uint32_t          BRDF_LUT_SIZE               = 128;
+    // A sky's cube only lights and is reflected (the background is drawn from its table), so half the usual size is enough.
+    constexpr uint32_t          SKY_CUBE_SIZE               = 256;
+    constexpr uint32_t          SKY_SPECULAR_CUBE_SIZE      = 128;
 
     constexpr uint32_t          getMipCount(uint32_t size)
     {
@@ -42,11 +46,15 @@ namespace rasm
     }
 
     // Storage slots of one frame's bake, below RESERVED_STORAGE_IMAGES: the LUT, then the environment cube's mips, the specular
-    // cube's, the irradiance.
+    // cube's, the irradiance. A sky's three tables come last.
     constexpr uint32_t          BRDF_LUT_STORAGE_SLOT       = 0;
     constexpr uint32_t          ENVIRONMENT_STORAGE_SLOT    = 1;
     static_assert(ENVIRONMENT_STORAGE_SLOT + getMipCount(ENVIRONMENT_MAX_CUBE_SIZE) + SPECULAR_MIPS + 1 <= RESERVED_STORAGE_IMAGES,
                   "a bake needs a storage slot for each mip it writes");
+    constexpr uint32_t          SKY_TABLES                  = 3;        // transmittance, scattering, sky view
+    constexpr uint32_t          SKY_VIEW_TABLE              = 2;
+    constexpr uint32_t          SKY_STORAGE_SLOT            = RESERVED_STORAGE_IMAGES - SKY_TABLES;
+    static_assert(ENVIRONMENT_STORAGE_SLOT + getMipCount(SKY_CUBE_SIZE) + SPECULAR_MIPS + 1 <= SKY_STORAGE_SLOT, "a sky's tables need storage slots of their own");
 
     enum class BakeState
     {
@@ -57,9 +65,22 @@ namespace rasm
         FAILED,
     };
 
+    // What an environment that is a sky (Renderer::createSky) is made from, and the tables its bake makes.
+    struct SkyBake
+    {
+        SkyDesc                 desc;
+        SkyDesc                 baked;                      // what the tables show: desc, but in the frames until its bake
+        bool                    changed                     = false;    // desc is not baked yet
+        BufferHandle            params;                     // gfx::SkyParams, written when a bake is recorded, and only once the last one is done
+        TextureHandle           tables[SKY_TABLES]          = {};
+        uint32_t                slots[SKY_TABLES]           = {INVALID_TEXTURE_INDEX, INVALID_TEXTURE_INDEX, INVALID_TEXTURE_INDEX};
+    };
+
     struct Environment
     {
         std::string             path;
+        bool                    isSky                       = false;
+        SkyBake                 sky;
         BakeState               state                       = BakeState::LOADING;
         TextureHandle           source;                     // the decoded image, destroyed once the bake has run
         TextureHandle           cube;                       // the sky, and what the filters read, with every mip
@@ -88,6 +109,8 @@ namespace rasm
         PipelineHandle              specularPipeline;
         PipelineHandle              irradiancePipeline;
         PipelineHandle              brdfPipeline;
+        PipelineHandle              skyTablePipelines[SKY_TABLES]   = {};
+        PipelineHandle              skyCubePipeline;
     };
 
     bool                            isBakeUsable(BakeState state);

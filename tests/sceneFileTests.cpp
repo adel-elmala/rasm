@@ -222,6 +222,21 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.environment.sky == false);
 }
 
+TEST_CASE("scene file: a sky round-trips as the environment's atmosphere, without a path")
+{
+    SceneFileData data = makeScene();
+    data.environmentPath.clear();
+    data.atmosphere = SkyDesc{.sunDirection = glm::vec3(0.1f, 0.3f, -0.7f), .sunIntensity = 4.5f, .altitude = 1200.0f, .haze = 2.5f, .groundColor = glm::vec3(0.1f, 0.2f, 0.3f), .sunDisk = false};
+    SceneFileData parsed;
+    std::string error;
+    std::string text;
+    REQUIRE(writeSceneFile(data, text, error));
+    REQUIRE(parseSceneFile(text, parsed, error));
+    REQUIRE(parsed.atmosphere.has_value());
+    CHECK(*parsed.atmosphere == *data.atmosphere);
+    CHECK(parsed.environmentPath.empty());
+}
+
 TEST_CASE("scene file: particle emitters round-trip by their desc, a MESH one with its triangles")
 {
     SceneFileData data = makeScene();
@@ -435,6 +450,11 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"clipPlanes": [{}, {}, {}, {}, {}, {}, {}, {}, {}]}]})", "cameras[0].clipPlanes"},
         {R"({"format": "rasm-scene", "version": 1, "lights": [{"type": "AREA"}]})", "lights[0].type"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"intensity": -1}})", "environment.intensity"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"path": "a.hdr", "atmosphere": {}}})", "environment.atmosphere"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"haze": "much"}}})", "environment.atmosphere.haze"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"haze": -1}}})", "environment.atmosphere.haze"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"sunDirection": [0, 0, 0]}}})", "environment.atmosphere.sunDirection"},
+        {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"groundColor": [0.3, 2, 0.3]}}})", "environment.atmosphere.groundColor"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"path": "../sky.hdr"}})", "environment.path"},
     };
     for (const Case &item : cases)

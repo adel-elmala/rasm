@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scenes and Meshes · RASM</title>
 <meta name="description" content="Scenes, entities, Transform, meshes (createMesh, loadMesh, loadGLTF, Vertex, SubMesh, MeshLod), animation and morph targets, lights, adding objects to scenes, saving and loading scene files, when changes reach the GPU, and the limits.">
-<meta name="rasm-sources" content="include/rasm/scene.h include/rasm/particles.h src/renderer/particles.cpp include/rasm/sceneFile.h src/assets/sceneFile.cpp src/assets/sceneFormat.cpp src/assets/sceneFormat.h examples/35_scene_file/main.cpp include/rasm/glyphs.h src/scene/glyphs.cpp include/rasm/terrain.h src/scene/terrain.cpp include/rasm/vector.h src/scene/vector.cpp include/rasm/text.h src/scene/text.cpp include/rasm/animation.h src/renderer/animation.cpp src/assets/morphImport.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp include/rasm/entity.h include/rasm/mesh.h include/rasm/light.h include/rasm/transform.h include/rasm/renderer.h include/rasm/types.h src/scene/scene.cpp src/scene/entity.cpp src/scene/light.cpp src/scene/transform.cpp src/assets/mesh.cpp src/assets/meshImport.cpp src/assets/meshImport.h src/assets/material.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/gpuTable.cpp src/renderer/geometryPool.cpp src/core/handle.cpp shaders/lib/pbr.slang shaders/lib/core.slang examples/00_hello_scene/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/05_city/main.cpp examples/14_morph_targets/main.cpp src/assets/meshData.h src/assets/cookedMesh.cpp src/assets/cookedAssets.cpp src/assets/meshLoad.cpp">
+<meta name="rasm-sources" content="include/rasm/scene.h include/rasm/sky.h include/rasm/particles.h src/renderer/particles.cpp include/rasm/sceneFile.h src/assets/sceneFile.cpp src/assets/sceneFormat.cpp src/assets/sceneFormat.h examples/35_scene_file/main.cpp include/rasm/glyphs.h src/scene/glyphs.cpp include/rasm/terrain.h src/scene/terrain.cpp include/rasm/vector.h src/scene/vector.cpp include/rasm/text.h src/scene/text.cpp include/rasm/animation.h src/renderer/animation.cpp src/assets/morphImport.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp include/rasm/entity.h include/rasm/mesh.h include/rasm/light.h include/rasm/transform.h include/rasm/renderer.h include/rasm/types.h src/scene/scene.cpp src/scene/entity.cpp src/scene/light.cpp src/scene/transform.cpp src/assets/mesh.cpp src/assets/meshImport.cpp src/assets/meshImport.h src/assets/material.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/gpuTable.cpp src/renderer/geometryPool.cpp src/core/handle.cpp shaders/lib/pbr.slang shaders/lib/core.slang examples/00_hello_scene/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/05_city/main.cpp examples/14_morph_targets/main.cpp src/assets/meshData.h src/assets/cookedMesh.cpp src/assets/cookedAssets.cpp src/assets/meshLoad.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -1898,7 +1898,7 @@ engine.updateLight(lamp, light);</code></pre>
 
 <h2 id="environments"><span class="n">15</span>Environments</h2>
 
-<p>An <b>environment</b> is an HDR photo of the light all around a scene. It lights every <code>PBR</code> material from all directions (soft light from the sky, reflections on shiny surfaces) and shows behind the scene as the sky. The guide <a href="../guides/image-based-lighting.html">Image-based lighting</a> explains how.</p>
+<p>An <b>environment</b> is the light all around a scene: an HDR photo that is loaded, or a sky that is computed from the sun's direction (<a href="#createSky"><code>createSky</code></a>). It lights every <code>PBR</code> material from all directions (soft light from the sky, reflections on shiny surfaces) and shows behind the scene as the sky. The guides <a href="../guides/image-based-lighting.html">Image-based lighting</a> and <a href="../guides/sky-atmosphere.html">A sky from physics</a> explain how.</p>
 
 <pre><code>const rasm::EnvironmentHandle sunset = engine.loadEnvironment("environments/venice_sunset_2k.hdr");
 engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sunset, .intensity = 1.0f, .rotation = 1.15f});
@@ -1911,7 +1911,60 @@ engine.setSceneEnvironment(scene, {});</code></pre>
   <div class="body">
     <p>Loads an equirectangular (2:1 panorama) Radiance <samp>.hdr</samp> image, in the background like <a href="#loadMesh"><code>loadMesh</code></a>. An <a href="engine.html#AssetLoader"><code>AssetLoader</code></a> call; an <code>Engine</code> has it too, for its own loader. A relative path starts from <code>AssetLoaderConfig::assetRoot</code>. The header is read at once; a missing file, another extension or an image that is not HDR logs an error and returns an invalid handle. A worker decodes the pixels. The next <a href="engine.html#beginFrame"><code>beginFrame</code></a> after that creates the textures, and the frame after (or the same one) prepares the light on the GPU, before any pass: about 1 ms for a 2048 × 1024 image. Until then a scene that uses it looks as if it had none.</p>
     <p>With <code>AssetLoaderConfig::cookedRoot</code>, a <samp>.hdr</samp> that the package holds loads its cooked <samp>.ktx2</samp> instead (<a href="engine.html#rasm-cook"><samp>rasm-cook --environment</samp></a>): the same half floats, read faster, so the lighting is the same. One it lacks loads the source with a warning, or fails under <code>cookedOnly</code>.</p>
-    <p>Each call loads the file again (no cache). <a href="#destroyEnvironment"><code>destroyEnvironment</code></a> frees one you no longer need, for example to change the sky with the time of day.</p>
+    <p>Each call loads the file again (no cache). <a href="#destroyEnvironment"><code>destroyEnvironment</code></a> frees one you no longer need. For a sky that changes with the time of day, see <a href="#createSky"><code>createSky</code></a>.</p>
+  </div>
+</div>
+
+<div class="api" id="createSky">
+  <pre class="sig">EnvironmentHandle createSky(const SkyDesc& desc);</pre>
+  <div class="body">
+    <p>Makes an environment of the sky itself, with no file: <a href="#SkyDesc"><code>SkyDesc</code></a> says where the sun is and what is in the air. Everything that takes a loaded environment takes it, and a <a href="#scene-files">scene file</a> keeps it. The GPU prepares it in the next frame. A direction of length 0, a negative value, one that is not finite, or a ground color above 1 logs an error and returns an invalid handle.</p>
+<pre><code>rasm::SkyDesc sky{.sunDirection = glm::vec3(0.3f, 0.4f, -0.8f)};
+const rasm::EnvironmentHandle environment = engine.createSky(sky);
+engine.setSceneEnvironment(scene, {.environment = environment});</code></pre>
+    <p>The sky is not the sun's light: add a directional light with <a href="#getSunColor"><code>getSunColor</code></a> for its shadows. The guide <a href="../guides/sky-atmosphere.html">A sky from physics</a> has the whole picture, and <code>examples/41_sky</code> a day in a valley.</p>
+  </div>
+</div>
+
+<div class="api" id="updateSky">
+  <pre class="sig">bool updateSky(EnvironmentHandle sky, const SkyDesc& desc);</pre>
+  <div class="body">
+    <p>Moves the sun or changes the air. Call it every frame if you like: the same desc again does nothing, and a new one is prepared at most every second frame (0.63 ms of GPU time on an M4 Pro). Until then the scene keeps the sky it had. Returns false with an error, and changes nothing, for an environment that <code>createSky</code> did not make and for a desc it would refuse.</p>
+  </div>
+</div>
+
+<div class="api" id="getSky">
+  <pre class="sig">bool getSky(EnvironmentHandle sky, SkyDesc& desc) const;</pre>
+  <div class="body"><p>The desc of <code>createSky</code> or of the last <code>updateSky</code>. False, with <code>desc</code> untouched, for an environment that is not a sky.</p></div>
+</div>
+
+<div class="api" id="SkyDesc">
+  <pre class="sig">struct SkyDesc
+{
+    glm::vec3                       sunDirection    = glm::vec3(0.5f, 0.5f, -0.7f);
+    float                           sunIntensity    = 3.0f;
+    float                           altitude        = 0.0f;
+    float                           haze            = 1.0f;
+    glm::vec3                       groundColor     = glm::vec3(0.3f);
+    bool                            sunDisk         = true;
+};</pre>
+  <div class="body">
+    <p>In <code>rasm/sky.h</code>.</p>
+    <dl>
+      <dt>sunDirection</dt><dd>From the ground <b>to</b> the sun, any length, +Y up. A light shines the other way, so its direction is the negative of this one. Below the horizon it is dusk, and then night.</dd>
+      <dt>sunIntensity</dt><dd>The sun's light before the air takes its part, as <code>Light::intensity</code>. The whole sky scales with it.</dd>
+      <dt>altitude</dt><dd>Meters above the ground, where the sky is seen from. At 10 000 the sky is dark blue, and the horizon is below the eye.</dd>
+      <dt>haze</dt><dd>Dust and water in the air: 0 none, 1 a clear day, 10 a hazy one with a white glow around the sun.</dd>
+      <dt>groundColor</dt><dd>Linear. What is under the horizon, and how much light it sends back up.</dd>
+      <dt>sunDisk</dt><dd>Show the sun itself. It is only in the background, never in the light or in reflections.</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="api" id="getSunColor">
+  <pre class="sig">glm::vec3 getSunColor(const SkyDesc& desc);</pre>
+  <div class="body">
+    <p>The color of the sunlight that reaches <code>altitude</code>: near white at noon, red at the horizon, black once the sun has set. For a directional light of intensity <code>sunIntensity</code> along <code>-sunDirection</code>. It runs on the CPU and needs no renderer (<code>rasm/sky.h</code>).</p>
   </div>
 </div>
 
@@ -1930,7 +1983,7 @@ engine.setSceneEnvironment(scene, {});</code></pre>
 <div class="api" id="setSceneEnvironment">
   <pre class="sig">void setSceneEnvironment(SceneHandle scene, const SceneEnvironment& environment);</pre>
   <div class="body">
-    <p>Gives the scene an environment, or takes it away with an invalid handle (<code>SceneEnvironment{}</code>). The scene's views read it every frame, so a change shows in the next frame and needs no new render graph. An invalid scene, a handle <code>loadEnvironment</code> did not return, a negative or non-finite intensity, a non-finite rotation, or an orientation that is not finite logs an error and changes nothing; a zero orientation is the identity. Several scenes can share one environment.</p>
+    <p>Gives the scene an environment, or takes it away with an invalid handle (<code>SceneEnvironment{}</code>). The scene's views read it every frame, so a change shows in the next frame and needs no new render graph. An invalid scene, a handle neither <code>loadEnvironment</code> nor <code>createSky</code> returned, a negative or non-finite intensity, a non-finite rotation, or an orientation that is not finite logs an error and changes nothing; a zero orientation is the identity. Several scenes can share one environment.</p>
   </div>
 </div>
 
@@ -1945,7 +1998,7 @@ engine.setSceneEnvironment(scene, {});</code></pre>
 };</pre>
   <div class="body">
     <dl>
-      <dt>environment</dt><dd>From <code>loadEnvironment</code>. Invalid: no environment, the small fixed ambient and the render target's clear color.</dd>
+      <dt>environment</dt><dd>From <code>loadEnvironment</code> or <code>createSky</code>. Invalid: no environment, the small fixed ambient and the render target's clear color.</dd>
       <dt>intensity</dt><dd>Multiplies its light and its sky. 0 turns its light off and keeps a black sky.</dd>
       <dt>rotation</dt><dd>Radians around +Y, counter-clockwise seen from above. Turn the photo so its sun lines up with a directional light (<code>examples/08_ibl</code> does). Costs nothing: the light is not prepared again.</dd>
       <dt>sky</dt><dd>Draw the environment behind the scene, where nothing else was drawn. false keeps the clear color but still lights the scene.</dd>
@@ -1985,7 +2038,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
   <tr><th>Key</th><th>What it holds</th></tr>
   <tr><td><samp>format</samp>, <samp>version</samp></td><td><samp>"rasm-scene"</samp> and <code>SCENE_FILE_VERSION</code>; anything else is refused</td></tr>
   <tr><td><samp>animationTime</samp></td><td>the animation clock at the save (<a href="#getAnimationTime"><code>getAnimationTime</code></a>)</td></tr>
-  <tr><td><samp>environment</samp></td><td>the <samp>.hdr</samp> path and the <a href="#SceneEnvironment"><code>SceneEnvironment</code></a> values</td></tr>
+  <tr><td><samp>environment</samp></td><td>the <samp>.hdr</samp> path, or <samp>atmosphere</samp>, an object with the values of a <a href="#SkyDesc"><code>SkyDesc</code></a> by their names; and the <a href="#SceneEnvironment"><code>SceneEnvironment</code></a> values</td></tr>
   <tr><td><samp>meshes</samp>, <samp>textures</samp></td><td>a path each (a texture with its <code>Format</code>), listed once; entities and materials hold their index</td></tr>
   <tr><td><samp>materials</samp></td><td><code>PBR</code> and <code>UNLIT</code> materials whole: albedo, metallic, roughness, normal scale, occlusion, emissive, double sided, alpha and blend modes, clipped, and per texture slot its texture index, texture coordinate and transform</td></tr>
   <tr><td><samp>entities</samp></td><td>name, mesh, material, position (doubles), rotation <samp>[x, y, z, w]</samp>, scale, the tracks (each <a href="#AnimationPlay"><code>AnimationPlay</code></a> with its clip's name and its fade) and the layers (with their mask node's name), morph weights</td></tr>
@@ -2005,7 +2058,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
 bool saveScene(Engine&amp; engine, SceneHandle scene, const std::string&amp; path, const SceneSaveOptions&amp; options = {});</pre>
   <div class="body">
     <p>Writes the scene to <code>path</code>, a path from <code>assetRoot</code> (<a href="engine.html#AssetLoader"><code>resolveAssetPath</code></a>; folders are made). The <code>Engine</code> overload uses the engine's own loader; the other needs the <code>AssetLoader</code> made for that renderer. The file is written to a temporary file that is then renamed over <code>path</code>, so a failed save never leaves half a file. Returns false and logs an error for an invalid scene, a loader of another renderer, a value that is not finite, or a write that fails.</p>
-    <p>Each mesh, texture and environment is named by the path its <code>loadMesh</code>, <code>loadGLTF</code>, <code>loadTexture</code> or <code>loadEnvironment</code> was given (a mesh made in code by its <a href="#SceneSaveOptions"><code>SceneSaveOptions::meshFiles</code></a> entry), relative to <code>assetRoot</code>. The save <b>fails</b>, with one error that lists each thing and the entities that use it, when the file can't name something: a mesh, texture or environment made in code or outside <code>assetRoot</code>, a material made by a mesh's import used as another entity's material, or a <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> or <code>GLYPHS</code> material. With <code>skipUnsaved</code> each is left out with a warning instead: an entity whose mesh has no name, a material (the entity keeps its mesh's own), a texture slot or the environment.</p>
+    <p>Each mesh, texture and environment (but a <a href="#createSky">sky</a>, which is saved as its desc) is named by the path its <code>loadMesh</code>, <code>loadGLTF</code>, <code>loadTexture</code> or <code>loadEnvironment</code> was given (a mesh made in code by its <a href="#SceneSaveOptions"><code>SceneSaveOptions::meshFiles</code></a> entry), relative to <code>assetRoot</code>. The save <b>fails</b>, with one error that lists each thing and the entities that use it, when the file can't name something: a mesh, texture or environment made in code or outside <code>assetRoot</code>, a material made by a mesh's import used as another entity's material, or a <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> or <code>GLYPHS</code> material. With <code>skipUnsaved</code> each is left out with a warning instead: an entity whose mesh has no name, a material (the entity keeps its mesh's own), a texture slot or the environment.</p>
     <p>Entities, cameras and lights are written in the scene's order; an entity removed from the scene is not written. Assets and materials are numbered in the order entities first use them. The same scene gives the same bytes. Main thread; it only reads the scene.</p>
   </div>
 </div>

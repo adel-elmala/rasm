@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    4
+#define RASM_C_API_VERSION_MINOR    5
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -2536,6 +2536,28 @@ RASM_C_API float            RASM_CALL rasm_get_camera_shown_exposure(rasm_render
  * and drops the turn. */
 RASM_C_API rasm_result      RASM_CALL rasm_set_root_motion_with_turn(rasm_renderer* renderer, rasm_entity entity, int32_t node);
 RASM_C_API rasm_result      RASM_CALL rasm_take_root_motion_with_turn(rasm_renderer* renderer, rasm_entity entity, rasm_dvec3* motion, rasm_quat* turn);
+
+/* A sky like the Earth's (both libraries), made from the sun's direction in place of an image: an environment, for
+ * rasm_set_scene_environment, and destroyed as one. rasm_update_sky moves the sun or changes the air; the GPU then makes
+ * the sky again, at most every second frame. rasm_get_sun_color gives the color of the sunlight that reaches the altitude,
+ * for a directional light along -sun_direction: white at noon, red at the horizon, black at night. A new or
+ * changed sky is refused with a direction of length 0, a negative value or a ground color over 1. */
+typedef struct rasm_sky
+{
+    uint32_t                        size;
+    rasm_vec3                       sun_direction;                             /* from the ground to the sun, any length, in the environment's frame (+Y up) */
+    float                           sun_intensity;                             /* the sun's light before the air takes its part; 3 by default */
+    float                           altitude;                                  /* meters above the ground, where the sky is seen from; 0 by default */
+    float                           haze;                                      /* dust and water in the air: 0 none, 1 a clear day (default), 10 a hazy one */
+    rasm_vec3                       ground_color;                              /* linear, the ground under the horizon; 0.3 by default */
+    rasm_bool                       sun_disk;                                  /* show the sun itself; RASM_TRUE by default */
+} rasm_sky;
+
+RASM_C_API rasm_result      RASM_CALL rasm_sky_init(rasm_sky* sky, uint32_t size);
+RASM_C_API rasm_result      RASM_CALL rasm_create_sky(rasm_renderer* renderer, const rasm_sky* sky, rasm_environment* environment);
+RASM_C_API rasm_result      RASM_CALL rasm_update_sky(rasm_renderer* renderer, rasm_environment environment, const rasm_sky* sky);
+RASM_C_API rasm_result      RASM_CALL rasm_get_sky(rasm_renderer* renderer, rasm_environment environment, rasm_sky* sky);
+RASM_C_API rasm_result      RASM_CALL rasm_get_sun_color(const rasm_sky* sky, rasm_vec3* color);
 
 #ifdef __cplusplus
 }
