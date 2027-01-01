@@ -26,7 +26,8 @@ namespace rasm
     };
 
     // Every mesh's geometry in a few engine-wide buffers. Each stream hands out ranges with a RangeAllocator, so a destroyed
-    // mesh's ranges and table rows are reused (Renderer::destroyMesh frees them once the GPU is done with them).
+    // mesh's ranges and table rows are reused (Renderer::destroyMesh frees them once the GPU is done with them). The buffers
+    // grow with the ranges in use, up to RendererConfig's sizes, under the same handles; they never shrink.
     class GeometryPool
     {
     public:
@@ -52,6 +53,9 @@ namespace rasm
         bool                    allocatePoints(const ObjRaw& raw, MeshGeometry& geometry);
         bool                    allocateGlyphs(const ObjRaw& raw, MeshGeometry& geometry);
         bool                    writePoints(RenderContext& ctx, const ObjRaw& raw, const MeshGeometry& geometry);
+        bool                    fitVertices(RenderContext& ctx);
+        bool                    fitIndices(RenderContext& ctx);
+        bool                    fitMeshlets(RenderContext& ctx);
         BufferHandle            vertices                = {};
         BufferHandle            positions               = {};
         BufferHandle            indices                 = {};

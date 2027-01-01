@@ -258,6 +258,41 @@ namespace rasm::rhi
         return true;
     }
 
+    // The first size bytes of src into dst, in a submit of its own that waits for after; returns once the GPU is done, so
+    // a fill of dst on any queue comes after it. What was pending goes out first, as it may write src.
+    bool UploadManager::copyBuffer(Buffer *src, Buffer *dst, uint64_t size, const FenceWait &after)
+    {
+        if (!flush())
+            return false;
+        auto &batch = batches[currentBatch];
+        if (!waitForFence(fence, batch.fenceValue))
+            return false;
+        reclaim();
+        if (!batch.commandBuffer->begin())
+            return false;
+        const BufferCopy copy = {.dst = dst, .size = size};
+        batch.commandBuffer->copyBuffers(src, &copy, 1);
+        if (!batch.commandBuffer->end())
+            return false;
+        FenceWait waits[3] = {queueWaits[0], queueWaits[1]};
+        uint32_t waitCount = queueWaitCount;
+        if (after.fence != nullptr && after.fence != fence && after.value > 0)
+            waits[waitCount++] = after;
+        CommandBuffer *commandBuffers[] = {batch.commandBuffer};
+        if (!device->getQueue(queue)->submit({.commandBuffers = commandBuffers, .commandBufferCount = 1, .waits = waits, .waitCount = waitCount, .signalFence = fence, .signalValue = submittedValue + 1}))
+        {
+            spdlog::error("Failed to submit the copy of a buffer into a larger one.");
+            return false;
+        }
+        batch.fenceValue = ++submittedValue;
+        batch.timed = false;
+        batch.ringEnd = head;
+        batch.buffers.clear();
+        batch.textures.clear();
+        currentBatch = (currentBatch + 1) % 2;
+        return waitForFence(fence, submittedValue);
+    }
+
     FenceWait UploadManager::lastSubmit() const
     {
         return {.fence = fence, .value = submittedValue};

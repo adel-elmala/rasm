@@ -3,6 +3,7 @@
 
 #include "rasm/animation.h"
 #include "rasm/mesh.h"
+#include "rhi/textureRaw.h"
 
 #include <cstdint>
 #include <memory>

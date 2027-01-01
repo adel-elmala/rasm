@@ -1022,3 +1022,44 @@ TEST_CASE("a texture destroyed before its acquire is not acquired")
     CHECK(uploads.recordAcquires(1) == nullptr);
     uploads.cleanup();
 }
+
+TEST_CASE_FIXTURE(UploadFixture, "a copy into a larger buffer takes what was uploaded before it, and what is uploaded after lands on top")
+{
+    auto *small = createDeviceLocal(256);
+    auto *large = createDeviceLocal(1024);
+    const auto first = makeBytes(256, 1);
+    const auto second = makeBytes(128, 2);
+    REQUIRE(upload(small, first, 0)); // not flushed: the copy sends it first
+
+    REQUIRE(uploads.copyBuffer(small, large, 256, {}));
+    CHECK(holds(large, 0, first)); // done when the call returns
+
+    REQUIRE(upload(large, second, 64));
+    REQUIRE(uploads.flush());
+    device.finishGpuWork();
+    CHECK(holds(large, 0, std::vector<uint8_t>(first.begin(), first.begin() + 64)));
+    CHECK(holds(large, 64, second));
+    CHECK(holds(large, 192, std::vector<uint8_t>(first.begin() + 192, first.end())));
+}
+
+TEST_CASE_FIXTURE(UploadFixture, "a copy into a larger buffer waits for the other queue's uploads, and a failed submit is reported")
+{
+    auto *small = createDeviceLocal(64);
+    auto *large = createDeviceLocal(128);
+    FakeFence loads;
+    REQUIRE(uploads.copyBuffer(small, large, 64, {.fence = &loads, .value = 7}));
+    const Submission &copy = device.queue.submissions.back();
+    REQUIRE(copy.waits.size() == 1);
+    CHECK(copy.waits[0].fence == &loads);
+    CHECK(copy.waits[0].value == 7);
+
+    device.queue.failNextSubmit = true;
+    CHECK_FALSE(uploads.copyBuffer(small, large, 64, {}));
+
+    // The next upload still goes out.
+    const auto data = makeBytes(64, 3);
+    REQUIRE(upload(large, data, 64));
+    REQUIRE(uploads.flush());
+    device.finishGpuWork();
+    CHECK(holds(large, 64, data));
+}

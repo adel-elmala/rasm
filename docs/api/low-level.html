@@ -582,6 +582,19 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
   </div>
 </div>
 
+<div class="api" id="growBuffer">
+  <pre class="sig">bool growBuffer(const BufferHandle&amp; buffer, uint64_t size);</pre>
+  <div class="body">
+    <p><a href="#resizeBuffer">resizeBuffer</a> to a larger size that <b>keeps the contents</b>: the GPU copies the old buffer into the start of the new one. The geometry pools grow this way (<a href="../guides/memory-footprint.html#grow">pools that grow</a>).</p>
+    <ul>
+      <li>The uploads that wait are sent first, so what was filled before the call is in the copy. What is filled after it lands on top.</li>
+      <li>The call waits for the copy, so use it while loading, not in every frame.</li>
+      <li>The GPU reference changes: fetch it again with <a href="#getGpuReference">getGpuReference</a>. Until the frames that read the old buffer are done, both exist.</li>
+    </ul>
+    <p><span class="tag">errors</span> A size that is not larger, a <code>hostVisible</code> or <code>hostReadable</code> buffer and an unknown handle log an error and return <code>false</code>. When it returns <code>false</code>, the old buffer stays.</p>
+  </div>
+</div>
+
 <div class="api" id="destroyBuffer">
   <pre class="sig">void destroyBuffer(const BufferHandle&amp; buffer);</pre>
   <div class="body">
@@ -603,6 +616,18 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
   <div class="body">
     <p>Creates a new 2D texture every time (<code>B1</code>). With <code>mipLevels</code> 0, a <code>SAMPLED</code> texture in an RGBA8 format (<code>R8G8B8A8_UNORM</code>, <code>R8G8B8A8_SRGB</code>, <code>B8G8R8A8_SRGB</code>) gets a full mip chain and every other texture one level. Fill a sampled texture with <code>fillTexture</code>.</p>
     <p><span class="tag">errors</span> A size above the device's limit, a <code>SAMPLED</code> texture in a format the device can't sample (<a href="#supportsTextureFormat"><code>supportsTextureFormat</code></a>), or a failed allocation, logs an error and returns an invalid handle.</p>
+  </div>
+</div>
+
+<div class="api" id="replaceTexture">
+  <pre class="sig">bool replaceTexture(const TextureHandle&amp; texture, const TextureDesc&amp; desc);</pre>
+  <div class="body">
+    <p>Makes a new, empty texture from <code>desc</code> under the <b>same handle</b> and the same bindless slot. Materials that hold the handle then read the new one. A glTF import uses it: its textures are one block large until their copy starts, so they take their memory late (<a href="../guides/memory-footprint.html#order">make late, free early</a>).</p>
+    <ul>
+      <li>No frame in flight may sample the texture, because its slot is written at once.</li>
+      <li>The old texture is freed once the GPU is done with it, as for <code>destroyTexture</code>.</li>
+    </ul>
+    <p><span class="tag">errors</span> An unknown handle, a desc <code>createTexture</code> refuses, a render target's texture and a swapchain image log an error and return <code>false</code>. The old texture stays.</p>
   </div>
 </div>
 

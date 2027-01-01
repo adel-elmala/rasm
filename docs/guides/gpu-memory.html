@@ -893,7 +893,7 @@
     <text x="630" y="337" class="mid">device-local only</text>
     <text x="630" y="357" class="mid small">not mapped → staging ring</text>
   </svg>
-  <figcaption><code>Buffer::mapped</code> says which case you got. Staged: the geometry pools (about 250 MiB at the start; those for colors, skins, morph targets and points are made with the first mesh that has some) and the animation pool, so their clear does not delay the first frame. One exception is not in the picture: a <code>hostReadable</code> buffer with <code>gpuAtomics</code>, for counters that shaders add to, gets the memory of the <code>hostVisible</code> row, near the GPU.</figcaption>
+  <figcaption><code>Buffer::mapped</code> says which case you got. Staged: the geometry pools (each starts at 2 MiB or less and <a href="memory-footprint.html#grow">grows</a> with the meshes) and the animation pool, so their clear does not delay the first frame. One exception is not in the picture: a <code>hostReadable</code> buffer with <code>gpuAtomics</code>, for counters that shaders add to, gets the memory of the <code>hostVisible</code> row, near the GPU.</figcaption>
 </figure>
 
 <figure class="diagram">
