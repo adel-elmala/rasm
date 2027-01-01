@@ -86,7 +86,7 @@ PR_SUITE = [
     "backend_present_mailbox", "backend_present_immediate",     # vsync off
     "backend_texture", "backend_storage",                       # bindless textures, samplers, a storage image
     "render_graph", "compute",                                  # examples 01 and 04's graphs
-    "helmet_ibl", "materials", "many_lights", "local_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
+    "helmet_ibl", "materials", "many_lights", "local_shadows", "soft_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
     "no_light", "flat_normals",                                 # a mesh without normals
     "texture_settings",                                         # sampler wrap modes, a turned normal map
     "occlusion_ortho",                                          # ambient occlusion

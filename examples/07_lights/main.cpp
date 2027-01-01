@@ -7,11 +7,17 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 // Three lights that cast shadows, read by one view: a weak moon (a directional light, in cascades), a spot lamp (one
 // perspective map along its cone) and a lantern (a point light, in a cube map). The cube beside the lantern turns, so
 // its shadow moves over the ground and the wall.
+//
+// Options:
+//   --soft S   the lights have a size, S times 0.5 m for the lamp and the lantern and 3 degrees for the moon, so a
+//              shadow gets softer away from what casts it (0: the same narrow edge everywhere)
 
 namespace
 {
@@ -71,6 +77,13 @@ int main(int argc, char **argv)
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
         .ui = true};
+
+    float soft = 0.0f;
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--soft") == 0)
+            soft = static_cast<float>(std::atof(argv[i + 1]));
+    }
 
     applyExampleArgs(args, config);
     rasm::Engine engine(config);
@@ -150,9 +163,9 @@ int main(int argc, char **argv)
     // 2. Forward: the scene from the camera, which reads all of them and darkens each light by its own shadow.
     // 3. Tone map: into the swapchain.
     const rasm::SceneShadow shadows[] = {
-        engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = moon, .cascadeCount = 4, .size = 2048, .distance = 40.0f}),
-        engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = lamp, .size = 2048, .distance = 40.0f}),
-        engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = lantern, .size = 1024, .distance = 14.0f}),
+        engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = moon, .cascadeCount = 4, .size = 2048, .distance = 40.0f, .lightSize = soft * glm::radians(3.0f)}),
+        engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = lamp, .size = 2048, .distance = 40.0f, .lightSize = soft * 0.5f}),
+        engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = lantern, .size = 1024, .distance = 14.0f, .lightSize = soft * 0.5f}),
     };
     for (const rasm::SceneShadow &shadow : shadows)
     {

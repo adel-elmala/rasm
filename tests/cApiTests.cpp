@@ -1264,6 +1264,11 @@ TEST_CASE("the graph structs start from the C++ defaults, and graph, command and
     CHECK(shadow.map_size == shadowDefaults.size);
     CHECK(shadow.distance == shadowDefaults.distance);
     CHECK(shadow.split_lambda == shadowDefaults.splitLambda);
+    CHECK(shadow.light_size == shadowDefaults.lightSize);
+    // 2.7 added light_size: a caller built before it gives the size without it.
+    shadow.light_size = 7.0f;
+    REQUIRE(rasm_shadow_desc_init(&shadow, offsetof(rasm_shadow_desc, light_size)) == RASM_OK);
+    CHECK(shadow.light_size == 7.0f);
 
     rasm_view_output output;
     REQUIRE(rasm_view_output_init(&output, sizeof(output)) == RASM_OK);

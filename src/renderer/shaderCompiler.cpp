@@ -717,7 +717,8 @@ namespace rasm
                                      {"fogFromSky", offsetof(gfx::SceneData, fogFromSky)},
                                      {"fogSunDirection", offsetof(gfx::SceneData, fogSunDirection)},
                                      {"fogSunLight", offsetof(gfx::SceneData, fogSunLight)},
-                                     {"fogPadding", offsetof(gfx::SceneData, fogPadding)}});
+                                     {"shadowLightSizes", offsetof(gfx::SceneData, shadowLightSizes)},
+                                     {"padding", offsetof(gfx::SceneData, padding)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
                                     {{"centerHigh", offsetof(gfx::Decal, centerHigh)},

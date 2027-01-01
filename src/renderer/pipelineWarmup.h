@@ -21,6 +21,9 @@ namespace rasm
     constexpr const char*       OCCLUSION_DEFINE        = "#define RASM_OCCLUSION 1\n";
     // The rasm.slang, sky and particle pipelines of a view whose scene has fog: only they pay for it.
     constexpr const char*       FOG_DEFINE              = "#define RASM_FOG 1\n";
+    // A view with soft shadows (ShadowDesc::lightSize): with fog and ambient occlusion in the same shaders, which ask
+    // whether the view has them, so the three effects do not double each other's variants.
+    constexpr const char*       SOFT_SHADOWS_DEFINE     = "#define RASM_SOFT_SHADOWS 1\n#define RASM_OCCLUSION 1\n#define RASM_FOG 1\n";
     // The compute path for points on a GPU without 64-bit atomics (RenderContext::hasBufferInt64Atomics): two words a pixel.
     constexpr const char*       POINT_WORDS_DEFINE      = "#define RASM_POINT_WORDS 1\n";
     // Put before a mesh pipeline's source for its pixel shader: a wave of it may shade triangles of several meshlets, so
@@ -42,6 +45,7 @@ namespace rasm
     {
         bool                    occlusion               = true;     // Camera::ambientOcclusion
         bool                    fog                     = true;     // Scene::fog
+        bool                    softShadows             = true;     // ShadowDesc::lightSize
     };
 
     std::string                 getShaderVariant(const std::string& defines, const std::string& file);
@@ -54,6 +58,8 @@ namespace rasm
     void                        listOcclusionShaders(const RendererConfig& config, bool motion, bool multisampled, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
     void                        listFogShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, bool occluded, const ShaderCaps& caps,
                                                std::vector<ShaderCompiler::Request>& requests);
+    void                        listSoftShadowShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
+                                                      std::vector<ShaderCompiler::Request>& requests);
     void                        listDebugShaders(const RendererConfig& config, bool motion, bool clipped, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
     void                        listPackShaders(const std::string& shaderDir, ShaderCompiler::Target target, const PackEffects& effects, std::vector<ShaderCompiler::Request>& requests);
 }

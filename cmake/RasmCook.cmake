@@ -66,7 +66,7 @@ endfunction()
 # rasm-cook keeps each shader the pack already holds (docs/guides/asset-cooking.html).
 #
 #   rasm_cook_shaders(<target> OUTPUT <file.rpak> [SHADER_DIR <dir>] [LIST <file>] [RECORD <file>] [TARGET spirv|dxil|wgsl|msl]
-#                     [WITHOUT occlusion|fog...] [JOBS <n>] [ALL])
+#                     [WITHOUT occlusion|fog|soft-shadows...] [JOBS <n>] [ALL])
 #
 # OUTPUT is the pack (relative: to the build folder), SHADER_DIR the shaders the game ships (default: the installed
 # package's, rasm_SHADER_DIR), LIST the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh>

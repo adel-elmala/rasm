@@ -107,6 +107,8 @@ namespace
         rasm::SceneHandle scene;
         rasm::LightHandle sun;
         float sunDistance = 20.0f;
+        float sunSize = 0.0f; // ShadowDesc::lightSize of the sun's shadow, and of local's
+        float localSizes[2] = {};
         rasm::LightHandle local[2];
         uint32_t localCount = 0;
         glm::vec3 eye = glm::vec3(0.0f, 0.0f, 5.0f);
@@ -937,6 +939,29 @@ namespace
         content.center = glm::vec3(0.0f, 0.5f, 0.0f);
         content.fovY = 50.0f;
         return cube.isValid() && content.local[0].isValid() && content.local[1].isValid();
+    }
+
+    // local_shadows' scene under lights with a size, and a moon with one: a narrow edge where a caster stands, a wide one
+    // where its shadow ends.
+    bool buildSoftShadows(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const bool built = buildLocalShadows(engine, assets, content);
+        content.sun = engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(0.6f, 0.7f, 1.0f), glm::vec3(0.0f), glm::normalize(glm::vec3(-0.6f, -0.7f, -0.4f)), 1.0f);
+        addLight(engine, content, content.sun);
+        content.sunSize = glm::radians(5.0f);
+        content.localSizes[0] = 0.4f;
+        content.localSizes[1] = 0.2f;
+        return built && content.sun.isValid();
+    }
+
+    // local_shadows' scene and a moon with a size that gives no light: the soft shadows' shaders draw the same picture.
+    bool buildSoftNowhere(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const bool built = buildLocalShadows(engine, assets, content);
+        content.sun = engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(1.0f), glm::vec3(0.0f), glm::normalize(glm::vec3(-0.6f, -0.7f, -0.4f)), 0.0f);
+        addLight(engine, content, content.sun);
+        content.sunSize = glm::radians(5.0f);
+        return built && content.sun.isValid();
     }
 
     // local_shadows' scene, whose shapes are all flat, without a normal on any vertex: the same image.
@@ -1947,6 +1972,17 @@ namespace
         return buildSponza(engine, assets, content);
     }
 
+    // The same and a lamp with a size that gives no light: fog and ambient occlusion in the soft shadows' shaders.
+    bool buildSmokySponzaSoft(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const bool built = buildSmokySponza(engine, assets, content);
+        content.local[0] = engine.createLight(rasm::LightType::SPOT, glm::vec3(1.0f), glm::vec3(0.0f, 4.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 0.0f, 10.0f, glm::radians(20.0f), glm::radians(30.0f));
+        content.localCount = 1;
+        content.localSizes[0] = 0.5f;
+        addLight(engine, content, content.local[0]);
+        return built && content.local[0].isValid();
+    }
+
     // A scene with no light and no environment (B38): a lit cube on the ground, shaded by the small ambient term only, and
     // an unlit one.
     bool buildNoLight(rasm::Engine &engine, const Assets &assets, Content &content)
@@ -2426,6 +2462,9 @@ namespace
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
+        {.name = "soft_shadows",  .build = buildSoftShadows,   .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
+        {.name = "soft_shadows_far", .build = buildSoftShadows, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "soft_shadows"},
+        {.name = "soft_nowhere",  .build = buildSoftNowhere,   .threshold = 1, .fraction = 0.0, .sameAs = "local_shadows"},
         // Hard texel edges everywhere, which lavapipe softens (C26): 3.2 % of the pixels past 16 levels on an Apple M4, but
         // 0.13 % past 48, where one quad with a wrong wrap mode or a wrongly lit dome is 0.7 % or more.
         {.name = "texture_settings", .build = buildTextureSettings, .d3d12Threshold = 48, .d3d12Fraction = 0.003},
@@ -2458,6 +2497,7 @@ namespace
         // turn their clock back.
         {.name = "fog_occlusion", .build = buildSmokySponza,   .taa = true, .occlusion = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249,
          .metalThreshold = 16, .metalFraction = 0.031},
+        {.name = "fog_occlusion_soft", .build = buildSmokySponzaSoft, .taa = true, .occlusion = true, .frames = 16, .threshold = 2, .fraction = 0.0005, .sameAs = "fog_occlusion"},
         // Decals projected from oriented boxes: albedo, normal and ORM maps, priority, the angle fade, an entity that
         // takes none, mips from the surface's own derivatives at a grazing angle.
         {.name = "decals",        .build = buildDecals, .d3d12Threshold = 16, .d3d12Fraction = 0.0022},
@@ -2747,9 +2787,9 @@ namespace
         rasm::SceneShadow shadows[3];
         uint32_t shadowCount = 0;
         if (content.sun.isValid())
-            shadows[shadowCount++] = engine.addShadowPasses(graph, content.scene, camera, rasm::ShadowDesc{.light = content.sun, .cascadeCount = 4, .size = 1024, .distance = content.sunDistance});
+            shadows[shadowCount++] = engine.addShadowPasses(graph, content.scene, camera, rasm::ShadowDesc{.light = content.sun, .cascadeCount = 4, .size = 1024, .distance = content.sunDistance, .lightSize = content.sunSize});
         for (uint32_t i = 0; i < content.localCount; ++i)
-            shadows[shadowCount++] = engine.addShadowPasses(graph, content.scene, camera, rasm::ShadowDesc{.light = content.local[i], .size = 1024, .distance = 30.0f});
+            shadows[shadowCount++] = engine.addShadowPasses(graph, content.scene, camera, rasm::ShadowDesc{.light = content.local[i], .size = 1024, .distance = 30.0f, .lightSize = content.localSizes[i]});
         for (uint32_t i = 0; i < shadowCount; ++i)
             if (!shadows[i].map.isValid())
                 return false;

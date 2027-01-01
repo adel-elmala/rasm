@@ -7,12 +7,18 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
 // Shadow, forward, post and tone-map passes in one render graph, with no hand-written barrier: every pass declares
 // what it reads and writes, and the graph orders the passes and moves the shadow cascades between depth attachment
 // and sampled. The sun's shadow is four cascades that follow the camera: sharp near it, and still there far away.
+//
+// Options:
+//   --sun-size D   the sun is D degrees wide, so a shadow gets softer away from what casts it (the real one: 0.53; 0: the
+//                  same narrow edge everywhere)
 
 namespace
 {
@@ -81,6 +87,13 @@ int main(int argc, char **argv)
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
         .ui = true};
+
+    float sunSize = 0.0f;
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--sun-size") == 0)
+            sunSize = static_cast<float>(std::atof(argv[i + 1]));
+    }
 
     applyExampleArgs(args, config);
     rasm::Engine engine(config);
@@ -163,7 +176,7 @@ int main(int argc, char **argv)
     //    view, out to 60 units from it.
     // 2. Forward: the scene from the camera, shaded with those cascades, which darken the sun. Its passes read the
     //    cascades, so they run after.
-    const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 60.0f, .splitLambda = 0.7f});
+    const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 60.0f, .splitLambda = 0.7f, .lightSize = glm::radians(sunSize)});
     if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1))
         return 1;
 

@@ -476,7 +476,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           mkdir -p build/web-inputs
-          $(find build/linux-release -name rasm-cook -type f -perm -u+x | head -1) shaders --shaders shaders --target wgsl --without occlusion --without fog --out build/web-inputs/shaders.wgsl.rpak
+          $(find build/linux-release -name rasm-cook -type f -perm -u+x | head -1) shaders --shaders shaders --target wgsl --without occlusion --without fog --without soft-shadows --out build/web-inputs/shaders.wgsl.rpak
           export VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           draw() { build/linux-release/examples/$1 --backend vulkan --headless --wait-for-loads --no-lods --out "$PWD/build/web-inputs/$1.png" --frames "${@:2}"; }
           draw 21_renderer 30

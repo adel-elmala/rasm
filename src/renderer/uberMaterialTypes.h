@@ -880,7 +880,8 @@ namespace rasm::gfx
         uint32_t         fogFromSky;
         glm::vec3        fogSunDirection;           // render space: to the sun, the scene's brightest directional light
         glm::vec3        fogSunLight;               // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
-        uint32_t         fogPadding[3];
+        float            shadowLightSizes[MAX_VIEW_SHADOWS]; // per shadowed light: 0, or its width one unit away (directional), or its diameter
+        uint32_t         padding[3];
     };
 
     struct PushConstants
@@ -1136,7 +1137,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, clipPlaneCount) == 2508, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, clipPlanes) == 2520, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, occlusionTexture) == 2648, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2792, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2808, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
     static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");
@@ -1234,6 +1235,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, lodDepthPlane) == 1624, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, environmentSpecular) == 1640, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, brdfLut) == 1656, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, shadowLightSizes) == 2780, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, shadowedLights) == 1672, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, globalLightCount) == 1720, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, localLightCount) == 1724, "SceneData must match the shader's scalar layout");

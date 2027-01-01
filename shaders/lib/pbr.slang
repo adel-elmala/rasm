@@ -247,7 +247,12 @@ float4 shadePBR(PBRInfo pbrInfo)
         float3 lit = shadeLight(light, 1.0, position, n, v, NoV, f0, diffuseColor, alpha);
         if (all(lit == float3(0.0)))
             continue;
-        totalDirectLighting += lit * sampleShadow(scene, light, shadowed, position, shadowNormal);
+#if defined(RASM_SOFT_SHADOWS)
+        float lightSize = loadArrayField(scene, shadowLightSizes, SCENE_SHADOW_LIGHT_SIZES_OFFSET, s, float);
+#else
+        float lightSize = 0.0;
+#endif
+        totalDirectLighting += lit * sampleShadow(scene, light, shadowed, lightSize, pbrInfo.pixel, position, shadowNormal);
     }
     // b. The global lights (directional, or without a range) reach every pixel.
     for (uint i = 0; i < (*scene).globalLightCount; ++i)
@@ -286,23 +291,34 @@ float4 shadePBR(PBRInfo pbrInfo)
     // 5. The light from around the scene: the environment's (image-based lighting), or without one a small constant.
     // Neither is shadowed, but what the view's ambient occlusion finds around the surface hides a share of it. Only a
     // view with it compiles this (RASM_OCCLUSION): the registers alone cost the others 1 % of a frame. A see-through
-    // surface is not in the depth it is found from.
+    // surface is not in the depth it is found from. Soft shadows compile both, for views with and without it.
+    float3 ambient;
 #if defined(RASM_OCCLUSION) && !defined(RASM_ALPHA_BLEND)
-    ScreenOcclusion screen  = getScreenOcclusion(scene, pbrInfo.pixel, -mul((*scene).view, float4(position, 1.0)).z, mul((*scene).view, float4(shadowNormal, 0.0)).xyz);
-    float diffuseShare      = min(ao, screen.visibility);
-    float3 ambient = float3(0.03) * diffuseColor * diffuseShare;
-    if (hasTexture(pbrInfo.environment.specular))
-    {
-        // The material's occlusion has no direction: its surroundings are a pit.
-        float3 reflected    = mul((*scene).view, float4(reflect(-v, n), 0.0)).xyz;
-        float specularShare = min(getSpecularOcclusion(ao, float3(0.0), reflected, NoV, roughness), getSpecularOcclusion(screen.visibility, screen.lean, reflected, NoV, roughness));
-        ambient = getOccludedEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor, diffuseShare, specularShare);
-    }
+#if defined(RASM_SOFT_SHADOWS)
+    bool occluded           = hasTexture((*scene).occlusionTexture);
 #else
-    float3 ambient = float3(0.03) * diffuseColor * ao;
-    if (hasTexture(pbrInfo.environment.specular))
-        ambient = getEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor) * ao;
+    bool occluded           = true;
 #endif
+    if (occluded)
+    {
+        ScreenOcclusion screen  = getScreenOcclusion(scene, pbrInfo.pixel, -mul((*scene).view, float4(position, 1.0)).z, mul((*scene).view, float4(shadowNormal, 0.0)).xyz);
+        float diffuseShare      = min(ao, screen.visibility);
+        ambient                 = float3(0.03) * diffuseColor * diffuseShare;
+        if (hasTexture(pbrInfo.environment.specular))
+        {
+            // The material's occlusion has no direction: its surroundings are a pit.
+            float3 reflected    = mul((*scene).view, float4(reflect(-v, n), 0.0)).xyz;
+            float specularShare = min(getSpecularOcclusion(ao, float3(0.0), reflected, NoV, roughness), getSpecularOcclusion(screen.visibility, screen.lean, reflected, NoV, roughness));
+            ambient = getOccludedEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor, diffuseShare, specularShare);
+        }
+    }
+    else
+#endif
+    {
+        ambient = float3(0.03) * diffuseColor * ao;
+        if (hasTexture(pbrInfo.environment.specular))
+            ambient = getEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor) * ao;
+    }
 
     // 6. Final color composition. Radiance goes out unbounded, into the HDR target; the tone-map pass brings it to
     // display range.

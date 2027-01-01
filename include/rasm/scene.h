@@ -66,6 +66,10 @@ namespace rasm
         uint32_t                    size                                = 2048;     // texels of a cascade, a spot light's map or a cube's face; cascades lie two in a row in one texture
         float                       distance                            = 50.0f;    // from the camera (directional), or from the light
         float                       splitLambda                         = 0.7f;     // directional lights
+        // Above 0 the shadow is sharp where the caster touches the surface and softer the farther away it is, as under a
+        // light this large: a directional light's angle in radians (the sun's is 0.0093), or a spot or point light's
+        // diameter in world units. 0: the same narrow edge everywhere, which costs less.
+        float                       lightSize                           = 0.0f;
 
         bool                        operator==(const ShadowDesc&) const = default;
     };
@@ -77,6 +81,7 @@ namespace rasm
         uint32_t                    cascadeCount                        = 0;        // the cascades in it; 1 for a spot or a point light, 0 without a shadow
         float                       distance                            = 0.0f;
         float                       splitLambda                         = 0.0f;
+        float                       lightSize                           = 0.0f;     // ShadowDesc::lightSize
 
         bool                        operator==(const SceneShadow&) const = default;
     };
