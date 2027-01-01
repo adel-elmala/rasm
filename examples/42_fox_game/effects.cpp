@@ -70,7 +70,7 @@ namespace
         return std::max({getRing(0.94f, 0.045f), getRing(0.48f, 0.035f), ray}) * worn;
     }
 
-    // Two slanted diamonds that look along +Z.
+    // Two slanted diamonds that look along +Z. They have no back, so nobody sees them through the smoke from behind.
     rasm::MeshHandle createEyes(rasm::Engine &engine)
     {
         std::vector<rasm::Vertex> vertices;
@@ -79,14 +79,14 @@ namespace
         {
             const glm::vec3 center(side * 0.13f, 0.0f, 0.0f);
             const auto first = static_cast<uint32_t>(vertices.size());
-            for (const glm::vec3 &corner : {glm::vec3(0.09f, 0.035f, -0.02f), glm::vec3(0.0f, 0.03f, 0.0f), glm::vec3(-0.08f, -0.035f, 0.0f), glm::vec3(0.0f, -0.03f, 0.0f), glm::vec3(0.0f, 0.0f, 0.04f), glm::vec3(0.0f, 0.0f, -0.04f)})
+            for (const glm::vec3 &corner : {glm::vec3(0.09f, 0.035f, -0.02f), glm::vec3(0.0f, 0.03f, 0.0f), glm::vec3(-0.08f, -0.035f, 0.0f), glm::vec3(0.0f, -0.03f, 0.0f), glm::vec3(0.0f, 0.0f, 0.04f)})
                 vertices.push_back({.pos = center + corner * glm::vec3(side, 1.0f, 1.0f), .normal = glm::vec3(0.0f, 0.0f, 1.0f), .uv = {}, .tangent = glm::vec4(0.0f)});
             for (uint32_t i = 0; i < 4; ++i)
             {
                 // The left eye is the right one mirrored, and so is the order of its corners.
                 const uint32_t a = first + (side > 0.0f ? i : (i + 1) % 4);
                 const uint32_t b = first + (side > 0.0f ? (i + 1) % 4 : i);
-                for (uint32_t index : {a, b, first + 4, b, a, first + 5})
+                for (uint32_t index : {a, b, first + 4})
                     indices.push_back(index);
             }
         }
@@ -104,7 +104,7 @@ namespace
 
         const glm::quat rotation = glm::angleAxis(shade.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
         const float sway = 0.04f * std::sin(static_cast<float>(time) * 2.3f + shade.position.x);
-        const glm::vec3 position = shade.position + glm::vec3(0.0f, 0.95f + sway, 0.0f) + rotation * glm::vec3(0.0f, 0.0f, 0.36f);
+        const glm::vec3 position = shade.position + glm::vec3(0.0f, 0.95f + sway, 0.0f) + rotation * glm::vec3(0.0f, 0.0f, 0.2f);
         engine.updateTransform(look.eyes, {.position = position, .rotation = rotation, .scale = glm::vec3(std::max(shade.strength, 0.001f))});
     }
 
@@ -112,19 +112,20 @@ namespace
     {
         return {.transform = {.position = position},
                 .capacity = 512,
-                .rate = smoking ? 200.0f : 0.0f,
+                .rate = smoking ? 320.0f : 0.0f,
                 .shape = rasm::ParticleShape::BOX,
-                .shapeSize = glm::vec3(0.16f, 0.48f, 0.16f),
+                .shapeSize = glm::vec3(0.18f, 0.5f, 0.18f),
                 .speed = glm::vec2(0.0f, 0.15f),
-                .lifetime = glm::vec2(0.6f, 1.3f),
+                .lifetime = glm::vec2(0.35f, 0.75f),
                 .size = glm::vec2(0.35f, 0.7f),
                 .spin = glm::vec2(-1.0f, 1.0f),
+                .inheritVelocity = 0.9f,
                 .gravity = glm::vec3(0.0f, 0.5f, 0.0f),
-                .drag = 1.0f,
+                .drag = 0.3f,
                 .noiseStrength = 1.4f,
                 .noiseScale = 1.3f,
                 .blend = rasm::ParticleBlend::SORTED,
-                .colors = {{0.0f, glm::vec4(0.0008f, 0.001f, 0.002f, 0.0f)}, {0.25f, glm::vec4(0.0008f, 0.001f, 0.002f, 0.75f)}, {1.0f, glm::vec4(0.0008f, 0.001f, 0.002f, 0.0f)}},
+                .colors = {{0.0f, glm::vec4(0.0008f, 0.001f, 0.002f, 0.0f)}, {0.15f, glm::vec4(0.0008f, 0.001f, 0.002f, 0.75f)}, {1.0f, glm::vec4(0.0008f, 0.001f, 0.002f, 0.0f)}},
                 .colorCount = 3,
                 .sizes = {{0.0f, 0.6f}, {1.0f, 1.3f}},
                 .sizeCount = 2};
@@ -277,7 +278,7 @@ void updateEffects(rasm::Engine &engine, Effects &effects, const Game &game, flo
     {
         ShadeLook &look = effects.shades[i];
         const Shade &shade = game.shades[i];
-        const glm::vec3 middle = shade.position + glm::vec3(0.0f, 0.6f, 0.0f);
+        const glm::vec3 middle = shade.position + glm::vec3(0.0f, 0.72f, 0.0f);
         const bool smoking = shade.state != ShadeState::FADE;
         if (smoking != look.smoking)
             engine.updateParticleEmitter(look.smoke, getSmoke(middle, smoking));
