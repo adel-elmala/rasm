@@ -282,6 +282,8 @@ namespace rasm
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Weighted");
+        if (view.ready)
+            addSceneTextures(viewIndex);
         const RenderTarget &sceneTarget = ctx.getRenderTarget(view.renderTarget);
         const RenderTarget &weighted = ctx.getRenderTarget(view.weightedTarget);
         const TextureHandle depth = sceneTarget.attachments[frame].depth;
@@ -341,6 +343,7 @@ namespace rasm
             return;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Additive");
+        addSceneTextures(viewIndex);
         drawBlendRun(viewIndex, view.additiveRun, getShadedPipelines(*gpuScene, ctx, view).additivePipeline);
         endGpuTimer(commandBuffer, timer);
     }

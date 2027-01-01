@@ -698,11 +698,18 @@ namespace rasm
                 continue;
             }
             if (pass.beforeRendering)
+            {
                 pass.beforeRendering(ctx);
+                // Its draws named textures of their own, and the group has few places.
+                if (ctx.bindsPassTextures())
+                    setPassTextures(ctx, pass, commandBuffer);
+            }
             renderer->setRenderTarget(pass.outputRenderTarget, pass.outputFace);
             renderer->currentWindow = pass.window;
             AttachmentOps ops = pass.attachmentOps;
-            ops.storeDepth = ops.storeDepth && isDepthUsed(position);
+            // Renderer::readTexture may copy a readable target's depth at the frame's end, which no pass declares.
+            const TextureHandle depth = pass.outputRenderTarget.isValid() ? ctx.getRenderTargetDepthTexture(pass.outputRenderTarget) : TextureHandle{};
+            ops.storeDepth = (ops.storeDepth && isDepthUsed(position)) || (depth.isValid() && ctx.getTextureDesc(depth).readable);
             renderer->beginPass(pass.name, ops);
             pass.execute(ctx);
             renderer->endPass();
@@ -770,7 +777,7 @@ namespace rasm
             if (!pass.compute)
             {
                 const AttachmentOps &ops = pass.attachmentOps;
-                const std::string depth = pass.writesSwapchain ? "no depth" : std::string(ops.loadDepth ? "load depth" : "clear depth") + ", " + (ops.storeDepth ? "store depth" : "discard depth");
+                const std::string depth = pass.writesSwapchain ? "no depth" : std::string(ops.loadDepth ? "load depth" : "clear depth") + ", " + (ops.storeDepth ? "store depth if read" : "discard depth");
                 const bool cube = renderer && pass.outputRenderTarget.isValid() && renderer->getRenderContext().getRenderTargetDesc(pass.outputRenderTarget).cube;
                 const std::string face = cube ? ", face " + std::to_string(pass.outputFace) + (ops.firstWrite ? ", first write" : "") : "";
                 text += std::string("    attachments: ") + (ops.loadColor ? "load color" : "clear color") + ", " + depth + face + "\n";

@@ -39,7 +39,7 @@ namespace rasm
         uint32_t                            outputFace          = 0;    // of a cube target
         std::function<void(RenderContext&)> execute;
         std::function<void(RenderContext&)> beforeRendering;            // records after the pass's barriers, before its rendering begins: a render pass of the renderer's own (Transparent's weighted draws)
-        std::function<bool()>               isNeeded;                   // asked when its turn comes: false leaves the pass out of this frame, its attachments and barriers too; empty: always needed
+        std::function<bool()>               isNeeded;                   // asked when its turn comes, and by the passes before it that draw what it reads, so it has its answer by then: false leaves the pass out of this frame, its attachments and barriers too; empty: always needed
         std::string                         timerName;                  // compute passes next to each other with one name share a GPU timer
         AttachmentOps                       attachmentOps;
         bool                                compute             = false;

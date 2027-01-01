@@ -949,7 +949,7 @@ namespace rasm::rhi
 
     // Nanoseconds since the first of the queries, as on Vulkan; false while that one is not written (an invalidated entry
     // reads 0). Metal leaves out a timestamp with no work since the one before it, as the end of a timer whose draws had no
-    // fragments: it takes that one's time.
+    // fragments: it takes the time of the query before it in the pool. So a timer inside another one may read 0.
     bool MetalDevice::getTimestamps(QueryPool *pool, uint32_t firstQuery, uint32_t count, uint64_t *nanoseconds)
     {
         AutoreleaseScope scope;
