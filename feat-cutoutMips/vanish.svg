@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 792 246" width="792" height="246" role="img" aria-label="The same leaves cut out from four mips. The full texture draws 31 percent of its texels, the 16 by 16 mip 27 percent, the 8 by 8 mip 16 percent, and the 4 by 4 mip nothing."><style>:root { --bg:           #fbfaf7;
+    --bg-soft:      #f3f1eb;
+    --bg-code:      #f0eee8;
+    --bg-raised:    #ffffff;
+    --fg:           #1d1d1b;
+    --fg-soft:      #55534d;
+    --fg-faint:     #8a877e;
+    --line:         #dcd8ce;
+    --link:         #1f5fbf;
+    --accent:       #c2410c;
+    --accent-fill:  #fde3d3;
+
+    /* the color code shared by every diagram */
+    --cpu:          #2563eb;   --cpu-fill:     #dbe7fd;
+    --gpu:          #15803d;   --gpu-fill:     #d5f0dd;
+    --mem:          #b45309;   --mem-fill:     #fbe8c8;
+    --shader:       #7c3aed;   --shader-fill:  #e9defd;
+    --muted-fill:   #ebe8e0;
+
+    /* right / wrong, light rays, shadowed areas */
+    --ok:           #0f7b6c;   --ok-fill:      #d3efe9;
+    --bad:          #b91c1c;   --bad-fill:     #fbdcdc;
+    --light:        #b8860b;   --light-fill:   #fdf0b5;
+    --shade:        rgba(29, 29, 27, 0.4);
+
+    --note:         #2563eb;
+    --warn:         #b45309;
+    --rule:         #b91c1c;
+
+    /* syntax highlighting */
+    --tok-kw:       #a626a4;
+    --tok-type:     #0e7490;
+    --tok-fn:       #1f5fbf;
+    --tok-str:      #3f7d20;
+    --tok-num:      #b45309;
+    --tok-const:    #9a5b00;
+    --tok-com:      #8a877e;
+    --tok-pre:      #c2410c;
+    --tok-ns:       #6b6860;
+
+    --shadow:       0 1px 2px rgba(40, 30, 10, 0.06), 0 6px 20px rgba(40, 30, 10, 0.06);
+    --radius:       10px;
+    --sidebar:      280px;
+    --toc:          230px;
+    --content:      860px;
+    --mono:         "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    --sans:         "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { --bg:           #15161a;
+        --bg-soft:      #1c1e23;
+        --bg-code:      #22252b;
+        --bg-raised:    #1f2228;
+        --fg:           #e8e6e1;
+        --fg-soft:      #b3b0a8;
+        --fg-faint:     #7f7d77;
+        --line:         #33363d;
+        --link:         #7fb0ff;
+        --accent:       #fb923c;
+        --accent-fill:  #40260f;
+        --cpu:          #7fa8ff;   --cpu-fill:     #1c2a47;
+        --gpu:          #5fd08a;   --gpu-fill:     #173326;
+        --mem:          #f0b45a;   --mem-fill:     #3a2a12;
+        --shader:       #b794ff;   --shader-fill:  #2c2147;
+        --muted-fill:   #2a2c32;
+        --ok:           #4fd1b8;   --ok-fill:      #12332e;
+        --bad:          #f87171;   --bad-fill:     #401a1a;
+        --light:        #f5cf4a;   --light-fill:   #3a3110;
+        --shade:        rgba(0, 0, 0, 0.55);
+        --note:         #7fa8ff;
+        --warn:         #f0b45a;
+        --rule:         #f87171;
+        --tok-kw:       #c678dd;
+        --tok-type:     #56b6c2;
+        --tok-fn:       #61afef;
+        --tok-str:      #98c379;
+        --tok-num:      #d19a66;
+        --tok-const:    #e5c07b;
+        --tok-com:      #7f848e;
+        --tok-pre:      #e06c75;
+        --tok-ns:       #9da5b4;
+        --shadow:       0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25); } }
+svg { font-family: var(--sans); }
+svg { font-family: var(--sans); font-size: 13px; }
+svg text { fill: var(--fg); }
+svg text.small { font-size: 11px; fill: var(--fg-soft); }
+svg text.title { font-weight: 700; }
+svg text.big { font-size: 16px; font-weight: 700; }
+svg text.mono { font-family: var(--mono); font-size: 12px; }
+svg text.mid { text-anchor: middle; }
+svg text.end { text-anchor: end; }
+svg text.halo { paint-order: stroke; stroke: var(--bg-raised); stroke-width: 4px; stroke-linejoin: round; }
+svg .box     { fill: var(--muted-fill);  stroke: var(--fg-faint); stroke-width: 1.5; }
+svg .cpu     { fill: var(--cpu-fill);    stroke: var(--cpu);      stroke-width: 1.5; }
+svg .gpu     { fill: var(--gpu-fill);    stroke: var(--gpu);      stroke-width: 1.5; }
+svg .mem     { fill: var(--mem-fill);    stroke: var(--mem);      stroke-width: 1.5; }
+svg .shader  { fill: var(--shader-fill); stroke: var(--shader);   stroke-width: 1.5; }
+svg .ghost   { fill: none; stroke: var(--fg-faint); stroke-width: 1.2; stroke-dasharray: 5 4; }
+svg .hot     { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+svg .zone    { fill: var(--bg-soft); stroke: var(--line); stroke-width: 1; }
+svg .accent  { fill: var(--accent-fill); stroke: var(--accent);   stroke-width: 1.5; }
+svg .ok      { fill: var(--ok-fill);     stroke: var(--ok);       stroke-width: 1.5; }
+svg .bad     { fill: var(--bad-fill);    stroke: var(--bad);      stroke-width: 1.5; }
+svg .light   { fill: var(--light-fill);  stroke: var(--light);    stroke-width: 1.5; }
+svg .shade   { fill: var(--shade);       stroke: none; }
+svg .lit     { fill: var(--light-fill);  stroke: none; }
+svg .solid   { fill: var(--fg-faint);    stroke: var(--fg-soft);  stroke-width: 1.5; }
+svg .paper   { fill: var(--bg-raised);   stroke: var(--line);     stroke-width: 1; }
+svg .surface { fill: none; stroke: var(--fg); stroke-width: 3; stroke-linecap: round; }
+svg .grid    { fill: none; stroke: var(--line); stroke-width: 1; }
+svg .thick   { stroke-width: 3; }
+svg .thin    { stroke-width: 1; }
+svg .nofill  { fill: none; }
+svg .o-25    { opacity: 0.25; }
+svg .o-50    { opacity: 0.5; }
+svg .o-75    { opacity: 0.75; }
+svg .badge   { fill: var(--accent); stroke: none; }
+svg text.badge-n { fill: var(--bg-raised); font-size: 12px; font-weight: 700; text-anchor: middle; }
+svg .arrow        { fill: none; stroke: var(--fg-soft); stroke-width: 1.6; }
+svg .arrow.cpu    { stroke: var(--cpu); fill: none; }
+svg .arrow.gpu    { stroke: var(--gpu); fill: none; }
+svg .arrow.mem    { stroke: var(--mem); fill: none; }
+svg .arrow.shader { stroke: var(--shader); fill: none; }
+svg .arrow.hot    { stroke: var(--accent); fill: none; }
+svg .arrow.ok     { stroke: var(--ok); fill: none; }
+svg .arrow.bad    { stroke: var(--bad); fill: none; }
+svg .arrow.light  { stroke: var(--light); fill: none; }
+svg .arrow.thick  { stroke-width: 3; }
+svg .dashed       { stroke-dasharray: 6 4; }
+svg :where(line.dashed, path.dashed, rect.dashed, circle.dashed, polygon.dashed, polyline.dashed) { stroke: var(--fg-faint); fill: none; }
+svg .flowing { stroke-dasharray: 6 5; animation: flowing 1.2s linear infinite; }
+@keyframes flowing { to { stroke-dashoffset: -22; } }
+svg .head         { fill: var(--fg-soft); }
+svg .head.cpu     { fill: var(--cpu); stroke: none; }
+svg .head.gpu     { fill: var(--gpu); stroke: none; }
+svg .head.mem     { fill: var(--mem); stroke: none; }
+svg .head.shader  { fill: var(--shader); stroke: none; }
+svg .head.hot     { fill: var(--accent); stroke: none; }
+svg .head.ok      { fill: var(--ok); stroke: none; }
+svg .head.bad     { fill: var(--bad); stroke: none; }
+svg .head.light   { fill: var(--light); stroke: none; }
+svg .t-cpu,    svg text.t-cpu    { fill: var(--cpu); }
+svg .t-gpu,    svg text.t-gpu    { fill: var(--gpu); }
+svg .t-mem,    svg text.t-mem    { fill: var(--mem); }
+svg .t-shader, svg text.t-shader { fill: var(--shader); }
+svg .t-hot,    svg text.t-hot    { fill: var(--accent); }
+svg .t-ok,     svg text.t-ok     { fill: var(--ok); }
+svg .t-bad,    svg text.t-bad    { fill: var(--bad); }
+svg .t-light,  svg text.t-light  { fill: var(--light); }
+svg .t-faint,  svg text.t-faint  { fill: var(--fg-faint); }
+svg a:hover rect, svg a:hover circle { stroke-width: 2.5; }
+svg a:hover text { text-decoration: underline; }
+svg .handle { fill: var(--accent); stroke: var(--bg-raised); stroke-width: 2.5; cursor: grab; touch-action: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
+svg .handle:hover, svg .handle:focus-visible { stroke: var(--fg); outline: none; }
+svg .handle.dragging { cursor: grabbing; }
+svg .pick { cursor: pointer; }
+svg .pick:hover, svg .pick:focus-visible { stroke-width: 3; outline: none; }
+svg g.pick:hover > :is(rect, circle, polygon), svg g.pick:focus-visible > :is(rect, circle, polygon) { stroke-width: 3; }
+svg g.pick text { pointer-events: none; }
+svg .off { opacity: 0.28; }
+svg .hide { display: none; }
+.card { fill: var(--bg-raised); stroke: var(--line); stroke-width: 1; }</style><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker><marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker><marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker><marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker><marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker><marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker><marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker><marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker><marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker></defs><rect class="card" x="-15.5" y="-15.5" width="791" height="245" rx="12"/>
+    <rect x="30" y="34" width="150" height="150" class="paper"/><path d="M30,34h4.7v2.3h-4.7zM144.8,34h9.4v2.3h-9.4zM30,36.3h4.7v2.3h-4.7zM76.9,36.3h2.3v2.3h-2.3zM144.8,36.3h9.4v2.3h-9.4zM30,38.7h4.7v2.3h-4.7zM72.2,38.7h7v2.3h-7zM142.5,38.7h14.1v2.3h-14.1zM175.3,38.7h2.3v2.3h-2.3zM30,41h4.7v2.3h-4.7zM69.8,41h7v2.3h-7zM79.2,41h14.1v2.3h-14.1zM144.8,41h2.3v2.3h-2.3zM149.5,41h11.7v2.3h-11.7zM170.6,41h9.4v2.3h-9.4zM30,43.4h2.3v2.3h-2.3zM65.2,43.4h9.4v2.3h-9.4zM81.6,43.4h16.4v2.3h-16.4zM147.2,43.4h16.4v2.3h-16.4zM165.9,43.4h11.7v2.3h-11.7zM48.8,45.7h7v2.3h-7zM62.8,45.7h9.4v2.3h-9.4zM86.3,45.7h11.7v2.3h-11.7zM144.8,45.7h32.8v2.3h-32.8zM46.4,48.1h9.4v2.3h-9.4zM60.5,48.1h7v2.3h-7zM144.8,48.1h9.4v2.3h-9.4zM156.6,48.1h18.8v2.3h-18.8zM46.4,50.4h9.4v2.3h-9.4zM60.5,50.4h4.7v2.3h-4.7zM144.8,50.4h9.4v2.3h-9.4zM158.9,50.4h16.4v2.3h-16.4zM44.1,52.8h9.4v2.3h-9.4zM135.5,52.8h7v2.3h-7zM147.2,52.8h7v2.3h-7zM158.9,52.8h16.4v2.3h-16.4zM44.1,55.1h9.4v2.3h-9.4zM135.5,55.1h9.4v2.3h-9.4zM147.2,55.1h7v2.3h-7zM158.9,55.1h16.4v2.3h-16.4zM41.7,57.4h14.1v2.3h-14.1zM137.8,57.4h9.4v2.3h-9.4zM149.5,57.4h2.3v2.3h-2.3zM161.3,57.4h14.1v2.3h-14.1zM44.1,59.8h9.4v2.3h-9.4zM140.2,59.8h9.4v2.3h-9.4zM161.3,59.8h7v2.3h-7zM109.7,62.1h2.3v2.3h-2.3zM133.1,62.1h4.7v2.3h-4.7zM142.5,62.1h9.4v2.3h-9.4zM102.7,64.5h11.7v2.3h-11.7zM133.1,64.5h7v2.3h-7zM144.8,64.5h7v2.3h-7zM100.3,66.8h14.1v2.3h-14.1zM128.4,66.8h4.7v2.3h-4.7zM135.5,66.8h4.7v2.3h-4.7zM90.9,69.2h21.1v2.3h-21.1zM126.1,69.2h16.4v2.3h-16.4zM83.9,71.5h23.4v2.3h-23.4zM126.1,71.5h16.4v2.3h-16.4zM147.2,71.5h7v2.3h-7zM86.3,73.8h7v2.3h-7zM123.8,73.8h21.1v2.3h-21.1zM147.2,73.8h7v2.3h-7zM44.1,76.2h2.3v2.3h-2.3zM123.8,76.2h14.1v2.3h-14.1zM142.5,76.2h2.3v2.3h-2.3zM147.2,76.2h7v2.3h-7zM158.9,76.2h2.3v2.3h-2.3zM44.1,78.5h4.7v2.3h-4.7zM112,78.5h4.7v2.3h-4.7zM123.8,78.5h9.4v2.3h-9.4zM147.2,78.5h14.1v2.3h-14.1zM163.6,78.5h4.7v2.3h-4.7zM44.1,80.9h4.7v2.3h-4.7zM79.2,80.9h4.7v2.3h-4.7zM112,80.9h4.7v2.3h-4.7zM123.8,80.9h14.1v2.3h-14.1zM147.2,80.9h11.7v2.3h-11.7zM161.3,80.9h9.4v2.3h-9.4zM41.7,83.2h7v2.3h-7zM76.9,83.2h14.1v2.3h-14.1zM112,83.2h7v2.3h-7zM123.8,83.2h14.1v2.3h-14.1zM147.2,83.2h11.7v2.3h-11.7zM161.3,83.2h11.7v2.3h-11.7zM44.1,85.6h4.7v2.3h-4.7zM53.4,85.6h2.3v2.3h-2.3zM81.6,85.6h14.1v2.3h-14.1zM112,85.6h7v2.3h-7zM123.8,85.6h11.7v2.3h-11.7zM147.2,85.6h25.8v2.3h-25.8zM30,87.9h4.7v2.3h-4.7zM41.7,87.9h14.1v2.3h-14.1zM88.6,87.9h7v2.3h-7zM102.7,87.9h2.3v2.3h-2.3zM109.7,87.9h9.4v2.3h-9.4zM123.8,87.9h11.7v2.3h-11.7zM147.2,87.9h28.1v2.3h-28.1zM30,90.3h9.4v2.3h-9.4zM41.7,90.3h14.1v2.3h-14.1zM100.3,90.3h4.7v2.3h-4.7zM109.7,90.3h9.4v2.3h-9.4zM121.4,90.3h11.7v2.3h-11.7zM149.5,90.3h25.8v2.3h-25.8zM30,92.6h23.4v2.3h-23.4zM81.6,92.6h4.7v2.3h-4.7zM98,92.6h9.4v2.3h-9.4zM112,92.6h18.8v2.3h-18.8zM149.5,92.6h25.8v2.3h-25.8zM34.7,94.9h18.8v2.3h-18.8zM81.6,94.9h4.7v2.3h-4.7zM95.6,94.9h9.4v2.3h-9.4zM112,94.9h16.4v2.3h-16.4zM147.2,94.9h23.4v2.3h-23.4zM30,97.3h9.4v2.3h-9.4zM41.7,97.3h9.4v2.3h-9.4zM81.6,97.3h23.4v2.3h-23.4zM112,97.3h4.7v2.3h-4.7zM144.8,97.3h16.4v2.3h-16.4zM163.6,97.3h2.3v2.3h-2.3zM30,99.6h18.8v2.3h-18.8zM62.8,99.6h4.7v2.3h-4.7zM79.2,99.6h14.1v2.3h-14.1zM95.6,99.6h9.4v2.3h-9.4zM109.7,99.6h7v2.3h-7zM144.8,99.6h9.4v2.3h-9.4zM30,102h23.4v2.3h-23.4zM62.8,102h7v2.3h-7zM79.2,102h9.4v2.3h-9.4zM95.6,102h7v2.3h-7zM109.7,102h7v2.3h-7zM144.8,102h4.7v2.3h-4.7zM32.3,104.3h23.4v2.3h-23.4zM62.8,104.3h9.4v2.3h-9.4zM76.9,104.3h2.3v2.3h-2.3zM81.6,104.3h9.4v2.3h-9.4zM98,104.3h2.3v2.3h-2.3zM105,104.3h14.1v2.3h-14.1zM30,106.7h23.4v2.3h-23.4zM65.2,106.7h14.1v2.3h-14.1zM81.6,106.7h11.7v2.3h-11.7zM100.3,106.7h21.1v2.3h-21.1zM30,109h11.7v2.3h-11.7zM51.1,109h4.7v2.3h-4.7zM67.5,109h28.1v2.3h-28.1zM98,109h11.7v2.3h-11.7zM112,109h11.7v2.3h-11.7zM137.8,109h2.3v2.3h-2.3zM30,111.3h4.7v2.3h-4.7zM39.4,111.3h18.8v2.3h-18.8zM67.5,111.3h39.8v2.3h-39.8zM112,111.3h14.1v2.3h-14.1zM135.5,111.3h7v2.3h-7zM173,111.3h7v2.3h-7zM39.4,113.7h21.1v2.3h-21.1zM69.8,113.7h9.4v2.3h-9.4zM83.9,113.7h23.4v2.3h-23.4zM114.4,113.7h14.1v2.3h-14.1zM135.5,113.7h7v2.3h-7zM168.3,113.7h11.7v2.3h-11.7zM41.7,116h21.1v2.3h-21.1zM69.8,116h9.4v2.3h-9.4zM83.9,116h4.7v2.3h-4.7zM90.9,116h7v2.3h-7zM100.3,116h7v2.3h-7zM114.4,116h9.4v2.3h-9.4zM135.5,116h7v2.3h-7zM165.9,116h11.7v2.3h-11.7zM41.7,118.4h21.1v2.3h-21.1zM72.2,118.4h7v2.3h-7zM81.6,118.4h2.3v2.3h-2.3zM95.6,118.4h2.3v2.3h-2.3zM100.3,118.4h9.4v2.3h-9.4zM116.7,118.4h7v2.3h-7zM135.5,118.4h7v2.3h-7zM163.6,118.4h11.7v2.3h-11.7zM41.7,120.7h7v2.3h-7zM53.4,120.7h11.7v2.3h-11.7zM72.2,120.7h4.7v2.3h-4.7zM81.6,120.7h4.7v2.3h-4.7zM102.7,120.7h7v2.3h-7zM119.1,120.7h4.7v2.3h-4.7zM137.8,120.7h4.7v2.3h-4.7zM163.6,120.7h4.7v2.3h-4.7zM41.7,123.1h7v2.3h-7zM55.8,123.1h9.4v2.3h-9.4zM81.6,123.1h2.3v2.3h-2.3zM102.7,123.1h7v2.3h-7zM121.4,123.1h4.7v2.3h-4.7zM137.8,123.1h4.7v2.3h-4.7zM44.1,125.4h2.3v2.3h-2.3zM58.1,125.4h7v2.3h-7zM79.2,125.4h4.7v2.3h-4.7zM137.8,125.4h4.7v2.3h-4.7zM44.1,127.8h2.3v2.3h-2.3zM79.2,127.8h4.7v2.3h-4.7zM137.8,127.8h4.7v2.3h-4.7zM165.9,127.8h4.7v2.3h-4.7zM79.2,130.1h4.7v2.3h-4.7zM140.2,130.1h2.3v2.3h-2.3zM165.9,130.1h4.7v2.3h-4.7zM46.4,132.4h4.7v2.3h-4.7zM62.8,132.4h2.3v2.3h-2.3zM79.2,132.4h4.7v2.3h-4.7zM109.7,132.4h4.7v2.3h-4.7zM165.9,132.4h4.7v2.3h-4.7zM46.4,134.8h4.7v2.3h-4.7zM60.5,134.8h7v2.3h-7zM79.2,134.8h2.3v2.3h-2.3zM112,134.8h4.7v2.3h-4.7zM163.6,134.8h7v2.3h-7zM44.1,137.1h7v2.3h-7zM60.5,137.1h7v2.3h-7zM76.9,137.1h4.7v2.3h-4.7zM112,137.1h7v2.3h-7zM163.6,137.1h7v2.3h-7zM44.1,139.5h7v2.3h-7zM60.5,139.5h11.7v2.3h-11.7zM79.2,139.5h2.3v2.3h-2.3zM95.6,139.5h7v2.3h-7zM112,139.5h7v2.3h-7zM163.6,139.5h7v2.3h-7zM41.7,141.8h9.4v2.3h-9.4zM58.1,141.8h14.1v2.3h-14.1zM93.3,141.8h9.4v2.3h-9.4zM112,141.8h9.4v2.3h-9.4zM163.6,141.8h7v2.3h-7zM41.7,144.2h9.4v2.3h-9.4zM58.1,144.2h14.1v2.3h-14.1zM88.6,144.2h14.1v2.3h-14.1zM114.4,144.2h7v2.3h-7zM144.8,144.2h2.3v2.3h-2.3zM165.9,144.2h4.7v2.3h-4.7zM30,146.5h2.3v2.3h-2.3zM41.7,146.5h9.4v2.3h-9.4zM60.5,146.5h2.3v2.3h-2.3zM65.2,146.5h9.4v2.3h-9.4zM86.3,146.5h14.1v2.3h-14.1zM114.4,146.5h7v2.3h-7zM137.8,146.5h11.7v2.3h-11.7zM165.9,146.5h2.3v2.3h-2.3zM30,148.8h18.8v2.3h-18.8zM65.2,148.8h9.4v2.3h-9.4zM86.3,148.8h11.7v2.3h-11.7zM102.7,148.8h21.1v2.3h-21.1zM126.1,148.8h7v2.3h-7zM135.5,148.8h11.7v2.3h-11.7zM151.9,148.8h7v2.3h-7zM30,151.2h18.8v2.3h-18.8zM67.5,151.2h9.4v2.3h-9.4zM83.9,151.2h7v2.3h-7zM98,151.2h25.8v2.3h-25.8zM128.4,151.2h16.4v2.3h-16.4zM154.2,151.2h7v2.3h-7zM30,153.5h9.4v2.3h-9.4zM41.7,153.5h4.7v2.3h-4.7zM67.5,153.5h9.4v2.3h-9.4zM83.9,153.5h7v2.3h-7zM95.6,153.5h18.8v2.3h-18.8zM130.8,153.5h11.7v2.3h-11.7zM156.6,153.5h7v2.3h-7zM69.8,155.9h7v2.3h-7zM83.9,155.9h4.7v2.3h-4.7zM128.4,155.9h16.4v2.3h-16.4zM158.9,155.9h7v2.3h-7zM69.8,158.2h7v2.3h-7zM126.1,158.2h21.1v2.3h-21.1zM161.3,158.2h7v2.3h-7zM58.1,160.6h2.3v2.3h-2.3zM69.8,160.6h7v2.3h-7zM128.4,160.6h14.1v2.3h-14.1zM144.8,160.6h4.7v2.3h-4.7zM165.9,160.6h4.7v2.3h-4.7zM55.8,162.9h4.7v2.3h-4.7zM69.8,162.9h7v2.3h-7zM37,165.3h4.7v2.3h-4.7zM55.8,165.3h4.7v2.3h-4.7zM72.2,165.3h2.3v2.3h-2.3zM100.3,165.3h4.7v2.3h-4.7zM37,167.6h7v2.3h-7zM55.8,167.6h4.7v2.3h-4.7zM95.6,167.6h9.4v2.3h-9.4zM154.2,167.6h4.7v2.3h-4.7zM37,169.9h9.4v2.3h-9.4zM53.4,169.9h7v2.3h-7zM93.3,169.9h9.4v2.3h-9.4zM149.5,169.9h9.4v2.3h-9.4zM39.4,172.3h9.4v2.3h-9.4zM53.4,172.3h7v2.3h-7zM88.6,172.3h11.7v2.3h-11.7zM119.1,172.3h2.3v2.3h-2.3zM147.2,172.3h11.7v2.3h-11.7zM41.7,174.6h9.4v2.3h-9.4zM53.4,174.6h4.7v2.3h-4.7zM81.6,174.6h16.4v2.3h-16.4zM112,174.6h16.4v2.3h-16.4zM142.5,174.6h14.1v2.3h-14.1zM44.1,177h7v2.3h-7zM53.4,177h4.7v2.3h-4.7zM76.9,177h16.4v2.3h-16.4zM112,177h18.8v2.3h-18.8zM142.5,177h16.4v2.3h-16.4zM46.4,179.3h4.7v2.3h-4.7zM53.4,179.3h4.7v2.3h-4.7zM74.5,179.3h14.1v2.3h-14.1zM114.4,179.3h14.1v2.3h-14.1zM140.2,179.3h21.1v2.3h-21.1zM48.8,181.7h2.3v2.3h-2.3zM72.2,181.7h11.7v2.3h-11.7zM140.2,181.7h7v2.3h-7zM154.2,181.7h11.7v2.3h-11.7z" fill="rgb(86,142,80)"/>
+    <text x="105" y="22" class="mid small">64 × 64 texels</text><text x="105" y="204" class="mid small">31 % drawn</text>
+    <rect x="212" y="34" width="150" height="150" class="paper"/><path d="M324.5,34h9.4v9.4h-9.4zM324.5,43.4h37.5v9.4h-37.5zM221.4,52.8h18.8v9.4h-18.8zM315.1,52.8h18.8v9.4h-18.8zM343.3,52.8h9.4v9.4h-9.4zM287,62.1h9.4v9.4h-9.4zM315.1,62.1h9.4v9.4h-9.4zM305.8,71.5h28.1v9.4h-28.1zM221.4,80.9h9.4v9.4h-9.4zM268.3,80.9h9.4v9.4h-9.4zM305.8,80.9h9.4v9.4h-9.4zM333.9,80.9h18.8v9.4h-18.8zM212,90.3h18.8v9.4h-18.8zM277.6,90.3h9.4v9.4h-9.4zM296.4,90.3h18.8v9.4h-18.8zM333.9,90.3h18.8v9.4h-18.8zM212,99.6h18.8v9.4h-18.8zM258.9,99.6h37.5v9.4h-37.5zM221.4,109h18.8v9.4h-18.8zM249.5,109h37.5v9.4h-37.5zM296.4,109h9.4v9.4h-9.4zM315.1,109h9.4v9.4h-9.4zM352.6,109h9.4v9.4h-9.4zM221.4,118.4h9.4v9.4h-9.4zM240.1,118.4h9.4v9.4h-9.4zM315.1,118.4h9.4v9.4h-9.4zM258.9,127.8h9.4v9.4h-9.4zM343.3,127.8h9.4v9.4h-9.4zM221.4,137.1h9.4v9.4h-9.4zM240.1,137.1h9.4v9.4h-9.4zM296.4,137.1h9.4v9.4h-9.4zM343.3,137.1h9.4v9.4h-9.4zM212,146.5h18.8v9.4h-18.8zM249.5,146.5h9.4v9.4h-9.4zM268.3,146.5h37.5v9.4h-37.5zM315.1,146.5h9.4v9.4h-9.4zM333.9,146.5h9.4v9.4h-9.4zM249.5,155.9h9.4v9.4h-9.4zM315.1,155.9h9.4v9.4h-9.4zM221.4,165.3h9.4v9.4h-9.4zM277.6,165.3h9.4v9.4h-9.4zM230.8,174.6h9.4v9.4h-9.4zM258.9,174.6h9.4v9.4h-9.4zM296.4,174.6h9.4v9.4h-9.4zM324.5,174.6h18.8v9.4h-18.8z" fill="rgb(86,142,80)"/>
+    <text x="287" y="22" class="mid small">16 × 16 texels</text><text x="287" y="204" class="mid small">27 % drawn</text>
+    <rect x="394" y="34" width="150" height="150" class="paper"/><path d="M506.5,34h18.8v18.8h-18.8zM487.8,71.5h37.5v18.8h-37.5zM394,90.3h18.8v18.8h-18.8zM450.3,90.3h37.5v18.8h-37.5zM431.5,109h18.8v18.8h-18.8zM469,109h18.8v18.8h-18.8zM487.8,146.5h18.8v18.8h-18.8zM506.5,165.3h18.8v18.8h-18.8z" fill="rgb(86,142,80)"/>
+    <text x="469" y="22" class="mid small">8 × 8 texels</text><text x="469" y="204" class="mid small">16 % drawn</text>
+    <rect x="576" y="34" width="150" height="150" class="paper"/><path d="" fill="rgb(86,142,80)"/>
+    <text x="651" y="22" class="mid small">4 × 4 texels</text><text x="651" y="204" class="mid small">0 % drawn</text>
+  </svg>
