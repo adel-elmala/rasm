@@ -2372,18 +2372,11 @@ namespace
         {.name = "occlusion",     .build = buildSponza,        .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
          .metalFraction = 0.031},
         {.name = "occlusion_ortho", .build = buildHelmetOrtho, .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.014},
-<<<<<<< HEAD
         // The arcade is dark: its exposure goes up, by what its tiles measure. The brighter image shows more of sponza's
         // filtering differences: 2.64 % of the pixels past 16 levels on WARP, 3.3 % on an Apple M4.
         {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0274, .webgpuThreshold = 16, .webgpuFraction = 0.034, .metalThreshold = 16,
          .metalFraction = 0.034},
-        {.name = "sky",           .build = buildSky,           .frames = 8},
-=======
-        // The arcade is dark: its exposure goes up, by what its tiles measure.
-        {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
-         .metalFraction = 0.031},
         {.name = "sky",           .build = buildSky,           .frames = 8, .d3d12Threshold = 16, .d3d12Fraction = 0.0035, .webgpuThreshold = 16, .webgpuFraction = 0.0035},
->>>>>>> edda53d6 (test: the golden of the sky test)
         {.name = "sky_later",     .build = buildSkyLater,      .frames = 8, .threshold = 0, .fraction = 0.0, .sameAs = "sky"},
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
@@ -2403,7 +2396,7 @@ namespace
         {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0066},
         // Attachments placed by the Animate pass, each checked by a pick probe against the CPU sampler.
         {.name = "attachments",   .build = buildAttachments,   .time = 0.6, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0064},
-        {.name = "turning",       .build = buildTurningInPose, .time = 0.7},
+        {.name = "turning",       .build = buildTurningInPose, .time = 0.7, .d3d12Threshold = 16, .d3d12Fraction = 0.0064, .webgpuThreshold = 16, .webgpuFraction = 0.0025, .metalThreshold = 16, .metalFraction = 0.0025},
         {.name = "turning_root",  .build = buildTurningByRoot, .time = 0.7, .threshold = 2, .fraction = 0.0005, .sameAs = "turning"},
         {.name = "attachments_taa", .build = buildAttachments, .taa = true, .frames = 16, .time = 0.6, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
         // Particles spawned by one step at their own times, sorted, weighted, soft against the crates; then made again.
