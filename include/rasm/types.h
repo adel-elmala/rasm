@@ -259,6 +259,7 @@ namespace rasm
         bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
         std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
+        // The geometryPool* sizes are limits: each buffer starts small and grows with the meshes (only the sub-mesh table and the points are made whole).
         uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB, and 12 B for a copy of the position alone, which shadow maps read: 24 MiB
         uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB, made with the first mesh that has some
         uint32_t     geometryPoolSkins       = 1u << 20; // a skinned vertex's joints and weights, 16 B each: 16 MiB, made with the first skinned mesh
@@ -316,6 +317,7 @@ namespace rasm
         bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
         std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
+        // The geometryPool* sizes are limits: each buffer starts small and grows with the meshes (only the sub-mesh table and the points are made whole).
         uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB, and 12 B for a copy of the position alone, which shadow maps read: 24 MiB
         uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB, made with the first mesh that has some
         uint32_t     geometryPoolSkins       = 1u << 20; // a skinned vertex's joints and weights, 16 B each: 16 MiB, made with the first skinned mesh
@@ -518,15 +520,6 @@ namespace rasm
         Format                          imageFormat;
         uint32_t                        width   = 0; // swapchain extent in pixels
         uint32_t                        height  = 0;
-    };
-
-    struct TextureRaw
-    {
-        uint32_t                    width       = 0;
-        uint32_t                    height      = 0;
-        Format                      format      = Format::UNKNOWN;  // the format of levels
-        std::vector<unsigned char>  levels;                         // every level, one after another, mips made or from the file
-        std::vector<uint64_t>       levelSizes;
     };
 
     struct EnvironmentRaw

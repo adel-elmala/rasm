@@ -196,6 +196,21 @@ namespace rasm
         // The texture was destroyed through RenderContext while it decoded, so there is nothing to fill.
         if (!renderer->ctx.isAlive(load.handle))
             return true;
+        // A glTF's texture takes its memory now (createImportTexture).
+        if (load.levels && !load.created)
+        {
+            TextureDesc full = renderer->ctx.getTextureDesc(load.handle);
+            full.width = raw.width;
+            full.height = raw.height;
+            full.mipLevels = static_cast<uint32_t>(raw.levelSizes.size());
+            if (!renderer->ctx.replaceTexture(load.handle, full))
+            {
+                spdlog::error("Failed to create texture {}; its materials go without it.", load.path);
+                renderer->destroyTexture(load.handle);
+                return true;
+            }
+            load.created = true;
+        }
         const TextureDesc &desc = renderer->ctx.getTextureDesc(load.handle);
 
         // A material may already sample the texture, so a failed decode or upload leaves it plain (white, or a flat

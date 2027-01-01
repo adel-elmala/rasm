@@ -42,6 +42,7 @@ namespace rasm
             std::shared_ptr<const TextureRaw>   levels;
             uint64_t                            bytes       = 0;
             TextureFillProgress                 progress;               // the parts filled so far (P24)
+            bool                                created     = false;    // a glTF's texture has its real size, no longer a placeholder's (P68)
             bool                                filled      = false;    // its copies are on their way: it is loaded once the load uploads reach uploadValue
             uint64_t                            uploadValue = 0;
         };

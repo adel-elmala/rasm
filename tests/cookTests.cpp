@@ -113,7 +113,10 @@ namespace
         for (uint32_t size : {8u, 4u, 2u, 1u})
         {
             for (uint32_t i = 0; i < size * size; ++i)
-                raw.levels.insert(raw.levels.end(), {static_cast<unsigned char>(i * 30), 200, static_cast<unsigned char>(255 - i * 30), 255});
+            {
+                const unsigned char texel[4] = {static_cast<unsigned char>(i * 30), 200, static_cast<unsigned char>(255 - i * 30), 255};
+                raw.levels.append(texel, sizeof(texel));
+            }
             raw.levelSizes.push_back(static_cast<uint64_t>(size) * size * 4);
         }
         return raw;

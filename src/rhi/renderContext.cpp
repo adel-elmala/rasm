@@ -1527,6 +1527,51 @@ namespace rasm
         return true;
     }
 
+    // The copy runs on the frames' queue, after the loads' fills of the old buffer, and is done when this returns: what
+    // is filled next, by a frame or by a load on the transfer queue, lands on top of it. The frames under way keep
+    // reading the old buffer, which is freed after them. On failure the old buffer stays.
+    bool RenderContext::growBuffer(const BufferHandle &buffer, uint64_t size)
+    {
+        auto *oldBuffer = lookup(impl->buffers, buffer, __func__);
+        if (!oldBuffer || !checkArgument(size > oldBuffer->desc.size, __func__, "the new size must be larger.") || !checkArgument(!oldBuffer->desc.hostVisible && !oldBuffer->desc.hostReadable, __func__, "only a device-local buffer grows."))
+            return false;
+
+        rhi::UploadManager &loads = impl->loadUploads();
+        if (!loads.flush())
+            return false;
+        BufferDesc desc = oldBuffer->desc;
+        const uint64_t oldSize = desc.size;
+        desc.size = size;
+        auto *newBuffer = impl->device->createBuffer(desc);
+        if (!newBuffer)
+            return false;
+        if (!impl->uploads.copyBuffer(oldBuffer, newBuffer, oldSize, loads.lastSubmit()))
+        {
+            impl->retireBuffer(newBuffer);
+            return false;
+        }
+        impl->retireBuffer(oldBuffer);
+        impl->buffers.objects[buffer.index] = newBuffer;
+        return true;
+    }
+
+    bool RenderContext::replaceTexture(const TextureHandle &texture, const TextureDesc &desc)
+    {
+        if (!lookup(impl->textures, texture, __func__) || !checkArgument(impl->textures.attachments[texture.index] == 0 && !impl->isSwapchainImage(texture), __func__, "a render target's texture changes with resizeRenderTarget."))
+            return false;
+        // createTexture checks the desc; the new handle only carries the texture over to the old one.
+        const TextureHandle carrier = createTexture(desc);
+        if (!carrier.isValid())
+            return false;
+        rhi::Texture *replacement = impl->textures.objects[carrier.index];
+        impl->textures.objects[carrier.index] = nullptr;
+        impl->textures.handles.release(carrier.index, carrier.generation);
+        impl->replaceTexture(texture, replacement);
+        if (const uint32_t slot = impl->textures.slots[texture.index]; slot != UINT32_MAX)
+            impl->device->updateBindlessTexture(impl->bindlessSet, slot, replacement, impl->samplers[static_cast<size_t>(impl->slotSamplers[slot])]);
+        return true;
+    }
+
     // A window gets a swapchain: the device's own surface for the main window, a surface of its own for another; a
     // headless context gives it an offscreen one of the window's size.
     bool RenderContext::createSwapchain(const Window &data)

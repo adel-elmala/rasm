@@ -3,6 +3,7 @@
 
 #include "rasm/types.h"
 #include "rasm/render/renderContext.h"
+#include "rhi/textureRaw.h"
 
 #include <cstddef>
 #include <cstdint>

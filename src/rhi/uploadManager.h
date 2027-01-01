@@ -18,6 +18,7 @@ namespace rasm::rhi
         bool                        uploadTexture(Texture* dst, const TextureLevel* levels, uint32_t levelCount);
         bool                        uploadTexture(Texture* dst, const TextureLevel* levels, uint32_t levelCount, TextureFillProgress& progress, uint64_t maxBytes);
         bool                        flush();
+        bool                        copyBuffer(Buffer* src, Buffer* dst, uint64_t size, const FenceWait& after);
         FenceWait                   lastSubmit() const;
         uint64_t                    coveredValue() const;
         void                        waitFor(const FenceWait* waits, uint32_t count);
