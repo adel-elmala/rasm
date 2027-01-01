@@ -10,7 +10,8 @@ and blue swapped, so the quad comes out blue. The callback reads the target's te
 callback, checks that a history target's copies swap each frame, and that a call that would start a frame is refused
 while the graph records; a rasm_commands kept past its callback is refused too, and a graph whose renderer was
 destroyed fails cleanly. With --slangc, the pass's pipeline is made from SPIR-V that slangc compiles from the same
-source, which checks the SPIR-V path of rasm_create_pipeline. The debug calls (the debug view, frozen culling,
+source, which checks the SPIR-V path of rasm_create_pipeline; with --backend another than vulkan, SPIR-V must be
+refused. The debug calls (the debug view, frozen culling,
 the meshlet path, the inspection) are set and read back. The structs below mirror include/rasm/rasm_c.h field by field.
 
 The UI: the renderer runs with the UI on and a UI callback that is a Python function. It checks Dear ImGui's
@@ -26,7 +27,7 @@ code, has no file; rasm_save_mesh_file writes it as a .rmesh, the save names it,
 file whose path leaves the asset root is refused.
 
     python tests/c_api/ctypes_smoke.py <path to rasm_c.dll / librasm_c.dylib / librasm_c.so>
-        [--shader-dir DIR] [--frames N] [--out frame.png] [--validation] [--slangc PATH] [--cimgui PATH]
+        [--shader-dir DIR] [--frames N] [--out frame.png] [--validation] [--slangc PATH] [--cimgui PATH] [--backend NAME]
 
 Without --shader-dir the library looks for its shaders beside itself, where `cmake --install` puts them.
 Exit code 0 when the picture is right.
@@ -44,6 +45,8 @@ API_VERSION = 2 << 16
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
+SHADER_LIBRARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shaders", "lib")
+BACKENDS = ("vulkan", "dx12", "metal", "webgpu")     # by RASM_BACKEND_*
 
 ERROR_INVALID_ARGUMENT = -1
 ERROR_FAILED = -2
@@ -262,9 +265,10 @@ class PipelineDesc(Structure):
 
 
 # Draws the texture in the push constants over the whole output, red and blue swapped.
+# gpuPtr.slang declares the textures, so the same source runs on every backend.
 SWAP_SHADER = b"""
-[[vk::binding(0, 0)]] Sampler2D gTextures[];
-struct Push { uint source; uint padding[3]; };
+#include "gpuPtr.slang"
+struct Push { uint4 source; };   // the slot in x
 [[vk::push_constant]] ConstantBuffer<Push> pc;
 struct VSOutput { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
 [shader("vertex")] VSOutput vertMain(uint vertexID : SV_VertexID)
@@ -276,7 +280,7 @@ struct VSOutput { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
 }
 [shader("fragment")] float4 fragMain(VSOutput input) : SV_TARGET
 {
-    return float4(gTextures[pc.source].Sample(input.uv).bgr, 1.0);
+    return float4(getTexture(pc.source.x).Sample(input.uv).bgr, 1.0);
 }
 """
 
@@ -510,13 +514,13 @@ def compile_spirv(slangc, source):
             file.write(source)
         for entry, stage in (("vertMain", "vertex"), ("fragMain", "fragment")):
             out = os.path.join(folder, stage + ".spv")
-            subprocess.run([os.path.abspath(slangc), path, "-target", "spirv", "-entry", entry, "-stage", stage, "-o", out], check=True)
+            subprocess.run([os.path.abspath(slangc), path, "-target", "spirv", "-entry", entry, "-stage", stage, "-I", SHADER_LIBRARY, "-o", out], check=True)
             with open(out, "rb") as file:
                 stages.append(file.read())
     return stages
 
 
-def draw_graph(lib, renderer, scene, camera, frames, errors, slangc):
+def draw_graph(lib, renderer, scene, camera, frames, errors, slangc, backend):
     """Builds a graph with a Python pass and draws its frames; the last one is copied back. Returns the graph, the
     readback and the callback's counts."""
     graph = c_void_p()
@@ -559,7 +563,18 @@ def draw_graph(lib, renderer, scene, camera, frames, errors, slangc):
     pipeline_desc.source = SWAP_SHADER
     pipeline = lib.rasm_create_pipeline(renderer, byref(pipeline_desc))
     check(pipeline.id != 0, "rasm_create_pipeline from Slang source", lib)
-    if slangc:
+    if backend != "vulkan":
+        # SPIR-V is for Vulkan alone: another backend refuses it before the device reads the bytes.
+        words = ctypes.create_string_buffer(20)
+        refused = PipelineDesc()
+        lib.rasm_pipeline_desc_init(byref(refused), ctypes.sizeof(refused))
+        refused.vertex = ShaderStage(None, ctypes.cast(words, c_void_p), len(words))
+        refused.fragment = refused.vertex
+        before = len(errors)
+        check(lib.rasm_create_pipeline(renderer, byref(refused)).id == 0 and b"only the Vulkan backend takes SPIR-V" in lib.rasm_get_last_error(),
+              "SPIR-V is refused on another backend than Vulkan", lib)
+        del errors[before:]
+    elif slangc:
         # The same shader from SPIR-V: the pass draws with this one, so the picture checks the SPIR-V path.
         vertex, fragment = compile_spirv(slangc, SWAP_SHADER)
         spirv = (ctypes.create_string_buffer(vertex, len(vertex)), ctypes.create_string_buffer(fragment, len(fragment)))
@@ -937,6 +952,7 @@ def main():
     parser.add_argument("--shader-pack", help="rasm-cook's shader pack: the renderer reads its shaders instead of compiling them")
     parser.add_argument("--slangc", help="also make the pass's pipeline from SPIR-V that this slangc compiles")
     parser.add_argument("--cimgui", help="a cimgui shared library: the UI callback draws a window with it")
+    parser.add_argument("--backend", choices=BACKENDS, default=BACKENDS[0], help="what renders; the library must be built with it")
     args = parser.parse_args()
 
     library = os.path.abspath(args.library)
@@ -963,6 +979,7 @@ def main():
     config.window_width = width
     config.window_height = height
     config.enable_validation = TRUE if args.validation else 0
+    config.preferred_backend = BACKENDS.index(args.backend)
     check(config.shader_pack is None, "rasm_renderer_config_init's shader_pack is NULL", lib)
     check(config.shader_pack_only == 0 and config.shader_record is None, "rasm_renderer_config_init's shader_pack_only and shader_record are off", lib)
     config.cache_dir = None
@@ -1226,7 +1243,7 @@ def main():
 
         tile_scenes(lib, renderer, scene, projection, eye, errors)
         loaded_center = scene_file(lib, renderer, scene, vertices, indices, mesh, entity, errors)
-        graph, graph_readback, graph_checks = draw_graph(lib, renderer, scene, camera, args.frames, errors, args.slangc)
+        graph, graph_readback, graph_checks = draw_graph(lib, renderer, scene, camera, args.frames, errors, args.slangc, args.backend)
         image = lib.rasm_image_create()
         try:
             check(lib.rasm_take_readback(renderer, graph_readback, image) == OK, "rasm_take_readback of the graph's frame", lib)

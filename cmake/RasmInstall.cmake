@@ -53,8 +53,8 @@ if (RASM_BUILD_TOOLS)
 endif()
 
 # The C API's shared libraries (find_package(rasm COMPONENTS c)), with what they need at run time beside them: the
-# shaders, which a relative shaderDir finds next to the library under any host program (python.exe), and on Windows the
-# dependencies' DLLs. A C program needs nothing else, not even vcpkg.
+# shaders, which a relative shaderDir finds next to the library under any host program (python.exe), and the vcpkg shared
+# libraries they load (on every system). A C program needs nothing else, not even vcpkg.
 if (RASM_C_API)
     if (WIN32)
         set(rasm_c_library_dir "${CMAKE_INSTALL_BINDIR}")
