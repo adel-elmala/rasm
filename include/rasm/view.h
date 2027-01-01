@@ -51,6 +51,7 @@ namespace rasm
         CameraHandle        camera;
         ViewOutput          output          = {};
         ViewToggle          bloom           = ViewToggle::DEFAULT;      // DEFAULT: EngineConfig::bloom
+        ViewToggle          ambientOcclusion = ViewToggle::DEFAULT;     // DEFAULT: EngineConfig::ambientOcclusion
         AntiAliasing        antiAliasing    = AntiAliasing::DEFAULT;    // DEFAULT: EngineConfig::antiAliasing
         ShadowDesc          shadows[MAX_VIEW_SHADOWS] = {};             // lights of the scene, one shadow each
         uint32_t            shadowCount     = 0;

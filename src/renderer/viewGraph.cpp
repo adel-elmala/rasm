@@ -45,6 +45,11 @@ namespace rasm
             return view.bloom == ViewToggle::DEFAULT ? config.bloom : view.bloom == ViewToggle::ON;
         }
 
+        bool getAmbientOcclusion(const View &view, const RendererConfig &config)
+        {
+            return view.ambientOcclusion == ViewToggle::DEFAULT ? config.ambientOcclusion : view.ambientOcclusion == ViewToggle::ON;
+        }
+
         // A bit per scene view a graph holds.
         uint32_t getHeldSceneViews(const GpuScene &gpuScene)
         {
@@ -302,7 +307,7 @@ namespace rasm
             if (!shadows[i].map.isValid())
                 return false;
         }
-        if (!renderer.addScenePasses(next, view.scene, view.camera, state.sceneTarget, shadows, view.shadowCount, textures.data(), static_cast<uint32_t>(textures.size())))
+        if (!renderer.addScenePasses(next, view.scene, view.camera, state.sceneTarget, shadows, view.shadowCount, textures.data(), static_cast<uint32_t>(textures.size()), getAmbientOcclusion(view, config)))
             return false;
         RenderTargetHandle resolved = state.sceneTarget;
         if (ctx.getRenderTarget(state.sceneTarget).samples > 1)

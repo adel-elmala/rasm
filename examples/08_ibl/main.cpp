@@ -11,8 +11,8 @@
 
 // Image-based lighting: a sunset photo (an equirectangular HDR image) lights the scene and shows behind it. A 7x7 grid
 // of spheres goes from rough (left) to smooth (right) and from plastic (bottom) to metal (top), beside the
-// DamagedHelmet. A directional light where the photo's sun is casts cascaded shadows; the photo's own light is not
-// shadowed.
+// DamagedHelmet. A directional light where the photo's sun is casts cascaded shadows; ambient occlusion
+// darkens the photo's own light in corners and under things (--ao off draws without it).
 
 namespace
 {
@@ -183,7 +183,7 @@ int main(int argc, char **argv)
         .depthFormat = rasm::Format::D32_SFLOAT,
     });
     const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 40.0f, .splitLambda = 0.7f});
-    if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1) || !engine.addToneMapPass(graph, sceneTarget, camera))
+    if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &shadow, 1, nullptr, 0, args.ambientOcclusion != 0) || !engine.addToneMapPass(graph, sceneTarget, camera))
         return 1;
 
     // The RASM window (F1) over the finished image.

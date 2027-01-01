@@ -191,6 +191,9 @@ namespace rasm
         addCompute(requests, "animation attach", readShaderFile(config, "passes/animate.slang"), "attachMain");
         addCompute(requests, "skin", readShaderFile(config, "passes/skin.slang"), "skinMain");
         addCompute(requests, "labelDepth", readShaderFile(config, "passes/labelDepth.slang"), "labelDepthMain");
+        const std::string occlusion = readShaderFile(config, "passes/ambientOcclusion.slang");
+        addCompute(requests, "ambientOcclusion", occlusion, "occlusionMain");
+        addCompute(requests, "ambientOcclusionBlur", occlusion, "blurMain");
         const std::string bloom = readShaderFile(config, "passes/bloom.slang");
         addCompute(requests, "bloomFirstDownsample", bloom, "firstDownsampleMain");
         addCompute(requests, "bloomDownsample", bloom, "downsampleMain");

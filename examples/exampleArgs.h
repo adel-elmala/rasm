@@ -45,6 +45,7 @@
 //   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (each runs every example; a backend this RASM
 //                      was built without, RASM_VULKAN, RASM_D3D12, RASM_METAL or RASM_WEBGPU off, stops the run with
 //                      one error)
+//   --ao on|off        EngineConfig::ambientOcclusion, for the examples that draw with render(...)
 //   --present-mode fifo|mailbox|immediate  EngineConfig::presentMode: vsync, or its two ways off
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 #if !defined(RASM_EXAMPLE_BACKEND)
@@ -58,6 +59,7 @@ struct ExampleArgs
     bool                    noCache         = false;
     bool                    noLods          = false;
     int                     transferQueue   = -1;       // 1 on, 0 off, -1 the example's own setting
+    int                     ambientOcclusion = -1;      // 1 on, 0 off, -1 the example's own setting
     const char*             cooked          = nullptr;
     const char*             shaderPack      = nullptr;
     bool                    shaderPackOnly  = false;
@@ -98,6 +100,8 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
             args.out        = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--transfer-queue") == 0)
             args.transferQueue = std::strcmp(argv[++i], "on") == 0 ? 1 : 0;
+        else if (i + 1 < argc && std::strcmp(argv[i], "--ao") == 0)
+            args.ambientOcclusion = std::strcmp(argv[++i], "on") == 0 ? 1 : 0;
         else if (i + 1 < argc && std::strcmp(argv[i], "--cooked") == 0)
             args.cooked     = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--shader-pack") == 0)
@@ -152,6 +156,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.cacheDir         = "";
     if (args.noLods)
         config.meshLods         = false;
+    if (args.ambientOcclusion >= 0)
+        config.ambientOcclusion = args.ambientOcclusion == 1;
     if (args.transferQueue >= 0)
         config.transferQueue    = args.transferQueue == 1;
     if (args.cooked != nullptr)
@@ -184,6 +190,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.cacheDir         = "";
     if (args.noLods)
         config.meshLods         = false;
+    if (args.ambientOcclusion >= 0)
+        config.ambientOcclusion = args.ambientOcclusion == 1;
     if (args.transferQueue >= 0)
         config.transferQueue    = args.transferQueue == 1;
     if (args.shaderPack != nullptr)

@@ -672,7 +672,11 @@ namespace rasm
                                      {"slotCount", offsetof(gfx::SceneData, slotCount)},
                                      {"clipPlaneCount", offsetof(gfx::SceneData, clipPlaneCount)},
                                      {"pickRect", offsetof(gfx::SceneData, pickRect)},
-                                     {"clipPlanes", offsetof(gfx::SceneData, clipPlanes)}});
+                                     {"clipPlanes", offsetof(gfx::SceneData, clipPlanes)},
+                                     {"occlusionTexture", offsetof(gfx::SceneData, occlusionTexture)},
+                                     {"occlusionRadius", offsetof(gfx::SceneData, occlusionRadius)},
+                                     {"occlusionStrength", offsetof(gfx::SceneData, occlusionStrength)},
+                                     {"occlusionPixelsPerUnit", offsetof(gfx::SceneData, occlusionPixelsPerUnit)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
                                     {{"centerHigh", offsetof(gfx::Decal, centerHigh)},

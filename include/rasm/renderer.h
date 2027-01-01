@@ -58,6 +58,7 @@ namespace rasm
     struct Environments;
     struct SceneDrawList;
     struct ShadowPasses;
+    struct OcclusionTargets;
     struct FrameStatsCollector;
     struct StatsOverlay;
     struct GLTFRaw;
@@ -290,6 +291,9 @@ namespace rasm
         void                        setCameraExposure(CameraHandle camera, float exposure);
         // The share of bloom in the tone-mapped image, 0 to 1: at 0 the bloom passes dispatch nothing.
         void                        setCameraBloomStrength(CameraHandle camera, float strength);
+        AmbientOcclusion            getCameraAmbientOcclusion(CameraHandle camera);
+        // The radius is above 0, the strength from 0 to 1. It counts in views with ambient occlusion on.
+        void                        setCameraAmbientOcclusion(CameraHandle camera, const AmbientOcclusion& occlusion);
         // A reference grid in every shaded view of the camera, over its opaque scene (rasm/grid.h); Grid{} turns it off.
         // Returns false, and keeps the grid it had, for an invalid camera or grid.
         bool                        setCameraGrid(CameraHandle camera, const Grid& grid);
@@ -314,9 +318,10 @@ namespace rasm
         void                        render(const View* views, uint32_t viewCount);
         // sampled: view textures (color targets other passes draw this frame) that the scene's materials sample. The
         // draws run after the passes that draw them, so they see this frame's image; without it a material sees this
-        // frame's or the last frame's, whichever the graph's order gives.
+        // frame's or the last frame's, whichever the graph's order gives. ambientOcclusion: the passes that find the light
+        // close surroundings hide run before the view is shaded (setCameraAmbientOcclusion); not for a depth-only target.
         bool                        addScenePasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, const SceneShadow* shadows = nullptr, uint32_t shadowCount = 0,
-                                                   const RenderTargetHandle* sampled = nullptr, uint32_t sampledCount = 0);
+                                                   const RenderTargetHandle* sampled = nullptr, uint32_t sampledCount = 0, bool ambientOcclusion = false);
         SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc);
         // Resolves a multisampled target's color 0 into a new single-sample target (weighted by brightness, so bright
         // edges stay smooth), which addBloomPasses and addToneMapPass read. Returns invalid on failure.
@@ -685,7 +690,7 @@ namespace rasm
         void                        recordSkinning();
         SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc, const RenderTargetHandle& map);
         static RenderTargetDesc     getShadowMapDesc(LightType type, const ShadowDesc& desc);
-        bool                        addSceneViewPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly, const RenderTargetHandle* sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses>& shared);
+        bool                        addSceneViewPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly, const RenderTargetHandle* sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses>& shared, bool ambientOcclusion);
         uint32_t                    createSceneView(SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly);
         void                        releaseSceneView(uint32_t view);
         void                        prepareSceneView(uint32_t view);
@@ -697,7 +702,11 @@ namespace rasm
         void                        recordLabelDepth(uint32_t view);
         void                        recordBlendSort(uint32_t view);
         void                        recordBlendSort(uint64_t sceneDataAddress, uint32_t capacity);
-        void                        drawSceneView(uint32_t view, uint32_t phase);
+        void                        drawSceneView(uint32_t view, uint32_t phase, bool depthOnly);
+        bool                        createOcclusionTargets(RenderGraph& graph, const RenderTargetHandle& renderTarget, OcclusionTargets& targets);
+        void                        addAmbientOcclusionPasses(RenderGraph& graph, uint32_t view, const OcclusionTargets& targets);
+        bool                        prepareAmbientOcclusion(uint32_t view, gfx::SceneData& sceneData);
+        void                        recordAmbientOcclusion(uint32_t view, PipelineHandle pipeline, TextureHandle source, const RenderTargetHandle& target);
         void                        drawCascade(uint32_t view);
         void                        addSceneTextures(uint32_t view);
         void                        preparePointRaster(uint32_t view, gfx::SceneData& sceneData);
