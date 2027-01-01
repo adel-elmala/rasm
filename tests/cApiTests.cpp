@@ -1630,3 +1630,18 @@ TEST_CASE("C API: a sky's defaults are the C++ ones, and its sun's color needs n
     CHECK(rasm_update_sky(nullptr, environment, &sky) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(rasm_get_sky(nullptr, environment, &sky) == RASM_ERROR_INVALID_ARGUMENT);
 }
+
+TEST_CASE("C API: a scene's fog starts from the C++ defaults")
+{
+    rasm_scene_fog fog{};
+    REQUIRE(rasm_scene_fog_init(&fog, sizeof(fog)) == RASM_OK);
+    const rasm::SceneFog defaults;
+    CHECK(fog.enabled == RASM_FALSE);
+    CHECK(fog.visibility == defaults.visibility);
+    CHECK(fog.scale_height == defaults.scaleHeight);
+    CHECK(fog.base_height == defaults.baseHeight);
+    CHECK(fog.color.y == defaults.color.y);
+    CHECK(fog.from_sky == RASM_TRUE);
+    CHECK(fog.sky_amount == defaults.skyAmount);
+    CHECK(rasm_set_scene_fog(nullptr, rasm_scene{}, &fog) == RASM_ERROR_INVALID_ARGUMENT);
+}

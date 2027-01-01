@@ -1,6 +1,7 @@
 #include "assets/sceneFormat.h"
 #include "rasm/sceneFile.h"
 #include "platform/paths.h"
+#include "renderer/fog.h"
 
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
@@ -301,6 +302,21 @@ namespace rasm
             putFloatKey(out, firstField, "haze", sky.haze);
             putVec3Key(out, firstField, "groundColor", sky.groundColor);
             putBoolKey(out, firstField, "sunDisk", sky.sunDisk);
+            out += '}';
+        }
+
+        void putFog(std::string &out, const SceneFog &fog)
+        {
+            bool first = true;
+            out += '{';
+            putBoolKey(out, first, "enabled", fog.enabled);
+            putFloatKey(out, first, "visibility", fog.visibility);
+            putFloatKey(out, first, "scaleHeight", fog.scaleHeight);
+            putKey(out, first, "baseHeight");
+            putDouble(out, fog.baseHeight);
+            putVec3Key(out, first, "color", fog.color);
+            putBoolKey(out, first, "fromSky", fog.fromSky);
+            putFloatKey(out, first, "skyAmount", fog.skyAmount);
             out += '}';
         }
 
@@ -746,6 +762,11 @@ namespace rasm
                 error = "the animation time or the environment's settings are not finite";
                 return false;
             }
+            if (!checkFog(data.fog))
+            {
+                error = "the fog's settings are out of range";
+                return false;
+            }
             for (size_t i = 0; i < data.materials.size(); ++i)
             {
                 const Material &material = data.materials[i].material;
@@ -1155,6 +1176,25 @@ namespace rasm
                 return false;
             if (environment.intensity < 0.0f)
                 return fail(reader, "intensity", "must be 0 or more");
+            return true;
+        }
+
+        bool readFog(const Json &object, Reader &reader, SceneFog &fog)
+        {
+            reader = {};
+            reader.section = "fog";
+            if (!readOptional(object, reader, "enabled", fog.enabled) || !readOptional(object, reader, "visibility", fog.visibility) ||
+                !readOptional(object, reader, "scaleHeight", fog.scaleHeight) || !readOptional(object, reader, "baseHeight", fog.baseHeight) || !readOptional(object, reader, "color", fog.color) ||
+                !readOptional(object, reader, "fromSky", fog.fromSky) || !readOptional(object, reader, "skyAmount", fog.skyAmount))
+                return false;
+            if (!(fog.visibility > 0.0f))
+                return fail(reader, "visibility", "must be over 0");
+            if (fog.scaleHeight < 0.0f)
+                return fail(reader, "scaleHeight", "must be 0 or more");
+            if (!glm::all(glm::greaterThanEqual(fog.color, glm::vec3(0.0f))))
+                return fail(reader, "color", "must be 0 or more");
+            if (!(fog.skyAmount >= 0.0f && fog.skyAmount <= 1.0f))
+                return fail(reader, "skyAmount", "must be from 0 to 1");
             return true;
         }
 
@@ -1734,6 +1774,10 @@ namespace rasm
             const Json *environment = nullptr;
             if (!readObject(root, reader, "environment", environment) || (environment != nullptr && !readEnvironment(*environment, reader, data)))
                 return false;
+            const Json *fog = nullptr;
+            reader = {};
+            if (!readObject(root, reader, "fog", fog) || (fog != nullptr && !readFog(*fog, reader, data.fog)))
+                return false;
 
             const Json *list = nullptr;
             reader = {};
@@ -1905,6 +1949,12 @@ namespace rasm
         putDouble(text, data.animationTime);
         text += ",\n  \"environment\": ";
         putEnvironment(text, data);
+        // Most scenes have none, and a file without the key reads as the default.
+        if (data.fog != SceneFog{})
+        {
+            text += ",\n  \"fog\": ";
+            putFog(text, data.fog);
+        }
         text += ",\n  \"meshes\": [";
         for (size_t i = 0; i < data.meshes.size(); ++i)
         {

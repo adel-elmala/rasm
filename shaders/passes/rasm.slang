@@ -7,6 +7,9 @@
 #include "terrain.slang"
 #include "vector.slang"
 #include "clipPlanes.slang"
+#if defined(RASM_FOG)
+#include "fog.slang"
+#endif
 #if defined(RASM_PICK)
 #include "pick.slang"
 #endif
@@ -314,6 +317,23 @@ float4 toTarget(float4 color, float coverage)
 #endif
 }
 
+// A scene with fog (RASM_FOG) shows its surfaces through it: what toTarget gives, at a place in render space.
+#if defined(RASM_FOG)
+float4 addFog(float4 color, float3 position)
+{
+#if defined(RASM_ADDITIVE)
+    return float4(applyFog(pc.scene, color.rgb, position, 0.0), color.a);
+#elif defined(RASM_ALPHA_BLEND)
+    return float4(applyFog(pc.scene, color.rgb, position, color.a), color.a);
+#else
+    return float4(applyFog(pc.scene, color.rgb, position, 1.0), color.a);
+#endif
+}
+#define FOGGED(color) addFog(color, input.worldPosition)
+#else
+#define FOGGED(color) (color)
+#endif
+
 #if defined(RASM_WEIGHTED)
 // A weighted pipeline (RASM_WEIGHTED, with RASM_ALPHA_BLEND) draws into the view's weighted target (weightedBlend.cpp):
 // the premultiplied color and the alpha, times the fragment's weight, add up in the first color; the alpha blends over
@@ -468,13 +488,13 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
         uint icon = (*model).material.metallicRoughness.baseColorTextureIndex;
         if (kind == VECTOR_KIND_POINT && (style.flags & VECTOR_ICON) != 0 && icon != INVALID_TEXTURE_INDEX)
             color *= sampleMaterial(getTexture(icon), input.uv1);
-        return VECTOR_OUTPUT(toTarget(color, 1.0));
+        return VECTOR_OUTPUT(FOGGED(toTarget(color, 1.0)));
     }
     if ((*model).materialId == MaterialId.UNLIT)
     {
         MetallicRoughnessMaterial metallicRoughness = (*model).material.metallicRoughness;
         float2 uv = getTextureUV(model, TRANSFORM_BASE_COLOR, metallicRoughness.baseColorTextureCoordinate, input.uv0, input.uv1, input.uv2);
-        return TO_OUTPUT(toTarget(shadeUnlit(metallicRoughness, uv, input.color), coverage));
+        return TO_OUTPUT(FOGGED(toTarget(shadeUnlit(metallicRoughness, uv, input.color), coverage)));
     }
 #endif
 
@@ -527,7 +547,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     info.environment.rotation       = (*pc.scene).environmentRotation;
     info.environment.orientation    = (*pc.scene).environmentOrientation;
 
-    return TO_OUTPUT(toTarget(shadePBR(info), coverage));
+    return TO_OUTPUT(FOGGED(toTarget(shadePBR(info), coverage)));
 #endif
 }
 

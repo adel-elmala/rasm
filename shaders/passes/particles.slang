@@ -4,6 +4,9 @@
 #include "particleTypes.slang"
 #include "random.slang"
 #include "weightedBlend.slang"
+#if defined(RASM_FOG)
+#include "fog.slang"
+#endif
 
 // GPU particles (src/renderer/particles.cpp). Each emitter owns a ring of slots in one pool, a whole number of groups
 // of PARTICLE_GROUP_SIZE; a spawn takes slot (spawn index mod ring), and its random numbers come from a hash of the
@@ -695,6 +698,9 @@ struct ParticleVertex
     float   depth           : TEXCOORD2;    // view depth, for soft particles
     nointerpolation uint texture : TEXCOORD3;   // the emitter's, and its softness: per particle, not read per pixel (P39)
     nointerpolation float softness : TEXCOORD6;
+#if defined(RASM_FOG)
+    float4  fog             : TEXCOORD7;    // the fog's light in front of it, and the share of its own that arrives: per corner, it changes little over a quad
+#endif
 #if defined(RASM_MOTION_VECTORS)
     float4  currentClip     : TEXCOORD4;
     float4  previousClip    : TEXCOORD5;
@@ -763,6 +769,10 @@ ParticleVertex vertMain(uint vertexId : SV_VertexID, uint instance : SV_Instance
     output.depth            = -mul((*scene).view, float4(position, 1.0)).z;
     output.texture          = (*emitter).texture;
     output.softness         = (*emitter).softness;
+#if defined(RASM_FOG)
+    float share             = exp(-getFogDepth(scene, position));
+    output.fog              = float4(getFogLight(scene, normalize(position)) * (1.0 - share), share);
+#endif
 
     uint frames             = max((*emitter).flipbook >> 16, 1u);
     float frameTime         = (*emitter).flipbookFps > 0.0 ? particle.age * (*emitter).flipbookFps + getRandom((*emitter).seed, index, STREAM_FLIPBOOK) * float(frames) : life * float(frames - 1);
@@ -806,6 +816,11 @@ float4 shadeParticle(ParticleVertex input)
         }
         color.a            *= saturate((input.depth - (*(*view).scene).nearZ) / input.softness);
     }
+#if defined(RASM_FOG) && defined(RASM_PARTICLE_ADDITIVE)
+    color.rgb              *= input.fog.a;
+#elif defined(RASM_FOG)
+    color.rgb               = color.rgb * input.fog.a + input.fog.rgb;
+#endif
     return float4(color.rgb * color.a, color.a);
 }
 

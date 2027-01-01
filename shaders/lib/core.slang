@@ -495,6 +495,16 @@ struct SceneData
     float3                     sunDirection;                      // to the sun, in the environment's frame
     float3                     sunDiskColor;                      // the sun's disk in the sky; 0: not drawn
     uint32_t                   skyPadding2[2];
+    float3                     fogColor;                          // its own, or what the environment's light is multiplied by (fogFromSky)
+    float                      fogDensity;                        // per meter at the base height (lib/fog.slang); read by the RASM_FOG variants alone
+    float3                     fogUp;                             // render space: the direction it thins out in
+    float                      fogFalloff;                        // 1 / the meters after which it is e times thinner; 0: the same at every height
+    float                      fogHeight;                         // the camera's height over the base height
+    float                      fogSky;                            // 0 to 1: how much of it is drawn in front of the sky
+    uint32_t                   fogFromSky;
+    float3                     fogSunDirection;                   // render space: to the sun, the scene's brightest directional light
+    float3                     fogSunLight;                       // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
+    uint32_t                   fogPadding[3];
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL

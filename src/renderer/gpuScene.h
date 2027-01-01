@@ -250,6 +250,7 @@ namespace rasm
         glm::dvec3                      origin                                                              = glm::dvec3(0.0);  // this frame's render space
         OcclusionTargets                occlusionTargets                                                    = {};   // of the graph that runs
         bool                            occluded                                                            = false;    // drawn with the RASM_OCCLUSION variants: its graph has the occlusion passes, and nothing turns them off this frame
+        bool                            fogged                                                              = false;    // its scene has fog: rasm.slang's, the sky's and the particles' pipelines are the RASM_FOG variants
         bool                            ambientOcclusion                                                    = false;    // this frame finds its occlusion and shades with it
         uint32_t                        preparedSync                                                        = UINT32_MAX;   // GpuScene::syncCount of the frame prepareSceneView last ran in
     };
@@ -258,6 +259,16 @@ namespace rasm
     constexpr uint32_t                  SAMPLE_VARIANTS                                                     = 4;        // 1, 2, 4 and 8 samples
     constexpr uint32_t                  MOTION_VARIANT                                                      = SAMPLE_VARIANTS;  // 1 sample and a MOTION_FORMAT color
     constexpr uint32_t                  EXPORT_VARIANTS                                                     = MOTION_VARIANT + 1;   // an export's view, by log2 of its samples: RASM_EXPORT_VIEW
+    // What a view's rasm.slang pipelines are compiled for, one define each (getSurfaceDefines).
+    enum class SurfaceVariant : uint32_t
+    {
+        PLAIN                           = 0,
+        CLIPPED,
+        OCCLUDED,
+        FOGGED,
+        FOGGED_OCCLUDED,
+    };
+    constexpr uint32_t                  SURFACE_VARIANTS                                                    = static_cast<uint32_t>(SurfaceVariant::FOGGED_OCCLUDED) + 1;
 
     struct DebugPipelines
     {
@@ -309,9 +320,7 @@ namespace rasm
         GpuTable                        instances;
         GpuTable                        materials;
         BufferHandle                    sceneData[MAX_FRAMES_IN_FLIGHT]                                     = {};
-        ShadedPipelines                 shaded[2 * SAMPLE_VARIANTS + 1]                                     = {};       // by log2 of the target's samples, then MOTION_VARIANT, then EXPORT_VARIANTS
-        ShadedPipelines                 clipShaded[2 * SAMPLE_VARIANTS + 1]                                 = {};       // the same for a view with clip planes: rasm.slang's are the RASM_CLIP variants
-        ShadedPipelines                 occlusionShaded[2 * SAMPLE_VARIANTS + 1]                            = {};       // the same for a view with ambient occlusion: the RASM_OCCLUSION variants
+        ShadedPipelines                 shaded[SURFACE_VARIANTS][2 * SAMPLE_VARIANTS + 1]                   = {};       // by SurfaceVariant, then log2 of the target's samples, then MOTION_VARIANT, then EXPORT_VARIANTS
         PipelineHandle                  depthPipeline                                                       = {};
         PipelineHandle                  depthMaskPipeline                                                   = {};
         PipelineHandle                  depthMeshPipeline                                                   = {};
@@ -376,6 +385,7 @@ namespace rasm
     ShadedPipelines&                    getShadedPipelines(GpuScene& gpuScene, RenderContext& ctx, const SceneView& view);
     const char*                         getMotionDefine(RenderContext& ctx, const SceneView& view);
     std::string                         getSurfaceDefines(RenderContext& ctx, const SceneView& view);
+    std::string                         getFoggedDefines(RenderContext& ctx, const SceneView& view);
     // The device address of a view's SceneData in a frame slot's buffer; a pick's is at MAX_SCENE_VIEWS + its index.
     uint64_t                            getSceneDataAddress(RenderContext& ctx, const GpuScene& gpuScene, uint32_t frame, uint32_t view);
     // A material that uses only what rasm.slang keeps with RASM_PLAIN: PBR, each texture on the first UV set, no texture

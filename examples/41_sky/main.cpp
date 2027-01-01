@@ -25,6 +25,7 @@
 //   --hour H       the time of day, 0 to 24 (16)
 //   --speed S      hours of the day per second (0.25; 0 under --headless)
 //   --haze H       dust and water in the air (1: a clear day, 10: a hazy one)
+//   --fog V        fog in the valley, which hides what is V meters away (0: none)
 //   --altitude A   the camera and the sky's viewer A meters up (0), to see the sky darken and the horizon sink
 
 namespace
@@ -37,6 +38,7 @@ namespace
         float hour = 16.0f;
         float speed = 0.25f;
         float haze = 1.0f;
+        float fog = 0.0f;
         float altitude = 0.0f;
     };
 }
@@ -46,7 +48,7 @@ namespace
     Options parseOptions(int argc, char **argv)
     {
         Options options;
-        const std::pair<const char *, float *> values[] = {{"--hour", &options.hour}, {"--speed", &options.speed}, {"--haze", &options.haze}, {"--altitude", &options.altitude}};
+        const std::pair<const char *, float *> values[] = {{"--hour", &options.hour}, {"--speed", &options.speed}, {"--haze", &options.haze}, {"--fog", &options.fog}, {"--altitude", &options.altitude}};
         for (int i = 1; i < argc; ++i)
         {
             if (std::strcmp(argv[i], "--headless") == 0)
@@ -222,6 +224,8 @@ int main(int argc, char **argv)
     rasm::SkyDesc skyDesc{.sunDirection = getSunDirection(options.hour), .altitude = options.altitude, .haze = options.haze, .groundColor = glm::vec3(0.12f, 0.13f, 0.07f)};
     const rasm::EnvironmentHandle sky = engine.createSky(skyDesc);
     engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sky});
+    // Fog lies in the valley, and the sky lights it: white by day, red in the evening.
+    rasm::SceneFog fog{.enabled = options.fog > 0.0f, .visibility = options.fog > 0.0f ? options.fog : 800.0f, .scaleHeight = 40.0f};
     const rasm::LightHandle sun = engine.createLight(rasm::LightType::DIRECTIONAL);
     engine.addLightToScene(scene, sun);
 
@@ -246,6 +250,9 @@ int main(int argc, char **argv)
             ImGui::SliderFloat("Hour", &options.hour, 0.0f, 24.0f, "%.2f");
             ImGui::SliderFloat("Hours per second", &options.speed, 0.0f, 2.0f);
             ImGui::SliderFloat("Haze", &skyDesc.haze, 0.0f, 20.0f);
+            ImGui::Checkbox("Fog", &fog.enabled);
+            ImGui::SliderFloat("Visibility (m)", &fog.visibility, 50.0f, 5000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+            ImGui::SliderFloat("Fog height (m)", &fog.scaleHeight, 5.0f, 500.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
             ImGui::End();
         });
 #endif
@@ -260,6 +267,7 @@ int main(int argc, char **argv)
         skyDesc.sunDirection = getSunDirection(options.hour);
         skyDesc.altitude = std::max(static_cast<float>(engine.getCameraTransform(camera).position.y), 0.0f);
         engine.updateSky(sky, skyDesc);
+        engine.setSceneFog(scene, fog);
         rasm::Light light = engine.getLight(sun);
         light.direction = -skyDesc.sunDirection;
         light.color = rasm::getSunColor(skyDesc);

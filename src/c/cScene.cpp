@@ -101,6 +101,29 @@ namespace
                 .sunDisk = sky.sun_disk != 0};
     }
 
+    rasm_scene_fog toC(const SceneFog &fog)
+    {
+        return {.size = sizeof(rasm_scene_fog),
+                .enabled = fog.enabled ? RASM_TRUE : RASM_FALSE,
+                .visibility = fog.visibility,
+                .scale_height = fog.scaleHeight,
+                .base_height = fog.baseHeight,
+                .color = {fog.color.x, fog.color.y, fog.color.z},
+                .from_sky = fog.fromSky ? RASM_TRUE : RASM_FALSE,
+                .sky_amount = fog.skyAmount};
+    }
+
+    SceneFog toCpp(const rasm_scene_fog &fog)
+    {
+        return {.enabled = fog.enabled != 0,
+                .visibility = fog.visibility,
+                .scaleHeight = fog.scale_height,
+                .baseHeight = fog.base_height,
+                .color = {fog.color.x, fog.color.y, fog.color.z},
+                .fromSky = fog.from_sky != 0,
+                .skyAmount = fog.sky_amount};
+    }
+
     // False with an error for a null pointer or a size this version does not know.
     bool readSky(const rasm_sky *sky, SkyDesc &desc, const char *function)
     {
@@ -906,6 +929,27 @@ try
     const glm::vec3 found = getSunColor(desc);
     *color = {found.x, found.y, found.z};
     return RASM_OK;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_scene_fog_init(rasm_scene_fog *fog, uint32_t size)
+try
+{
+    const rasm_scene_fog defaults = toC(SceneFog{});
+    return c::initSized(fog, size, sizeof(rasm_scene_fog), &defaults, sizeof(defaults), __func__, "fog");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_scene_fog(rasm_renderer *renderer, rasm_scene scene, const rasm_scene_fog *fog)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    rasm_scene_fog values = toC(SceneFog{});
+    if (r == nullptr || !c::readSized(fog, sizeof(rasm_scene_fog), &values, sizeof(values), __func__, "fog"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setSceneFog(c::toCpp(scene), toCpp(values));
+    return errors.result();
 }
 RASM_C_CATCH_RESULT
 // NOLINTEND(readability-identifier-naming)

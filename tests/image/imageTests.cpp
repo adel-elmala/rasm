@@ -145,6 +145,7 @@ namespace
         rasm::ParticleEmitterHandle trail;
         glm::dvec3 trailStart = glm::dvec3(0.0);
         glm::dvec3 trailEnd = glm::dvec3(0.0);
+        rasm::SceneFog fog;       // the scene's, its base moved with the content
         float orthoHeight = 0.0f; // above 0: an orthographic camera whose box is this high, from the eye
     };
 
@@ -325,6 +326,11 @@ namespace
             engine.getDecal(decal, desc);
             desc.position += origin;
             engine.updateDecal(decal, desc);
+        }
+        if (content.fog.enabled)
+        {
+            content.fog.baseHeight += origin.y;
+            engine.setSceneFog(content.scene, content.fog);
         }
     }
 
@@ -1902,6 +1908,45 @@ namespace
         return buildWeighted(engine, assets, content);
     }
 
+    // The particles in a shallow mist that the sunset lights, before a row of pillars that go into it: opaque ones, a
+    // sorted, a weighted and an additive pane between them. Each kind is fogged its own way.
+    bool buildFog(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        if (!buildParticles(engine, assets, content))
+            return false;
+        addGround(engine, assets, content, 120.0f, glm::vec3(0.45f));
+        const rasm::MaterialHandle stone = createColorMaterial(engine, glm::vec3(0.35f, 0.16f, 0.1f), 0.8f);
+        const rasm::BlendMethod methods[] = {rasm::BlendMethod::SORTED, rasm::BlendMethod::WEIGHTED, rasm::BlendMethod::ADDITIVE};
+        for (uint32_t i = 0; i < 5; ++i)
+        {
+            const float z = -3.0f - 5.0f * static_cast<float>(i);
+            for (const float side : {-1.0f, 1.0f})
+                addEntity(engine, content, "pillar", assets.cube, stone, rasm::Transform{glm::vec3(side * (2.0f + 0.5f * static_cast<float>(i)), 2.5f, z), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.7f, 5.0f, 0.7f)});
+            if (i < 3)
+                addEntity(engine, content, "pane", assets.cube, createBlendMaterial(engine, rasm::MaterialType::UNLIT, glm::vec4(getHue(i, 3), 0.5f), methods[i]),
+                          rasm::Transform{glm::vec3(-1.2f + 1.2f * static_cast<float>(i), 1.3f, z - 1.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f, 1.6f, 0.05f)});
+        }
+        content.fog = {.enabled = true, .visibility = 15.0f, .scaleHeight = 1.5f};
+        engine.setSceneFog(content.scene, content.fog);
+        return true;
+    }
+
+    // The particles in air so clear that the fog changes nothing: the fog's shaders draw the same picture as the others.
+    bool buildClearFog(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        content.fog = {.enabled = true, .visibility = 1e12f, .skyAmount = 0.0f};
+        engine.setSceneFog(content.scene, content.fog);
+        return buildParticles(engine, assets, content);
+    }
+
+    // Sponza's arcade in a brown smoke of its own color, as thick at every height.
+    bool buildSmokySponza(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        content.fog = {.enabled = true, .visibility = 30.0f, .scaleHeight = 0.0f, .color = glm::vec3(0.16f, 0.11f, 0.07f), .fromSky = false};
+        engine.setSceneFog(content.scene, content.fog);
+        return buildSponza(engine, assets, content);
+    }
+
     // A scene with no light and no environment (B38): a lit cube on the ground, shaded by the small ambient term only, and
     // an unlit one.
     bool buildNoLight(rasm::Engine &engine, const Assets &assets, Content &content)
@@ -2401,6 +2446,14 @@ namespace
         {.name = "attachments_taa", .build = buildAttachments, .taa = true, .frames = 16, .time = 0.6, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
         // Particles spawned by one step at their own times, sorted, weighted, soft against the crates; then made again.
         {.name = "particles",     .build = buildParticles,     .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0038},
+        {.name = "fog",           .build = buildFog,           .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "fog_far",       .build = buildFog,           .time = 2.0, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "fog"},
+        {.name = "fog_clear",     .build = buildClearFog,      .time = 2.0, .threshold = 1, .fraction = 0.0, .sameAs = "particles"},
+        // With ambient occlusion and TAA: the variant with all of them.
+        {.name = "fog_occlusion", .build = buildSmokySponza,   .taa = true, .occlusion = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249,
+         .metalThreshold = 16, .metalFraction = 0.031},
+        {.name = "export_fog",    .build = buildFog,           .time = 2.0, .exportTile = 128},
+        {.name = "export_fog_single", .build = buildFog,       .time = 2.0, .sameAs = "export_fog", .exportTile = 4096},
         {.name = "particles_taa", .build = buildParticles,     .taa = true, .frames = 16, .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0014},
         {.name = "particles_determinism", .build = buildParticlesAgain, .time = 2.0, .threshold = 0, .fraction = 0.0, .sameAs = "particles"},
         {.name = "particles_alone", .build = buildParticlesAlone, .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0011},

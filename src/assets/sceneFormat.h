@@ -104,6 +104,7 @@ namespace rasm
         std::string                     environmentPath;
         std::optional<SkyDesc>          atmosphere;                     // the environment is a sky, and has no path
         SceneEnvironment                environment     = {};
+        SceneFog                        fog             = {};
         std::vector<std::string>        meshes;
         std::vector<SceneFileTexture>   textures;
         std::vector<ImportMaterial>     materials;

@@ -7,6 +7,7 @@
 
 #include "doctest/doctest.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -213,7 +214,7 @@ TEST_CASE("an application's shader list names a shader per line")
 TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasing and device")
 {
     std::vector<rasm::ShaderCompiler::Request> packRequests;
-    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::SPIRV, packRequests);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::SPIRV, {}, packRequests);
     std::set<std::string> packed;
     for (const rasm::ShaderCompiler::Request &request : packRequests)
         packed.insert(request.outputPath + "|" + request.entryPoint + "|" + request.source);
@@ -242,9 +243,33 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
                 rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
             for (uint32_t kind = 0; kind < 4; ++kind)
                 rasm::listOcclusionShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, shaderCaps, requests);
+            for (uint32_t kind = 0; kind < 8; ++kind)
+                rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, false, shaderCaps, requests);
+            for (uint32_t kind = 0; kind < 4; ++kind)
+                rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, false, true, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
+}
+
+TEST_CASE("a pack can leave an effect's shaders out, and keeps every other")
+{
+    std::vector<rasm::ShaderCompiler::Request> all;
+    std::vector<rasm::ShaderCompiler::Request> without;
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::WGSL, {}, all);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::WGSL, {.occlusion = false, .fog = false}, without);
+    const auto usesEffect = [](const rasm::ShaderCompiler::Request &request)
+    {
+        return request.source.find(rasm::OCCLUSION_DEFINE) != std::string::npos || request.source.find(rasm::FOG_DEFINE) != std::string::npos ||
+               request.outputPath.find("ambientOcclusion") == 0;
+    };
+    CHECK(std::none_of(without.begin(), without.end(), usesEffect));
+    std::set<std::string> kept;
+    for (const rasm::ShaderCompiler::Request &request : without)
+        kept.insert(request.outputPath + "|" + request.entryPoint + "|" + request.source);
+    CHECK(std::any_of(all.begin(), all.end(), usesEffect));
+    CHECK(std::all_of(all.begin(), all.end(), [&](const rasm::ShaderCompiler::Request &request)
+                      { return usesEffect(request) || kept.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1; }));
 }
 
 TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, and none WebGPU has no use for")
@@ -253,7 +278,7 @@ TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, an
     {
         const bool wgsl = target == rasm::ShaderCompiler::Target::WGSL;
         std::vector<rasm::ShaderCompiler::Request> packRequests;
-        rasm::listPackShaders(RASM_TEST_SHADER_DIR, target, packRequests);
+        rasm::listPackShaders(RASM_TEST_SHADER_DIR, target, {}, packRequests);
         std::set<std::string> packed;
         for (const rasm::ShaderCompiler::Request &request : packRequests)
         {
@@ -283,6 +308,10 @@ TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, an
                 rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
             for (uint32_t kind = 0; kind < 4; ++kind)
                 rasm::listOcclusionShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, shaderCaps, requests);
+            for (uint32_t kind = 0; kind < 8; ++kind)
+                rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, false, shaderCaps, requests);
+            for (uint32_t kind = 0; kind < 4; ++kind)
+                rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, false, true, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
@@ -358,7 +387,7 @@ TEST_CASE("a pack-only renderer asks for the shaders the pack holds: the lists g
 {
     const rasm::ShaderCompiler compiler;
     std::vector<rasm::ShaderCompiler::Request> packRequests;
-    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::SPIRV, packRequests);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::SPIRV, {}, packRequests);
     std::map<std::string, std::string> sources;
     std::set<std::string> variants;
     for (const rasm::ShaderCompiler::Request &request : packRequests)
