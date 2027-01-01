@@ -31,7 +31,12 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Cascaded shadow maps</h1>
-<p class="lead">One shadow map over a big outdoor view has the same texel size everywhere: too coarse next to the camera, and wasted far away. Cascaded shadow maps cut the camera's view into slices by distance and give each slice its own map. This page explains where to cut, how to fit a map around a slice so shadows stay still, and how a pixel picks its map. It builds on <a href="shadow-mapping.html">Shadow mapping</a>. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">One shadow map over a big outdoor view has the same texel size everywhere: too coarse next to the camera, and wasted far away. Cascaded shadow maps cut the camera's view into slices by distance and give each slice its own map. This page explains where to cut, how to fit a map around a slice so shadows stay still, and how a pixel picks its map. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How can one sun give sharp shadows at the viewer's feet and still shadow a tree 60 meters away, without edges that crawl when the camera moves?</p>
+  <p><b>Read first</b> <a href="shadow-mapping.html">Shadow mapping</a> (the depth test, bias, PCF) and <a href="projection-depth.html">Projection and depth</a> (the camera's near plane and view depth).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -60,7 +65,7 @@
     <rect x="30" y="20" width="450" height="210" class="hot"/>
     <path d="M105,20V230M180,20V230M255,20V230M330,20V230M405,20V230M30,90H480M30,160H480" class="grid"/>
     <circle cx="40" cy="125" r="6" class="solid"/>
-    <text x="22" y="148" class="small">camera</text>
+    <text x="38" y="149" class="small">camera</text>
 
     <circle cx="90" cy="125" r="22" class="ghost"/>
     <line x1="112" y1="125" x2="540" y2="70" class="dashed"/>
@@ -134,7 +139,7 @@
       <text x="67" y="124" class="mid small mono">15</text>
       <text x="120" y="124" class="mid small mono">30</text>
       <text x="173" y="124" class="mid small mono">45</text>
-      <text x="222" y="124" class="mid small mono">60</text>
+      <text x="222" y="129" class="mid small mono">60</text>
     </svg>
     <h4>Even</h4>
     <p>Same length for every slice. The first slice is long, so near texels stay big.</p>
@@ -144,7 +149,7 @@
       <polygon points="14,65 226,14 226,116" class="cpu o-50"/>
       <path d="M16,64V66M22,62V68M57,55V75" class="dashed"/>
       <text x="57" y="124" class="mid small mono">12</text>
-      <text x="222" y="124" class="mid small mono">60</text>
+      <text x="222" y="129" class="mid small mono">60</text>
       <text x="12" y="30" class="small">first two end at 0.5 and 2.4</text>
     </svg>
     <h4>Logarithmic</h4>
@@ -157,7 +162,7 @@
       <text x="28" y="124" class="mid small mono">4.9</text>
       <text x="54" y="124" class="mid small mono">11</text>
       <text x="92" y="124" class="mid small mono">22</text>
-      <text x="222" y="124" class="mid small mono">60</text>
+      <text x="222" y="129" class="mid small mono">60</text>
     </svg>
     <h4>Mix (lambda 0.7)</h4>
     <p>Mostly logarithmic, with some even split so the first slice is long enough to matter.</p>
@@ -172,12 +177,12 @@
     <dt>n</dt><dd>the camera's near plane</dd>
     <dt>f</dt><dd>the shadow distance: the last split. Past it there is no shadow.</dd>
     <dt>N</dt><dd>the number of cascades</dd>
-    <dt>λ</dt><dd>the mix: 0 is even, 1 is logarithmic. 0.5 to 0.8 is common.</dd>
+    <dt>λ</dt><dd>the mix: 0 is even, 1 is logarithmic. This page uses 0.7.</dd>
   </dl>
 </div>
 
 <figure class="lab" data-lab="csm-splits" data-title="Split the view">
-  <figcaption>Change the number of cascades, the mix and the distance. Find the mix where cascade 0 is short but not wasted: with lambda 1 it ends half a unit from the camera. The camera has a 45° field of view and a 16:9 image; each map has 2048 texels per side, and a unit is one meter.</figcaption>
+  <figcaption>Change the number of cascades, the mix and the distance, and watch where cascade 0 ends. The camera has a 45° field of view and a 16:9 image; each map has 2048 texels per side, and a unit is one meter. The start values are those of the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <p>Numbers say how large a texel is. Your eye says whether that matters. This road is drawn by RASM itself, in this page:</p>
@@ -328,7 +333,7 @@
 <ol>
   <li><b>Faces.</b> Keep a face when its inward normal <var>n</var> has <var>n</var> · <var>l</var> ≥ 0: it looks away from the light. A caster outside it throws its shadow further away. The faces that look at the light are left out: casters come in through them.</li>
   <li><b>Edges.</b> Where a kept face meets one that was left out, add the plane that holds the edge and <var>l</var>. These are the vertical lines of the right picture. An edge along the light has no such plane: leave it out, or rounding makes one that cuts through the slice.</li>
-  <li><b>A margin.</b> Move every plane out by the few texels that a shadow lookup reads around its point (offset and filter).</li>
+  <li><b>A margin.</b> Move every plane out by the few texels that a shadow lookup reads around its point (offset and filter). Without it, shadows flicker at the edges of the image and at the splits.</li>
 </ol>
 
 <p>The box itself does not change, so neither do the texels: the shadows are the same, pixel for pixel, with fewer draws.</p>
@@ -337,30 +342,43 @@
 
 <p>The box follows the camera every frame. If it moves by part of a texel, the texel grid slides over the world, and every shadow edge is sampled at new places: edges crawl and flicker while the camera walks. Moving the box only in whole texels, along the light's own x and y, keeps the grid fixed in the world.</p>
 
+<div class="legend">
+  <span><i class="shade"></i>texels in shadow: their centre is</span>
+  <span><i class="hot"></i>the edge the map gives</span>
+</div>
+
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="A texel grid over the edge of a shadow, shown twice. In the second frame the grid has moved by part of a texel, so different texels are dark along the edge.">
-      <polygon points="20,20 120,20 70,120 20,120" class="shade"/>
-      <path d="M20,20V120M45,20V120M70,20V120M95,20V120M120,20V120M20,20H120M20,45H120M20,70H120M20,95H120M20,120H120" class="grid"/>
-      <polygon points="180,20 280,20 230,120 180,120" class="shade"/>
-      <path d="M192,20V120M217,20V120M242,20V120M267,20V120M180,32H290M180,57H290M180,82H290M180,107H290" class="grid"/>
-      <text x="70" y="136" class="mid small">frame 1</text>
-      <text x="235" y="136" class="mid small">frame 2: moved 0.5 texel</text>
+    <svg viewBox="0 0 320 140" role="img" aria-label="A texel grid over the straight edge of a shadow, shown twice. Each texel is dark when its centre is in the shadow, so the edge becomes stairs. In the second frame the grid has moved by half a texel, and the stairs have other steps.">
+      <path d="M20,18H120V43H20ZM20,43H95V68H20ZM20,68H95V93H20ZM20,93H70V118H20Z" class="shade"/>
+      <path d="M20,18V118M45,18V118M70,18V118M95,18V118M120,18V118M20,18H132M20,43H132M20,68H132M20,93H132M20,118H132" class="grid"/>
+      <path d="M120,18L120,43L95,43L95,68L95,68L95,93L70,93L70,118" class="arrow hot"/>
+      <line x1="120" y1="18" x2="70" y2="118" class="arrow"/>
+      <path d="M180,18H267.5V30.5H180ZM180,30.5H267.5V55.5H180ZM180,55.5H242.5V80.5H180ZM180,80.5H242.5V105.5H180ZM180,105.5H217.5V118H180Z" class="shade"/>
+      <path d="M192.5,18V118M217.5,18V118M242.5,18V118M267.5,18V118M180,30.5H292M180,55.5H292M180,80.5H292M180,105.5H292" class="grid"/>
+      <path d="M267.5,18L267.5,30.5L267.5,30.5L267.5,55.5L242.5,55.5L242.5,80.5L242.5,80.5L242.5,105.5L217.5,105.5L217.5,118" class="arrow hot"/>
+      <line x1="280" y1="18" x2="230" y2="118" class="arrow"/>
+      <text x="76" y="134" class="mid small">frame 1</text>
+      <text x="236" y="134" class="mid small">frame 2: moved 0.5 texel</text>
     </svg>
     <h4>Free move</h4>
-    <p>The grid slides over the world. Edge texels change every frame: crawling edges.</p>
+    <p>The grid slides over the world. The same straight edge gets other stairs in every frame: it crawls.</p>
   </div>
   <div class="good">
-    <svg viewBox="0 0 320 140" role="img" aria-label="The same shadow edge with a texel grid that moved by exactly one texel: every texel covers the same part of the world as before.">
-      <polygon points="20,20 120,20 70,120 20,120" class="shade"/>
-      <path d="M20,20V120M45,20V120M70,20V120M95,20V120M120,20V120M20,20H120M20,45H120M20,70H120M20,95H120M20,120H120" class="grid"/>
-      <polygon points="180,20 280,20 230,120 180,120" class="shade"/>
-      <path d="M180,20V120M205,20V120M230,20V120M255,20V120M280,20V120M180,20H280M180,45H280M180,70H280M180,95H280M180,120H280" class="grid"/>
-      <text x="70" y="136" class="mid small">frame 1</text>
-      <text x="230" y="136" class="mid small">frame 2: moved 1 texel</text>
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same shadow edge with a texel grid that moved by exactly one texel: every texel covers the same part of the world as before, and the stairs are the same.">
+      <path d="M20,18H120V43H20ZM20,43H95V68H20ZM20,68H95V93H20ZM20,93H70V118H20Z" class="shade"/>
+      <path d="M20,18V118M45,18V118M70,18V118M95,18V118M120,18V118M20,18H132M20,43H132M20,68H132M20,93H132M20,118H132" class="grid"/>
+      <path d="M120,18L120,43L95,43L95,68L95,68L95,93L70,93L70,118" class="arrow hot"/>
+      <line x1="120" y1="18" x2="70" y2="118" class="arrow"/>
+      <path d="M180,18H280V43H180ZM180,43H255V68H180ZM180,68H255V93H180ZM180,93H230V118H180Z" class="shade"/>
+      <path d="M180,18V118M205,18V118M230,18V118M255,18V118M280,18V118M180,18H292M180,43H292M180,68H292M180,93H292M180,118H292" class="grid"/>
+      <path d="M280,18L280,43L255,43L255,68L255,68L255,93L230,93L230,118" class="arrow hot"/>
+      <line x1="280" y1="18" x2="230" y2="118" class="arrow"/>
+      <text x="76" y="134" class="mid small">frame 1</text>
+      <text x="236" y="134" class="mid small">frame 2: moved 1 texel</text>
     </svg>
     <h4>Whole texels</h4>
-    <p>The grid stays on the same world lines. The same texels are dark: still edges.</p>
+    <p>The grid stays on the same world lines. The same texels are dark, so the edge stands still.</p>
   </div>
 </div>
 
@@ -374,14 +392,22 @@
   </dl>
 </div>
 
-<div class="callout">
-  <strong>Both halves are needed</strong>
-  The snap keeps the grid's <i>position</i> fixed; the sphere keeps the texel's <i>size</i> fixed. A snapped tight box still shimmers when the camera turns, because its texels change size.
+<p>Snapping keeps the grid's <i>position</i> fixed, and the sphere keeps the texel's <i>size</i> fixed. Each cures one kind of motion. Try the four boxes:</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the slice, from above</span>
+  <span><i class="hot"></i>the map's box</span>
+  <span><i class="shade"></i>a crate's shadow in the map</span>
+  <span><i class="bad"></i>changed since the start</span>
 </div>
+
+<figure class="lab" data-lab="csm-snap" data-title="Keep the shadow still">
+  <figcaption>The sun is straight above, and the map has only 24 × 24 texels so that you can see them. The crate never moves. Move and turn the camera with each of the four boxes, and look at the crate's shadow on the right.</figcaption>
+</figure>
 
 <h2 id="one-map"><span class="n">6</span>One texture for all cascades</h2>
 
-<p>Four cascades can be four textures, or four tiles of one texture, an <i>atlas</i>. The pictures are the same. The cost is not: a render pass has a price of its own, whatever is drawn in it. The GPU clears the target, stores it, and closes the pass before the next one starts. A tile-based GPU, as in phones and Macs, also sorts the pass's triangles into screen tiles first.</p>
+<p>Four cascades can be four textures, or four tiles of one texture, an <i>atlas</i>. The pictures are the same. The cost is not: a render pass has a price of its own, whatever is drawn in it. The GPU clears its target, stores it at the end, and then changes to the next target. A tile-based GPU, as in phones and Macs, also sorts the pass's triangles into screen tiles first.</p>
 
 <div class="split">
   <div class="bad">
@@ -462,12 +488,12 @@
 
 <div class="callout">
   <strong>What it costs</strong>
-  The atlas must fit in one texture. With 2 × 2 tiles a cascade can be half as wide as the GPU's largest texture: 4096 texels where the limit is 8192. A texture <i>array</i>, one layer per cascade, has no such limit and needs no clamp, but on most APIs each layer is again a pass of its own.
+  The atlas must fit in one texture. With 2 × 2 tiles a cascade can be half as wide as the GPU's largest texture: 4096 texels where the limit is 8192. A texture <i>array</i>, one layer per cascade, has no such limit and needs no clamp. But one pass can draw into all its layers only where the vertex shader may choose the layer of each triangle. Vulkan, D3D12 and Metal allow it on most GPUs; WebGPU does not, so there each layer is a pass of its own.
 </div>
 
 <h2 id="pick"><span class="n">7</span>Picking the cascade in the shader</h2>
 
-<p>The main pass knows every cascade's matrix and split depth. For each pixel:</p>
+<p>The main pass knows every cascade's matrix and split depth. They must be the ones the cascades were drawn with in this frame: a matrix that is one frame old makes the shadows shake when the camera moves. For each pixel:</p>
 
 <ol class="flow">
   <li class="shader"><b>Depth</b> the pixel's distance along the camera's axis.</li>
@@ -506,43 +532,167 @@
   With a texture per cascade, the index of the texture then differs per pixel, and the shader must mark it as non-uniform (<samp>NonUniformResourceIndex</samp> in HLSL and Slang) or hold a copy of the lookup for each cascade. With <a href="#one-map">one texture for all</a>, only the matrix and the tile differ, which are plain numbers: one lookup, one texture index for the whole draw.
 </div>
 
-<h2 id="example"><span class="n">8</span>Worked example</h2>
+<h2 id="example"><span class="n">8</span>Worked example: four cascades by hand</h2>
 
-<p>A camera with a 45° vertical field of view, a 16:9 image 720 pixels high and a near plane at 0.1. The shadow reaches 60 units, with 4 cascades of 2048 × 2048, and lambda 0.7. Then <var>h</var> = √(0.414² + 0.736²) = 0.845.</p>
+<p>These are the start values of <a href="#splits">the first lab</a>. The camera has a 45° vertical field of view, a 16:9 image 720 pixels high and a near plane at 0.1. The shadow reaches 60 units with 4 cascades of 2048 × 2048 texels, and lambda is 0.7. The half diagonal of the view at depth 1 is <var>h</var> = √(0.414² + 0.736²) = 0.845. Each cascade goes through the same steps, with <var>i</var> = 1 for cascade 0:</p>
 
-<div class="stats">
-  <div><b>4.87</b><span>end of cascade 0</span><small>0.7 · 0.1 · 600<sup>¼</sup> + 0.3 · 15.08</small></div>
-  <div><b>10.73</b><span>end of cascade 1</span><small>0.7 · 2.45 + 0.3 · 30.05</small></div>
-  <div><b>21.99</b><span>end of cascade 2 (cascade 3 ends at the distance, 60)</span><small>0.7 · 12.12 + 0.3 · 45.03</small></div>
-  <div><b>0.41 cm</b><span>texel of cascade 0 (r = 4.16)</span><small>2 · 4.16 / 2048</small></div>
-  <div><b>0.89 · 1.81 · 4.95 cm</b><span>texels of cascades 1, 2, 3 (r = 9.07, 18.6, 50.7)</span><small>2 r / 2048</small></div>
-  <div><b>5.0 cm</b><span>texel of one map over all 60 units (r = 51.4)</span><small>12 times cascade 0's</small></div>
-  <div><b>1.4 texels</b><span>per pixel at the end of each cascade</span><small>pixel = 2 z · 0.414 / 720</small></div>
-  <div><b>64 MiB</b><span>map memory, 32-bit depth</span><small>4 · 2048 · 2048 · 4 bytes</small></div>
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Cascade 0</th><th>Cascade 1</th><th>Cascade 2</th><th>Cascade 3</th></tr>
+  <tr><td>1. Even split: 0.1 + 59.9 · <var>i</var> / 4</td><td>15.08</td><td>30.05</td><td>45.03</td><td>60.00</td></tr>
+  <tr><td>2. Logarithmic split: 0.1 · 600<sup><var>i</var>/4</sup></td><td>0.49</td><td>2.45</td><td>12.12</td><td>60.00</td></tr>
+  <tr><td>3. <b>The split</b>: 0.7 · log + 0.3 · even</td><td>4.87</td><td>10.73</td><td>21.99</td><td>60.00</td></tr>
+  <tr><td>4. Equally far from all corners: (1 + <var>h</var>²) (<var>z<sub>n</sub></var> + <var>z<sub>f</sub></var>) / 2</td><td>4.26</td><td>13.37</td><td>28.04</td><td>70.26</td></tr>
+  <tr><td>5. The centre <var>c</var>: step 4, but not beyond <var>z<sub>f</sub></var></td><td>4.26</td><td>10.73</td><td>21.99</td><td>60.00</td></tr>
+  <tr><td>6. The radius <var>r</var></td><td>4.16</td><td>9.07</td><td>18.58</td><td>50.69</td></tr>
+  <tr><td>7. <b>One texel</b>: 2 <var>r</var> / 2048</td><td>0.41 cm</td><td>0.89 cm</td><td>1.81 cm</td><td>4.95 cm</td></tr>
+  <tr><td>8. One pixel at the far end: 2 <var>z<sub>f</sub></var> · 0.414 / 720</td><td>0.56 cm</td><td>1.23 cm</td><td>2.53 cm</td><td>6.90 cm</td></tr>
+</table>
 </div>
 
-<p>Cascades 1 to 3 have their centre at their far end (<var>c</var> = <var>z<sub>f</sub></var>): their far corners are wider than the slice is long. Cascade 0 is the only one where the sphere's centre sits inside the slice (<var>c</var> = 4.26).</p>
+<p>Only cascade 0 has the centre of its sphere inside its slice. The others are wider than they are long, so step 4 lands behind the slice, and the sphere is the circle around the far corners: <var>r</var> = <var>z<sub>f</sub></var> · <var>h</var>. One map over all 60 units has <var>r</var> = 51.4, so its texel is 5.02 cm, 12 times cascade 0's.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>one screen pixel</span>
+  <span><i class="hot"></i>one texel, with cascades</span>
+  <span><i class="bad"></i>one texel, with one map</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="Size in centimeters against view depth, 0 to 60 units. A pixel's size is a straight line from 0 to 6.9. With one map a texel is 5.02 centimeters everywhere. With four cascades the texel's size goes up in four steps, 0.41, 0.89, 1.81 and 4.95, which stay close to the pixel's line.">
+    <path d="M60,180H690M60,124H690M60,68H690" class="grid"/>
+    <line x1="60" y1="236" x2="710" y2="236" class="arrow" marker-end="url(#ah)"/>
+    <line x1="60" y1="236" x2="60" y2="24" class="arrow" marker-end="url(#ah)"/>
+    <text x="70" y="26" class="small">size, cm</text>
+    <text x="50" y="184" class="end small">2</text>
+    <text x="50" y="128" class="end small">4</text>
+    <text x="50" y="72" class="end small">6</text>
+    <path d="M111.1,236v6M172.7,236v6M290.9,236v6M690,236v6" class="arrow"/>
+    <text x="111.1" y="256" class="mid small">4.87</text>
+    <text x="172.7" y="256" class="mid small">10.7</text>
+    <text x="290.9" y="256" class="mid small">22.0</text>
+    <text x="690" y="256" class="mid small">60</text>
+    <text x="380" y="278" class="mid small">view depth, units</text>
+    <line x1="60" y1="95.5" x2="690" y2="95.5" class="arrow bad thick"/>
+    <line x1="60" y1="236" x2="690" y2="42.7" class="arrow cpu thick"/>
+    <path d="M60.0,224.6L111.1,224.6L111.1,211.2L172.7,211.2L172.7,185.2L290.9,185.2L290.9,97.4L690.0,97.4" class="arrow hot thick"/>
+    <text x="76" y="87.5" class="small t-bad">one map: 5.02 cm everywhere</text>
+    <text x="621" y="51.2" class="end small t-cpu">one pixel</text>
+    <text x="312" y="205.2" class="small t-hot">cascades: 0.41, 0.89, 1.81, 4.95 cm</text>
+  </svg>
+  <figcaption>Where a step lies above the pixel's line, a texel is wider than a pixel and the PCF has to hide it. Where it lies below, the map is sharper than the screen. Three units from the camera, one texel of a cascade is 1.2 pixels wide, and one texel of the single map is 15.</figcaption>
+</figure>
+
+<p>The price is memory and drawing: 4 · 2048 · 2048 texels of 4 bytes are 64 MiB, and every caster is drawn once for each cascade it can shadow.</p>
 
 <p>Seen from a sun straight above a level camera, the slice of cascade 2 is 11.26 long and 15.8 to 32.4 wide: 271 square units. Its box is 37.2 × 37.2 = 1384. So only 20 % of the box can throw a shadow into the slice; the other 80 % need not be drawn.</p>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Shadow edges crawl when the camera moves</dt><dd>The box is not snapped to whole texels.</dd></div>
-  <div><dt>Shadow edges shimmer when the camera turns</dt><dd>The box is fitted tightly to the slice, so its size changes. Fit it around a sphere.</dd></div>
-  <div><dt>A shadow is cut off, or a caster's shadow is missing</dt><dd>The box starts at the sphere, so casters between the slice and the light are clipped. Extend it toward the light.</dd></div>
-  <div><dt>Shadows flicker at the edges of the image or at a split</dt><dd>Casters are culled by the slice with no margin. A lookup reads a few texels beside its point, and may go on to the next cascade.</dd></div>
-  <div><dt>A visible line where the shadow changes sharpness</dt><dd>The seam between two cascades. A higher resolution, a lambda closer to even, or blending the two cascades over a short band hides it.</dd></div>
-  <div><dt>The shadow ends in a hard line far away</dt><dd>No fade at the shadow distance.</dd></div>
-  <div><dt>Blocky shadows next to the camera even with cascades</dt><dd>Lambda too low (cascade 0 is too long), or too high (cascade 0 ends before anything visible, and cascade 1 does the work).</dd></div>
-  <div><dt>A thin line of wrong shadow along a cascade's edge</dt><dd>The cascades share a texture, and the filter reads the neighbour's tile. Clamp the coordinates to the tile.</dd></div>
-  <div><dt>Acne in the far cascades only</dt><dd>A bias in world units. Bias in texels of the cascade that is read: its texels are bigger.</dd></div>
-  <div><dt>Shadows flicker between frames for no reason</dt><dd>The pass that draws a cascade and the pass that reads it use different matrices, for example one frame apart. Compute both from the same camera in the same frame.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same shadow edge in two frames. Its stairs are in other places in the second frame, although only the camera moved.">
+      <text x="60" y="16" class="mid small">frame 1</text><text x="180" y="16" class="mid small">frame 2</text>
+      <path d="M10,24H110V54H80V84H50V114H10Z" class="shade"/>
+      <path d="M130,24H214V39H199V69H169V99H139V114H130Z" class="shade"/>
+      <path d="M110,54H80V84H50V114M214,39H199V69H169V99H139V114" class="arrow hot"/>
+    </svg>
+    <h4>Shadow edges crawl or shimmer</h4>
+    <p>When the camera moves, the box moves by parts of a texel. When it turns, a tight box changes its size.</p>
+    <p class="cost"><b>Fix:</b> a box around a sphere, moved in whole texels (sections 4 and 5).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A tall tower between the sun and the slice. The box starts below the tower's top, so the top is clipped away and only the lower part of its shadow is there.">
+      <circle cx="24" cy="20" r="11" class="light"/>
+      <polygon points="92,62 92,112 156,112" class="shade"/>
+      <polygon points="92,26 92,62 156,112 202,112" class="bad o-50"/>
+      <rect x="76" y="26" width="16" height="86" class="solid"/>
+      <rect x="76" y="26" width="16" height="36" class="bad"/>
+      <line x1="40" y1="62" x2="226" y2="62" class="arrow hot dashed"/>
+      <text x="228" y="54" class="end small t-hot">the box starts here</text>
+      <line x1="10" y1="112" x2="230" y2="112" class="surface"/>
+      <text x="180" y="127" class="mid small t-bad">missing</text>
+    </svg>
+    <h4>A shadow is cut off</h4>
+    <p>The box starts at the slice's sphere. What stands between the sphere and the sun is clipped away.</p>
+    <p class="cost"><b>Fix:</b> start the box further back, toward the light.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A shadow's straight edge runs away from the camera. At one line across the floor its stairs become much larger.">
+      <polygon points="70,10 170,10 230,120 10,120" class="lit"/>
+      <path d="M70,10H130V20H124V30H130V40H120V50H130V60H112V60H37Z" class="shade"/>
+      <polygon points="42,61 120,61 120,120 10,120" class="shade"/>
+      <path d="M130,10V20H122V30H130V40H120V50H130V60" class="arrow hot"/>
+      <line x1="120" y1="61" x2="120" y2="120" class="arrow hot"/>
+      <line x1="42" y1="61" x2="198" y2="61" class="arrow bad dashed"/>
+      <text x="204" y="56" class="small t-bad">split</text>
+      <text x="142" y="38" class="small">coarse</text>
+      <text x="142" y="96" class="small">sharp</text>
+    </svg>
+    <h4>A line where the shadow gets coarser</h4>
+    <p>The seam between two cascades: on one side of the split the texels are twice as wide or more.</p>
+    <p class="cost"><b>Fix:</b> read both cascades in a short band before the split and blend them, or use more texels.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A row of trees. The near ones have shadows. Past a line across the ground no tree has one.">
+      <rect x="10" y="10" width="220" height="110" class="lit"/>
+      <ellipse cx="44" cy="102" rx="22" ry="6" class="shade"/><polygon points="26,100 42,58 58,100" class="solid"/>
+      <ellipse cx="96" cy="84" rx="17" ry="5" class="shade"/><polygon points="82,82 94,50 106,82" class="solid"/>
+      <polygon points="146,66 155,42 164,66" class="solid"/>
+      <polygon points="182,56 189,36 196,56" class="solid"/>
+      <line x1="120" y1="16" x2="140" y2="114" class="arrow bad dashed"/>
+      <text x="150" y="106" class="small t-bad">no shadows</text>
+    </svg>
+    <h4>Shadows end at a hard line</h4>
+    <p>The last cascade ends, and the next pixel has no map to read.</p>
+    <p class="cost"><b>Fix:</b> fade the shadow out over the last part of the distance (section 7).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A lit floor with one thin dark line across it, where the filter read the neighbour tile of the atlas.">
+      <polygon points="60,16 180,16 230,118 10,118" class="lit"/>
+      <path d="M42,54H198" class="arrow bad thick"/>
+      <text x="120" y="42" class="mid small">cascade 1</text>
+      <text x="120" y="90" class="mid small">cascade 0</text>
+    </svg>
+    <h4>A thin dark or bright line across the floor</h4>
+    <p>The cascades share one texture, and the filter at a tile's edge reads the tile beside it.</p>
+    <p class="cost"><b>Fix:</b> clamp each read to the cascade's own tile (section 6).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A lit floor. Close to the camera it is clean, far away it has dark stripes.">
+      <polygon points="70,12 170,12 230,118 10,118" class="lit"/>
+      <path d="M66,20H174M61,29H179M56,38H184M51,47H189" class="arrow bad thick"/>
+      <line x1="44" y1="58" x2="196" y2="58" class="arrow dashed"/>
+      <text x="120" y="92" class="mid small">near: clean</text>
+    </svg>
+    <h4>Stripes only in the far cascades</h4>
+    <p>The bias is one number in world units. A far texel is ten times wider, so it needs ten times the bias.</p>
+    <p class="cost"><b>Fix:</b> measure the bias in texels of the cascade that is read.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
 
-<p>RASM has cascaded shadows for directional lights; a shaded view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows. <code>Renderer::addShadowPasses</code> makes the cascades: a scene view each, all from the application's camera, and for all of them together one depth-only render target, one culling pass and one draw pass. It returns a <code>SceneShadow</code>, which <code>addScenePasses</code> takes for the view that is shaded with it. No light camera exists: every view of the shadow fits the cascades again each frame, with the same function, so the maps are drawn and read with the same matrices. <code>examples/06_shadows</code> shows it. In a list of views, <code>View::shadows</code> fits each view's cascades to its own camera; views of different cameras draw one map in turn (<a href="multiple-views.html#in-rasm">Multiple views</a>), and <code>examples/20_views</code> shows four of them.</p>
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>You double the shadow distance of the worked example, from 60 to 120 units. Cascade 0 is next to the camera, far from the new end. Do its texels change?</summary>
+  <p>Yes, they get almost twice as wide: 0.79 cm instead of 0.41 cm. The even part of the split is a share of the whole distance, so cascade 0 now ends at 9.43 units instead of 4.87. The logarithmic part hardly moves (0.49 to 0.59). To keep near shadows as sharp, raise lambda together with the distance. The first lab shows it.</p>
+</details>
+
+<details class="quiz">
+  <summary>The sun is low and behind you. A tree stands three meters behind the camera, so no pixel shows it. May you leave it out of cascade 0?</summary>
+  <p>No. Its shadow falls forward, past you, into the picture. What decides is not whether the camera sees the tree, but whether the slice, swept toward the sun, holds it. That is why the camera's own culling result cannot be used for the shadow maps. With the sun in front of you the same tree can be left out.</p>
+</details>
+
+<details class="quiz">
+  <summary>Four maps of 2048 × 2048 take as much memory as one of 4096 × 4096. Why not use the single large map?</summary>
+  <p>Its texels are 2.51 cm everywhere. That is better than the last cascade's 4.95 cm, but at 60 units a pixel is 6.9 cm wide, so nobody sees the gain. Three meters away a pixel is 0.35 cm: there one texel of the large map covers 7 pixels in a row, and one of cascade 0 only 1.2. The same memory helps where the pixels are small.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p><code>Renderer::addShadowPasses</code> makes a directional light's cascades: a scene view each, all from the application's camera, and for all of them together one depth-only render target, one culling pass and one draw pass. It returns a <code>SceneShadow</code>, which <code>addScenePasses</code> takes for the view that is shaded with it. There is no light camera to keep: every view of the shadow fits the cascades again each frame, with the same function. <code>examples/06_shadows</code> shows it. In a list of views, <code>View::shadows</code> fits each view's cascades to its own camera (<a href="multiple-views.html#in-rasm">Multiple views</a>, <code>examples/20_views</code>).</p>
 
 <pre><code>const rasm::SceneShadow shadow = engine.addShadowPasses(graph, scene, camera, rasm::ShadowDesc{.light = sun, .cascadeCount = CASCADE_COUNT, .size = 2048, .distance = 60.0f, .splitLambda = 0.7f});
 if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneTarget, &amp;shadow, 1))
@@ -582,7 +732,7 @@ if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneT
     <text x="479" y="220" class="mid small">readDepth</text>
     <rect x="510" y="204" width="230" height="50" rx="6" class="gpu"/>
     <text x="625" y="225" class="mid">Cull, Scene (rasm.slang)</text>
-    <text x="625" y="242" class="mid small">SceneData::shadowMaps: matrix, texture, split</text>
+    <text x="625" y="242" class="mid small">shadowMaps: matrix, texture, split</text>
 
     <text x="20" y="286" class="title t-shader">fragMain → sampleShadow → sampleShadowMap (shaders/lib/shadow.slang)</text>
     <rect x="20"  y="296" width="170" height="60" rx="30" class="shader"/>
@@ -605,23 +755,18 @@ if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneT
   <figcaption>Each cascade is an ordinary scene view of the application's camera, culled on the GPU with the cascade's own matrices and the planes around its casters. One pass, <samp>Cascades Cull</samp>, culls all cascades side by side, and one, <samp>Cascades</samp>, draws them, each into its tile: these are the names in the GPU timers and the graph dump. A cascade takes each caster's LOD from the camera and from the shaded view's target size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
 </figure>
 
-<h3>Where RASM follows this page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Lights</td><td>a directional light</td><td>One directional light per shadow, <code>ShadowDesc::light</code>; a view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows. Spot and point lights have shadows of their own kind (<a href="local-light-shadows.html">Spot and point light shadows</a>). The ambient term is not shadowed.</td></tr>
-  <tr><td>Cascades</td><td>2 to 4</td><td>1 to <code>MAX_SHADOW_CASCADES</code> (4), <code>cascadeCount</code>, each <code>size</code> × <code>size</code> texels.</td></tr>
-  <tr><td>One texture</td><td>a tile each</td><td>One depth-only target, <samp>shadow_cascades</samp>, made in the graph: two tiles in a row, and a second row from three cascades on (<code>getCascadeGrid</code>, <code>getCascadeCell</code>; <code>getCascadeTile</code> in the shader). <code>Renderer::drawCascade</code> sets a tile's viewport and scissor and draws its view. On an M4 Pro this takes 3 to 9 % off a frame against a pass and a texture per cascade.</td></tr>
-  <tr><td>Splits</td><td>the lambda mix</td><td>The same formula in <code>getShadowSplits</code>, from the camera's near plane to <code>distance</code>, with <code>splitLambda</code>. An orthographic camera whose near plane is at or behind it gets the even split only. When the near plane has moved to <code>distance</code> or beyond, there is no shadow and the cascades draw nothing.</td></tr>
-  <tr><td>Fit</td><td>a sphere on the view axis</td><td><code>fitShadowCascade</code>: the formula above, from the camera's projection fitted to the shaded view's target. The light's up axis is world +y, or +z when the light is almost vertical.</td></tr>
-  <tr><td>Casters toward the light</td><td>extend the box</td><td>The box starts <code>distance</code> before the sphere, toward the light.</td></tr>
-  <tr><td>Which casters</td><td>the slice swept toward the light</td><td><code>getCasterPlanes</code>: at most <code>MAX_CLIP_PLANES</code> (8) planes, 8 texels further out (a <a href="soft-shadows.html">soft shadow's</a> planes also by its widest filter). A ninth is left out, which only keeps more casters. That slice starts one cascade early, because a lookup pushed off that cascade's edge reads this one; for an orthographic camera it starts at the near plane, because there such a lookup can skip a cascade. They go into the view's <code>SceneData::clipPlanes</code>, so culling tests them with the test of <a href="clipping-planes.html">clipping planes</a>, <code>isSphereClipped</code>. Only whole draws are dropped, and none whose material has <code>clipped</code> set to false.</td></tr>
-  <tr><td>Snap</td><td>whole texels</td><td>Yes: the sphere's centre, rounded down to whole texels in the light's frame, in world space and in doubles. The views draw in their camera's render space, whose origin moves with the camera; a grid snapped there would move with it (<a href="large-world-precision.html">large worlds</a>). The cascade's view is a world-space <code>glm::dmat4</code> that each view moves into its render space.</td></tr>
-  <tr><td>Who fits</td><td>once per frame</td><td><code>prepareSceneView</code> of every view of the shadow calls <code>getShadowMaps</code> with the same inputs, so the drawing and the reading views agree.</td></tr>
-  <tr><td>Picking</td><td>by view depth</td><td><code>sampleShadow</code>: the first cascade whose <code>split</code> (in <code>SceneData::shadowMaps</code>) is at least the view depth; a lookup that <code>sampleShadowMap</code> finds off the cascade goes on to the next. The texture index is the same for all of them.</td></tr>
-  <tr><td>Filtering, bias</td><td>as for one map</td><td>Per cascade, from <a href="shadow-mapping.html">Shadow mapping</a>: 1 to 3 texels along the normal and one toward the light, 3x3 PCF with bilinear weights. Both offsets in the texels of the cascade that is read.</td></tr>
-  <tr><td>Seams</td><td>blend over a band</td><td>No blend: the cascade changes at the split. A fade over the last tenth of <code>distance</code>.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Count and size</td><td><code>ShadowDesc</code>: 1 to <code>MAX_SHADOW_CASCADES</code> (4) cascades of <code>size</code> × <code>size</code> texels. A shaded view reads up to <code>MAX_VIEW_SHADOWS</code> (4) shadows, each of one light.</td></tr>
+  <tr><td>Splits</td><td>The lambda mix in <code>getShadowSplits</code>, from the camera's near plane to <code>distance</code>. An orthographic camera whose near plane is at or behind it gets the even split only.</td></tr>
+  <tr><td>Fit and snap</td><td><code>fitShadowCascade</code>: the sphere of section 4, rounded down to whole texels in the light's frame. It works in world space and in doubles, because the views draw in a space that moves with their camera, and a grid snapped there would move too (<a href="large-world-precision.html">large worlds</a>). The box starts <code>distance</code> before the sphere, toward the light.</td></tr>
+  <tr><td>Casters</td><td><code>getCasterPlanes</code>: at most <code>MAX_CLIP_PLANES</code> (8) planes, 8 texels further out, tested on the GPU like <a href="clipping-planes.html">clipping planes</a>. The slice they surround starts one cascade early, because a lookup pushed off that cascade's edge reads this one.</td></tr>
+  <tr><td>One texture</td><td><samp>shadow_cascades</samp>: two tiles in a row, and a second row from three cascades on (<code>getCascadeGrid</code>). On an M4 Pro one pass for all takes 3 to 9 % off a frame against a pass per cascade.</td></tr>
+  <tr><td>Lookup</td><td><code>sampleShadow</code>: the first cascade whose <code>split</code> is not before the pixel's view depth; off its edge, the next one. Offsets and the 3x3 PCF are those of <a href="shadow-mapping.html#in-rasm">Shadow mapping</a>, in texels of the cascade that is read. With a light size the edge is <a href="soft-shadows.html">soft</a>.</td></tr>
+  <tr><td>Seams and end</td><td>No blend at a split. A fade over the last tenth of <code>distance</code>.</td></tr>
 </table>
 </div>
 
@@ -642,22 +787,21 @@ if (!shadow.map.isValid() || !engine.addScenePasses(graph, scene, camera, sceneT
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>The views that draw the cascades and the view that reads them must fit with the same inputs in the same frame: the same camera, the same aspect ratio, the same <code>SceneShadow</code>. <code>addScenePasses</code> rejects a shadow that <code>addShadowPasses</code> did not make for the same scene and camera in the same graph, and a second view of the same camera that reads the same shadow. A view of another camera may read the same maps only after it drew them again from its own camera: the graph orders those draws after the earlier readers.</li>
+    <li>The views that draw the cascades and the view that reads them must fit with the same inputs in the same frame: the same camera, the same aspect ratio, the same <code>SceneShadow</code>. So <code>addScenePasses</code> takes only a shadow made for the same scene and camera in the same graph, and one view of that camera reads it.</li>
     <li>The sphere's radius must not depend on the camera's direction, and the box must move in whole texels, or shadows shimmer and crawl.</li>
     <li><code>SHADOW_LOOKUP_TEXELS</code> in <code>src/renderer/gpuScene.cpp</code> must cover what <code>offsetLookup</code> and the PCF of <code>shaders/lib/shadow.slang</code> read around a point, or shadows go missing at the image's edges. For a <a href="soft-shadows.html">soft shadow</a>, <code>SOFT_SHADOW_SHARE</code> there must equal <code>MAX_FILTER_SHARE</code> of the shader.</li>
-    <li><code>MAX_SHADOW_CASCADES</code> in <code>include/rasm/scene.h</code> and in <code>shaders/lib/core.slang</code> must match.</li>
-    <li>The cascade loop in <code>sampleShadow</code> stays unrolled, so each texture index is uniform over the draw.</li>
-    <li>The offsets read a texel's size from row 0 of a cascade's matrix and the point's clip w, which is 1 in the orthographic box.</li>
+    <li><code>MAX_SHADOW_CASCADES</code> in <code>include/rasm/scene.h</code> and in <code>shaders/lib/core.slang</code> must match, and <code>getCascadeTile</code> of the shader must lay out the tiles as <code>getCascadeGrid</code> and <code>getCascadeCell</code> do.</li>
+    <li><code>sampleShadow</code> takes the texture from the light's <i>first</i> map, never from the cascade it picked: the index is then the same for every pixel of the draw.</li>
   </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Rouslan Dimitrov, "Cascaded Shadow Maps", NVIDIA, 2007.</li>
-  <li>Fan Zhang and others, "Parallel-Split Shadow Maps for Large-scale Virtual Environments", 2006: the lambda split.</li>
-  <li>Microsoft, "Cascaded Shadow Maps" (Windows DirectX documentation): fitting, and snapping to texels.</li>
-  <li>Michal Valient, "Stable Rendering of Cascaded Shadow Maps", <i>ShaderX6</i>, 2008.</li>
-  <li>Elmar Eisemann and others, <i>Real-Time Shadows</i> (2011).</li>
+  <li>Fan Zhang, Hanqiu Sun, Oskari Nyman, <a href="https://developer.nvidia.com/gpugems/gpugems3/part-ii-light-and-shadows/chapter-10-parallel-split-shadow-maps-programmable-gpus">Parallel-Split Shadow Maps on Programmable GPUs</a>, <i>GPU Gems 3</i>, 2007: where the lambda split comes from, and which casters a slice needs.</li>
+  <li>Rouslan Dimitrov, <a href="https://developer.download.nvidia.com/SDK/10.5/opengl/src/cascaded_shadow_maps/doc/cascaded_shadow_maps.pdf">Cascaded Shadow Maps</a>, NVIDIA, 2007.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/dxtecharts/cascaded-shadow-maps">Cascaded shadow maps</a> and <a href="https://learn.microsoft.com/en-us/windows/win32/dxtecharts/common-techniques-to-improve-shadow-depth-maps">Common techniques to improve shadow depth maps</a>: the atlas and its borders, blending at the seams, moving the light in texels.</li>
+  <li>Michal Valient, "Stable Rendering of Cascaded Shadow Maps", <i>ShaderX6</i>, 2008: the sphere and the snap.</li>
+  <li>Elmar Eisemann and others, <a href="https://www.realtimeshadows.com/">Real-Time Shadows</a> (2011).</li>
 </ul>
 
 </main>
