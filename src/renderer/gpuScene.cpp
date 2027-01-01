@@ -2156,7 +2156,7 @@ namespace rasm
             const Scene &sceneRef = registry.scenes[view.scene.index];
             const bool sky = writeSceneEnvironment(*environments, sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
             if (view.fogged)
-                writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, sceneData);
+                writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, isEnvironmentPending(*environments, sceneRef.environment.environment), sceneData);
             // A scene of particles alone (a menu background, an effects editor) still draws them: the view gets what its
             // particle work reads, and only that runs. A scene without emitters skips this.
             const uint32_t *rings = gpuParticles->sceneRings[view.scene.index];
@@ -2752,7 +2752,7 @@ namespace rasm
         }
         const bool sky = writeSceneEnvironment(*environments, view.depthOnly ? SceneEnvironment{} : sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
         if (view.fogged)
-            writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, sceneData);
+            writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, isEnvironmentPending(*environments, sceneRef.environment.environment), sceneData);
         if (!view.depthOnly)
         {
             sceneData.grid = makeGridData(cameraRef.grid, origin);

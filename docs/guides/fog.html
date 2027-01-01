@@ -126,7 +126,7 @@
   </dl>
 </div>
 
-<p>Nobody knows a good density by heart. But everybody knows the weather report: "visibility 200 m". It has an exact meaning, from Koschmieder in 1924. It is the distance where <b>5 %</b> of a dark thing's contrast is left, which is about where your eye loses it. So we can ask for that, and compute the density:</p>
+<p>Nobody knows a good density by heart. But everybody knows the weather report: "visibility 200 m". It has an exact meaning, set by the World Meteorological Organization. It is the distance where <b>5 %</b> of a dark thing's contrast is left, which is about where your eye loses it. So we can ask for that, and compute the density:</p>
 
 <div class="formula">
   <p class="eq">density = −ln(0.05) / visibility ≈ 3 / visibility</p>
@@ -464,15 +464,15 @@ engine.setSceneFog(hall, {.enabled = true,
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Density</td><td><code>SceneFog::visibility</code> in meters, at <code>baseHeight</code>. With a <code>scaleHeight</code> of 0 the fog is the same at every height.</td></tr>
+  <tr><td>Density</td><td><code>SceneFog::visibility</code> in meters, at <code>baseHeight</code>. With a <code>scaleHeight</code> of 0 the fog is the same at every height, and it hides all of the sky.</td></tr>
   <tr><td>Up</td><td>The +Y of the scene's environment (<code>SceneEnvironment::orientation</code>), so a place on a globe has its fog along its own up. The layer is flat: it does not bend with the globe.</td></tr>
   <tr><td>Height</td><td>The camera's height is found in doubles and goes to the GPU as one float. The rest of the formula needs only the way from the camera, so the fog is as exact far from the world's origin as near it.</td></tr>
-  <tr><td>Color</td><td>The environment's specular cube at a roughness of 0.5, in the direction of the ray. A ray that looks down reads the sky just over the horizon, not the dark ground in the cube's lower half. To it comes the scene's brightest directional light (<code>findSun</code>). <code>color</code> multiplies both. Without an environment, or without <code>fromSky</code>, <code>color</code> is the fog.</td></tr>
+  <tr><td>Color</td><td>The environment's specular cube at a roughness of 0.5, in the direction of the ray. A ray that looks down reads the sky over the horizon, not the dark ground in the cube's lower half. To it comes the scene's brightest directional light (<code>findSun</code>). <code>color</code> multiplies both. Without an environment, or without <code>fromSky</code>, <code>color</code> is the fog.</td></tr>
   <tr><td>The sky</td><td>Fogged by the formula of section 6. <code>skyAmount</code> under 1 shows more of it, for a clear sky over a thick fog.</td></tr>
   <tr><td>See-through surfaces</td><td>A <code>BLEND</code> material takes its alpha's part, an <code>ADDITIVE</code> one none. Particles get the fog at the four corners of their quad, which is close enough for a small thing.</td></tr>
   <tr><td>Off</td><td>The fog is a variant of the shaders (<code>RASM_FOG</code>). A scene without it runs the same code as before. The first scene with fog compiles the variant in the background.</td></tr>
   <tr><td>Cost</td><td>0.06 ms of GPU time at 1920 × 1080 on an M4 Pro, where the valley of <code>41_sky</code> fills the image: 0.72 ms a frame with fog and 0.66 without it.</td></tr>
-  <tr><td>Without fog</td><td>Points, map labels and the camera's grid. A view with an orthographic camera (it stands at no distance), with clip planes, or with a debug view. Fog casts no shadow, and the sun's shadows are not in it.</td></tr>
+  <tr><td>Without fog</td><td>Point clouds, map labels and the camera's grid. A view with an orthographic camera (it stands at no distance), with clip planes, or with a debug view. Fog casts no shadow, and the sun's shadows are not in it.</td></tr>
 </table>
 </div>
 

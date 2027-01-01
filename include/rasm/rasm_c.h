@@ -2560,7 +2560,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_sky(rasm_renderer* renderer, rasm
 RASM_C_API rasm_result      RASM_CALL rasm_get_sun_color(const rasm_sky* sky, rasm_vec3* color);
 
 /* Fog in a scene's air (both libraries): what is far fades into the light of the sky behind it. It is densest at the base
- * height and thins out above it. Lines, areas and models have it; points, map labels and a camera's grid do not, and
+ * height and thins out above it. Point clouds, map labels and a camera's grid do not have it, and
  * neither has a view that is orthographic, cut by clip planes or a debug view. rasm_set_scene_fog refuses a visibility
  * that is not above 0, a negative scale height or color, and a sky amount outside 0 to 1, and the scene keeps what it had. */
 typedef struct rasm_scene_fog
@@ -2568,7 +2568,7 @@ typedef struct rasm_scene_fog
     uint32_t                        size;
     rasm_bool                       enabled;                                   /* RASM_FALSE by default */
     float                           visibility;                                /* meters at the base height after which 5 % of a thing's contrast is left; 1000 by default */
-    float                           scale_height;                              /* meters up after which about a third of the fog is left; 100 by default, 0: the same at every height */
+    float                           scale_height;                              /* meters up after which about a third of the fog is left; 100 by default, 0: the same at every height, so it hides all of the sky */
     double                          base_height;                               /* along the up of the scene's environment; 0 by default */
     rasm_vec3                       color;                                     /* times the light in it, or without from_sky the fog's own linear color; 1 by default */
     rasm_bool                       from_sky;                                  /* lit by the scene's environment and its brightest directional light; RASM_TRUE by default */

@@ -2032,13 +2032,13 @@ engine.setSceneFog(scene, {.enabled = true, .visibility = 300.0f, .scaleHeight =
   <div class="body">
     <dl>
       <dt>visibility</dt><dd>Meters at <code>baseHeight</code> after which 5 % of a thing's contrast is left, as a weather report measures it. Above 0. 50 is thick fog, 10 000 a hazy day.</dd>
-      <dt>scaleHeight</dt><dd>Meters up after which about a third of the fog is left. 0: the same at every height, as smoke in a hall.</dd>
+      <dt>scaleHeight</dt><dd>Meters up after which about a third of the fog is left. 0: the same at every height, as smoke in a hall. Such fog has no end, so it hides all of the sky; <code>skyAmount</code> keeps it.</dd>
       <dt>baseHeight</dt><dd>The height where <code>visibility</code> holds, along the up of the scene's environment (<code>SceneEnvironment::orientation</code>; +Y without one). Under it the fog gets thicker still.</dd>
       <dt>color</dt><dd>Multiplies the light in the fog. Without an environment, or without <code>fromSky</code>, it is the fog's own linear color, in the same units as the scene's light.</dd>
-      <dt>fromSky</dt><dd>The environment and the scene's brightest directional light light the fog. So it has the sky's color in each direction, glows around the sun, and follows both through the day. The sun's shadows are not in it: for the inside of a building, turn this off and give a color.</dd>
+      <dt>fromSky</dt><dd>The environment and the scene's brightest directional light light the fog. So it has the sky's color in each direction, glows around the sun, and follows both through the day. The sun's shadows are not in it: for the inside of a building, turn this off and give a color. While the environment still loads, there is no fog.</dd>
       <dt>skyAmount</dt><dd>0 to 1: how much of the fog in front of the sky is drawn. 0 keeps a clear sky over the fog.</dd>
     </dl>
-    <p>Models, areas, lines, glyph chunks, particles and the sky have it. Points, map labels and a camera's grid do not, and neither has a view that is orthographic, has clip planes or shows a debug view. A scene that draws no sky shows its clear color behind the fog, so give both the same color.</p>
+    <p>Models, areas, lines, map points, glyph chunks, particles and the sky have it. Point clouds, map labels and a camera's grid do not, and neither has a view that is orthographic, has clip planes or shows a debug view. A scene that draws no sky shows its clear color behind the fog, so give both the same color.</p>
   </div>
 </div>
 

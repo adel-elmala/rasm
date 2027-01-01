@@ -212,6 +212,14 @@ namespace rasm
         return state == BakeState::RECORDED || state == BakeState::READY;
     }
 
+    bool isEnvironmentPending(const Environments &environments, EnvironmentHandle environment)
+    {
+        if (!environment.isValid() || environment.index >= environments.environments.size())
+            return false;
+        const BakeState state = environments.environments[environment.index].state;
+        return state == BakeState::LOADING || state == BakeState::WAITING;
+    }
+
     bool writeSceneEnvironment(const Environments &environments, const SceneEnvironment &environment, gfx::SceneData &sceneData)
     {
         sceneData.environmentSpecular = INVALID_TEXTURE_INDEX;

@@ -11,7 +11,8 @@ namespace rasm
 {
     namespace
     {
-        // A thing is out of sight where 5 % of its contrast with the air is left (Koschmieder 1924): -ln(0.05).
+        // The visibility of weather reports is where 5 % of a thing's contrast with the air is left (the WMO's
+        // meteorological optical range): -ln(0.05).
         constexpr float DEPTH_AT_VISIBILITY = 2.9957323f;
     }
 
@@ -21,12 +22,13 @@ namespace rasm
                std::isfinite(fog.color.x + fog.color.y + fog.color.z) && glm::all(glm::greaterThanEqual(fog.color, glm::vec3(0.0f))) && fog.skyAmount >= 0.0f && fog.skyAmount <= 1.0f;
     }
 
-    void writeSceneFog(const SceneFog &fog, const glm::quat &orientation, const Light *sun, const glm::dvec3 &origin, gfx::SceneData &sceneData)
+    void writeSceneFog(const SceneFog &fog, const glm::quat &orientation, const Light *sun, const glm::dvec3 &origin, bool pending, gfx::SceneData &sceneData)
     {
         // The height in doubles: a camera far from the world's origin, or on a globe, is meters over a base of millions.
         const glm::dvec3 up = glm::normalize(glm::dquat(orientation)) * glm::dvec3(0.0, 1.0, 0.0);
         sceneData.fogColor = fog.color;
-        sceneData.fogDensity = DEPTH_AT_VISIBILITY / fog.visibility;
+        const bool dark = pending && fog.fromSky;
+        sceneData.fogDensity = dark ? 0.0f : DEPTH_AT_VISIBILITY / fog.visibility;
         sceneData.fogUp = glm::vec3(up);
         sceneData.fogFalloff = fog.scaleHeight > 0.0f ? 1.0f / fog.scaleHeight : 0.0f;
         sceneData.fogHeight = static_cast<float>(glm::dot(up, origin) - fog.baseHeight);

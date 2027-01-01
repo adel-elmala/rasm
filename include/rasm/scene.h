@@ -33,16 +33,17 @@ namespace rasm
     };
 
     // Fog in the scene's air: what is far fades into the light of the sky behind it. It is densest at the base height and
-    // thins out above it. Lines, areas and models have it; points, map labels and the camera's grid do not. Neither has a
-    // view that is orthographic, is cut by clip planes or shows a debug view.
+    // thins out above it. Models, areas, lines, map points, glyph chunks, particles and the sky have it; point clouds, map
+    // labels and the camera's grid do not. Neither has a view that is orthographic, is cut by clip planes or shows a debug
+    // view.
     struct SceneFog
     {
         bool                        enabled                             = false;
         float                       visibility                          = 1000.0f;  // meters at the base height after which a thing's contrast with the air is 5 %, as weather reports measure it
-        float                       scaleHeight                         = 100.0f;   // meters up after which about a third of the fog is left; 0: the same at every height
+        float                       scaleHeight                         = 100.0f;   // meters up after which about a third of the fog is left; 0: the same at every height, so it hides all of the sky (skyAmount keeps it)
         double                      baseHeight                          = 0.0;      // along the up of the scene's environment (+Y without one)
         glm::vec3                   color                               = glm::vec3(1.0f);  // times the light in it; without an environment, or without fromSky, the fog's own linear color
-        bool                        fromSky                             = true;     // lit by the scene's environment and its brightest directional light, so its color follows the sky and the sun
+        bool                        fromSky                             = true;     // lit by the scene's environment and its brightest directional light, so its color follows the sky and the sun; there is no fog while the environment loads
         float                       skyAmount                           = 1.0f;     // 0 to 1: how much of the fog in front of the sky is drawn
 
         bool                        operator==(const SceneFog&) const = default;
