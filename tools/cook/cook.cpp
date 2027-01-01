@@ -69,8 +69,8 @@ namespace rasm
             CacheKey hash;
         };
 
-        // The encoded texture cache: an image's bytes, its kind of slot and the options give its KTX2 file, so a model
-        // whose geometry changed encodes nothing again.
+        // The encoded texture cache: an image's bytes, its kind of slot, a cut-out's cutoff and the options give its
+        // KTX2 file, so a model whose geometry changed encodes nothing again.
         struct TextureCache
         {
             std::filesystem::path folder;

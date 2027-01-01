@@ -135,6 +135,42 @@ TEST_CASE("a cut-out's mips keep its coverage")
     CHECK(kept.levels[kept.levels.size() - 1] == 200);
 }
 
+TEST_CASE("a fence's mips keep its coverage at every cutoff, down to the last level")
+{
+    // Bars of some of every 8 texels.
+    const auto makeFence = [](uint32_t size, uint32_t bar, uint32_t offset)
+    {
+        std::vector<unsigned char> pixels(size_t{size} * size * 4, 90);
+        for (uint32_t y = 0; y < size; ++y)
+        {
+            for (uint32_t x = 0; x < size; ++x)
+                pixels[(size_t{y} * size + x) * 4 + 3] = (x + offset) % 8 < bar ? 255 : 0;
+        }
+        return pixels;
+    };
+    for (const float cutoff : {0.2f, 0.35f, 0.4f, 0.5f, 0.6f, 0.8f})
+    {
+        for (const uint32_t bar : {3u, 5u})
+        {
+            TextureRaw kept;
+            REQUIRE(rhi::buildTextureLevels(makeFence(128, bar, 0).data(), 128, 128, Format::R8G8B8A8_SRGB, false, 8, kept, cutoff));
+            CHECK(std::abs(getCoverage(kept, 1, cutoff) - static_cast<float>(bar) / 8.0f) < 0.15f);
+            // The last level, of one alpha: nearer to none for 3 of 8, and to all for 5 of 8, and then not far over the cutoff.
+            CHECK(getCoverage(kept, 7, cutoff) == (bar == 3 ? 0.0f : 1.0f));
+            if (bar == 5)
+                CHECK(static_cast<float>(kept.levels.data()[kept.levels.size() - 1]) <= cutoff * 255.0f + 2.0f);
+        }
+    }
+    // A large image is counted at each of its texels, wherever its bars lie.
+    for (uint32_t offset = 0; offset < 4; ++offset)
+    {
+        TextureRaw kept;
+        REQUIRE(rhi::buildTextureLevels(makeFence(2048, 2, offset).data(), 2048, 2048, Format::R8G8B8A8_SRGB, false, 12, kept, 0.5f));
+        CHECK(getCoverage(kept, 1, 0.5f) > 0.1f);
+        CHECK(getCoverage(kept, 11, 0.5f) == 0.0f);
+    }
+}
+
 TEST_CASE("an image is cut out where its MASK materials say")
 {
     const GLTFRaw raw = importMeshText(R"({"asset":{"version":"2.0"},"images":[{"uri":"a.png"},{"uri":"b.png"},{"uri":"c.png"}],

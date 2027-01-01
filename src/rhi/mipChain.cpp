@@ -103,15 +103,16 @@ namespace rasm::rhi
         }
 
         // How many of a level's samples have which alpha, in bins of a quarter of an 8-bit step. The samples are bilinear,
-        // as the GPU's, and 4 a texel along each side: the smallest levels have too few texels to count.
+        // as the GPU's, and up to 4 a texel along each side: the smallest levels have too few texels to count. A large
+        // level has one a texel, at its center, so that no texel is left out.
         constexpr uint32_t ALPHA_BINS = 255 * 4 + 1;
-        constexpr uint32_t MAX_ALPHA_SAMPLES = 1024; // along each side
+        constexpr uint32_t MAX_ALPHA_SAMPLES = 1024; // along each side, while that is one a texel or more
 
         std::vector<uint32_t> countAlpha(const unsigned char *rgba, uint32_t width, uint32_t height)
         {
             std::vector<uint32_t> counts(ALPHA_BINS);
-            const uint32_t columns = std::min(width * 4, MAX_ALPHA_SAMPLES);
-            const uint32_t rows = std::min(height * 4, MAX_ALPHA_SAMPLES);
+            const uint32_t columns = width * std::clamp(MAX_ALPHA_SAMPLES / width, 1u, 4u);
+            const uint32_t rows = height * std::clamp(MAX_ALPHA_SAMPLES / height, 1u, 4u);
             for (uint32_t row = 0; row < rows; ++row)
             {
                 const float y = std::clamp((static_cast<float>(row) + 0.5f) * static_cast<float>(height) / static_cast<float>(rows) - 0.5f, 0.0f, static_cast<float>(height - 1));
@@ -139,6 +140,7 @@ namespace rasm::rhi
         void keepCoverage(unsigned char *level, uint32_t width, uint32_t height, uint32_t levelCount, float alphaCutoff)
         {
             const auto cutoffBin = static_cast<uint32_t>(std::ceil(alphaCutoff * 255.0f * 4.0f));
+            const float lowestDrawn = std::ceil(alphaCutoff * 255.0f); // the lowest 8-bit alpha that passes the test
             float share = 0.0f;
             for (uint32_t i = 0; i < levelCount; ++i)
             {
@@ -158,17 +160,31 @@ namespace rasm::rhi
                 }
                 else
                 {
-                    // From the highest alpha down, as long as one more bin comes nearer to the share.
+                    // From the highest alpha down, as long as one more bin comes nearer to the share. lowest is the last bin
+                    // that was taken, or just over the highest one when none was.
                     const float wanted = share * static_cast<float>(total);
-                    uint32_t bin = ALPHA_BINS;
+                    uint32_t lowest = 0;
                     float covered = 0.0f;
-                    while (bin > 1 && std::abs(covered + static_cast<float>(counts[bin - 1]) - wanted) <= std::abs(covered - wanted))
-                        covered += static_cast<float>(counts[--bin]);
-                    const float scale = static_cast<float>(cutoffBin) / static_cast<float>(bin);
+                    for (uint32_t bin = ALPHA_BINS - 1; bin > 0; --bin)
+                    {
+                        if (counts[bin] == 0)
+                            continue;
+                        if (std::abs(covered + static_cast<float>(counts[bin]) - wanted) > std::abs(covered - wanted))
+                        {
+                            lowest = lowest == 0 ? bin + 1 : lowest;
+                            break;
+                        }
+                        covered += static_cast<float>(counts[bin]);
+                        lowest = bin;
+                    }
+                    // Rounding must not carry a texel over the cutoff, or under it: in a level of one alpha that is every texel.
+                    const float scale = static_cast<float>(cutoffBin) / static_cast<float>(std::max(lowest, 1u));
                     for (uint64_t texel = 0; texel < texels; ++texel)
                     {
                         unsigned char &alpha = level[texel * 4 + 3];
-                        alpha = static_cast<unsigned char>(std::min(static_cast<float>(alpha) * scale + 0.5f, 255.0f));
+                        const float scaled = std::floor(static_cast<float>(alpha) * scale + 0.5f);
+                        const bool drawn = lowest > 0 && alpha * 4u >= lowest;
+                        alpha = static_cast<unsigned char>(drawn ? std::clamp(scaled, lowestDrawn, 255.0f) : std::min(scaled, lowestDrawn - 1.0f));
                     }
                 }
                 level += texels * 4;

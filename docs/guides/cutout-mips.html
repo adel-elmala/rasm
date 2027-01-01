@@ -243,7 +243,7 @@
     <text x="351" y="112" class="mid small">on a worker thread, one job per image</text>
     <text x="14" y="148" class="small">The cutoff is the material's, divided by the alpha of its base color factor.</text>
   </svg>
-  <figcaption>The frame does nothing for it. Only the import takes longer: about 9 ms on one worker of an M4 Pro for a 1024 × 1024 cut-out image.</figcaption>
+  <figcaption>The frame does nothing for it. Only the import takes longer: about 8 ms on one worker of an M4 Pro for a 1024 × 1024 cut-out image, and 18 ms for a 2048 × 2048 one.</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>
@@ -251,9 +251,10 @@
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Count</td><td>Not texels but bilinear samples between them, 4 along each side of a texel and at most 1024 along the image. The GPU reads between texels too, and a 4 × 4 mip has too few texels to count.</td></tr>
-  <tr><td>a*</td><td>From a histogram with four bins per 8-bit step. From the highest alpha down, it stops where the share is nearest.</td></tr>
+  <tr><td>Count</td><td>Not texels but bilinear samples between them, up to 4 along each side of a texel. The GPU reads between texels too, and a 4 × 4 mip has too few texels to count. A level wider than 512 texels takes fewer, but never less than one in each texel.</td></tr>
+  <tr><td>a*</td><td>From a histogram with four bins per 8-bit step. From the highest alpha down, it stops where the share is nearest. A texel keeps its side of the cutoff when the result is rounded to 8 bits.</td></tr>
   <tr><td>Two cut-outs with one image</td><td>The first material's cutoff counts.</td></tr>
+  <tr><td>Vertex colors</td><td>The import does not know them, so a mesh whose vertex colors have an alpha below 1 is cut a little too much in the far mips.</td></tr>
   <tr><td>A KTX2 image</td><td>Keeps the mips of its file. The tool that made it has to do this.</td></tr>
   <tr><td>A texture of your own</td><td><code>loadTexture</code> and <code>createTexture</code> do not know a cutoff, so their mips are plain.</td></tr>
 </table>
