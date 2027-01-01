@@ -10,6 +10,7 @@
 #include "glm/gtc/constants.hpp"
 #include "spdlog/spdlog.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace rasm
@@ -111,6 +112,8 @@ namespace rasm
             if (buffer.isValid())
                 ctx.destroyBuffer(buffer);
         }
+        for (const RenderTargetHandle &map : grid.maps)
+            ctx.destroyRenderTarget(map);
         grid = {};
     }
 
@@ -124,15 +127,25 @@ namespace rasm
         }
     }
 
-    // The depth-only view that draws the scene from one direction a frame, into a small map of the graph's. UINT32_MAX when
-    // it can't be made.
+    // The depth-only view that draws the scene from one direction a frame, into a small map. UINT32_MAX when it can't be
+    // made.
     uint32_t Renderer::addEnvironmentMapView(RenderGraph &graph, SceneHandle scene, CameraHandle camera)
     {
         const uint32_t grid = createEnvironmentGrid(scene, camera);
-        const RenderTargetHandle map = graph.createRenderTarget({.name = "environment_shadow", .width = MAP_SIZE, .height = MAP_SIZE, .depthFormat = DEPTH_FORMAT});
-        if (grid == UINT32_MAX || !map.isValid())
+        if (grid == UINT32_MAX)
             return UINT32_MAX;
-        const uint32_t view = createSceneView(scene, camera, map, 0, nullptr, 0, true);
+        // Another view of the camera in this graph has a map already.
+        const auto used = static_cast<size_t>(std::count_if(graph.sceneViews.begin(), graph.sceneViews.end(), [&](uint32_t i)
+                                                            { return gpuScene->views[i].depthOnly && gpuScene->views[i].environmentGrid == grid; }));
+        std::vector<RenderTargetHandle> &maps = environmentGrids->grids[grid].maps;
+        if (used == maps.size())
+        {
+            const RenderTargetHandle map = ctx.createRenderTarget({.name = "environment_shadow", .width = MAP_SIZE, .height = MAP_SIZE, .depthFormat = DEPTH_FORMAT});
+            if (!map.isValid())
+                return UINT32_MAX;
+            maps.push_back(map);
+        }
+        const uint32_t view = createSceneView(scene, camera, maps[used], 0, nullptr, 0, true);
         if (view == UINT32_MAX)
             return UINT32_MAX;
         gpuScene->views[view].environmentGrid = grid;
@@ -187,11 +200,12 @@ namespace rasm
 
     // Places the grid around the camera for this frame, and fits the map of this frame's direction to it: the matrices of
     // the view that draws the map. False when the map is not drawn: another view of the camera filled the grid in this
-    // frame, or the pass has no pipeline.
+    // frame, the shadows have no strength, or the pass has no pipeline.
     bool Renderer::prepareEnvironmentGrid(const SceneView &map, const glm::dvec3 &origin, gfx::SceneData &sceneData)
     {
         EnvironmentShadowGrid &grid = environmentGrids->grids[map.environmentGrid];
-        if (grid.filledSync == gpuScene->syncCount)
+        const EnvironmentShadows &settings = registry.cameras[map.camera.index].environmentShadows;
+        if (grid.filledSync == gpuScene->syncCount || settings.strength == 0.0f)
             return false;
         PipelineHandle &pipeline = environmentGrids->pipeline;
         if (!pipeline.isValid())
@@ -202,7 +216,6 @@ namespace rasm
             return false;
         }
 
-        const EnvironmentShadows &settings = registry.cameras[map.camera.index].environmentShadows;
         constexpr auto half = static_cast<int32_t>(ENVIRONMENT_GRID_CELLS / 2);
         const float cellSize = settings.distance / static_cast<float>(half);
         const glm::ivec3 firstCell = glm::ivec3(glm::floor(origin / static_cast<double>(cellSize))) - half;

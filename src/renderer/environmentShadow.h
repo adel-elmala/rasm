@@ -24,6 +24,7 @@ namespace rasm
         BufferHandle    answers;                            // per cell: which directions are open, and which were asked
         BufferHandle    cells;                              // per cell: its openness, what the surfaces' shaders read
         BufferHandle    data[MAX_FRAMES_IN_FLIGHT];         // gfx::EnvironmentGrid, then the directions
+        std::vector<RenderTargetHandle> maps;               // the scene's depth from one direction, one per view of the camera in a graph. Kept, so a graph that is built again has the same scene views
         glm::ivec3      firstCell                           = glm::ivec3(0);    // the world cell at the grid's corner, in the last frame that filled it
         float           cellSize                            = 0.0f;             // 0: nothing is filled yet
         uint32_t        direction                           = 0;                // the next frame's

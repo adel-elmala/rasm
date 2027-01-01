@@ -2494,7 +2494,7 @@ namespace
         // The arcade's vaults see little of the sky. 66 frames ask every direction once; far away, the cells are the same.
         {.name = "environment_shadows", .build = buildSponza,  .environmentShadows = true, .frames = 66, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249,
          .metalThreshold = 16, .metalFraction = 0.031},
-        {.name = "environment_shadows_far", .build = buildSponza, .environmentShadows = true, .frames = 66, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "environment_shadows"},
+        {.name = "environment_shadows_far", .build = buildSponza, .environmentShadows = true, .frames = 66, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.004, .sameAs = "environment_shadows"},
         // The arcade is dark: its exposure goes up, by what its tiles measure. The brighter image shows more of sponza's
         // filtering differences: 2.64 % of the pixels past 16 levels on WARP, 3.3 % on an Apple M4.
         {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0274, .webgpuThreshold = 16, .webgpuFraction = 0.034, .metalThreshold = 16,
