@@ -448,7 +448,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
-  <tr><td>The list</td><td><code>listWarmupShaders</code>, a pure function of the config and the device's features (<code>ShaderCaps</code>). The order: the BRDF table, tone map, culling and lights; the shaded variants of the chosen anti-aliasing (<code>listSceneShaders</code>); shadows, environment, sort, animation, labels, bloom, points, glyphs, particles; last the debug display, the picks, the export, the stats overlay and the UI.</td></tr>
+  <tr><td>The list</td><td><code>listWarmupShaders</code>, a pure function of the config and the device's features (<code>ShaderCaps</code>). The order: the BRDF table, tone map, culling and lights; the shaded variants of the chosen anti-aliasing (<code>listSceneShaders</code>); shadows, environment, sort, animation, labels, bloom, auto exposure, points, glyphs, particles; last the debug display, the picks, the export, the stats overlay and the UI.</td></tr>
   <tr><td>A new kind of target</td><td>A view with TAA, MSAA or an export queues its variants at the front, from <code>createSceneView</code>.</td></tr>
   <tr><td>Debug views</td><td>Not in the startup list. <code>setDebugView</code> queues their shaders at the front, and the view draws shaded until all of them are ready (<code>pending</code>).</td></tr>
   <tr><td>Clip planes</td><td>Not in the startup list. The first <code>setCameraClipPlanes</code> with a plane queues the clipped variants of the surfaces (<code>listClipShaders</code>) at the front, and a frame that needs one waits for it.</td></tr>

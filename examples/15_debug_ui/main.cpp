@@ -154,6 +154,14 @@ int main(int argc, char **argv)
                 float exposure = engine.getCameraExposure(camera);
                 if (ImGui::SliderFloat("Exposure", &exposure, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_Logarithmic))
                     engine.setCameraExposure(camera, exposure);
+                rasm::AutoExposure autoExposure = engine.getCameraAutoExposure(camera);
+                if (ImGui::Checkbox("Auto exposure", &autoExposure.enabled))
+                    engine.setCameraAutoExposure(camera, autoExposure);
+                if (autoExposure.enabled)
+                {
+                    ImGui::SameLine();
+                    ImGui::Text("shown: %.2f", engine.getCameraShownExposure(camera));
+                }
                 if (ImGui::SliderFloat("Sky light", &environment.intensity, 0.0f, 3.0f))
                     engine.setSceneEnvironment(scene, environment);
 

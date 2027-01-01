@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto Exposure · RASM</title>
+<meta name="description" content="How a camera finds its exposure by itself: measure the image in stops, leave out the extremes, bring the rest to middle gray within limits, and follow over time as eyes do. Why a plain mean fails, why the step must depend on the time of a frame, feedback, pumping and cuts, a worked example. Then how RASM does it.">
+<meta name="rasm-sources" content="src/renderer/autoExposure.h src/renderer/autoExposure.cpp shaders/passes/autoExposure.slang src/renderer/toneMap.cpp include/rasm/camera.h include/rasm/renderer.h examples/15_debug_ui/main.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/auto-exposure.js"></script>
+</head>
+<body data-root="../" data-page="guides/auto-exposure.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Auto exposure</h1>
+<p class="lead">You walk out of a cellar into the sun. For a moment everything is white, then your eyes get used to it. One fixed <a href="tone-mapping.html">exposure</a> cannot show both places: what is right for the cellar is far too bright outside. <b>Auto exposure</b> measures the image and sets the exposure by itself, a little in each frame.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a camera find out how bright its image should be, and how fast should it follow?</p>
+  <p><b>Read first</b> <a href="tone-mapping.html">Tone mapping and exposure</a>: what exposure is, and why it is counted in stops.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li><b>Measure</b> the brightness of the image in <b>stops</b>, not in light. A lamp a thousand times brighter than a wall is then only 10 steps away, and does not win.</li>
+    <li>Leave out the darkest and the brightest part. What is left gives one mean.</li>
+    <li>Take the factor that brings this mean to <b>middle gray</b>, 0.18, but stay within <b>limits</b>. Without limits a night looks like a day.</li>
+    <li><b>Follow</b> it over time: slowly into the dark, fast into the light. The step depends on the time of the frame, or the game looks different on each computer.</li>
+    <li>It is a guess. Snow should be white and a night should be dark, and only you know that. So your own exposure still counts on top.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>One exposure, two places</h2>
+
+<p>Sunlight is hundreds of times as strong as the lamp in a room. The screen shows well only a part of this range at once. Move the camera from one place to the other, and a fixed exposure is wrong in one of them:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="A street and a cellar, each with three exposures. With the street's exposure the cellar is black. With the cellar's exposure the street is white. With an own exposure for each, both are middle gray.">
+    <text x="250" y="26" class="mid title">the street, light 0.72</text>
+    <text x="520" y="26" class="mid title">the cellar, light 0.01</text>
+    <text x="130" y="68" class="end small">exposure for the street</text>
+    <rect x="150" y="44" width="200" height="40" fill="rgb(128,128,128)"/>
+    <rect x="420" y="44" width="200" height="40" fill="rgb(2,2,2)"/><text x="640" y="68" class="small t-bad">black</text>
+    <text x="130" y="122" class="end small">exposure for the cellar</text>
+    <rect x="150" y="98" width="200" height="40" fill="rgb(252,252,252)"/>
+    <rect x="420" y="98" width="200" height="40" fill="rgb(128,128,128)"/><text x="385" y="122" class="mid small t-bad">white</text>
+    <text x="130" y="184" class="end small">each its own</text>
+    <rect x="150" y="160" width="200" height="40" fill="rgb(128,128,128)"/>
+    <rect x="420" y="160" width="200" height="40" fill="rgb(128,128,128)"/><text x="640" y="184" class="small t-ok">both can be seen</text>
+  </svg>
+  <figcaption>A gray wall in two places, 6 stops apart. Somebody has to change the exposure when the camera moves. Here the camera does it.</figcaption>
+</figure>
+
+<p>So each frame has to answer two questions: <b>what would be right for this image</b>, and <b>how far do we go toward it now</b>.</p>
+
+<h2 id="measure"><span class="n">2</span>Measure in stops</h2>
+
+<p>The first idea is the mean of all pixels. Take a dark room with a bright window, as four large pixels:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 170" role="img" aria-label="Four values: 0.05, 0.05, 0.05 and 6. Their mean is 1.54, close to the window and far from the room.">
+      <rect x="40" y="107.5" width="44" height="0.8" class="light"/><rect x="100" y="107.5" width="44" height="0.8" class="light"/><rect x="160" y="107.5" width="44" height="0.8" class="light"/>
+      <rect x="220" y="18" width="44" height="90" class="light"/>
+      <line x1="20" y1="108" x2="300" y2="108" class="surface"/>
+      <line x1="24" y1="85" x2="296" y2="85" class="arrow hot dashed"/><text x="30" y="78" class="small t-hot">mean 1.54</text>
+      <text x="62" y="126" class="mid small">0.05</text><text x="122" y="126" class="mid small">0.05</text><text x="182" y="126" class="mid small">0.05</text><text x="242" y="126" class="mid small">6</text>
+      <text x="160" y="154" class="mid small t-bad">30 times the wall: the room goes black</text>
+    </svg>
+    <h4>The mean of the light</h4>
+    <p>One bright pixel is worth 120 dark ones. The window alone decides.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 170" role="img" aria-label="The same four values in stops: minus 4.3 three times, and plus 2.6. Their mean is minus 2.6, which is 0.165, close to the room.">
+      <rect x="40" y="88" width="44" height="20" class="light"/><rect x="100" y="88" width="44" height="20" class="light"/><rect x="160" y="88" width="44" height="20" class="light"/>
+      <rect x="220" y="18" width="44" height="90" class="light"/>
+      <line x1="20" y1="108" x2="300" y2="108" class="surface"/>
+      <line x1="24" y1="70.5" x2="296" y2="70.5" class="arrow hot dashed"/><text x="30" y="63" class="small t-hot">mean −2.6 stops = 0.165</text>
+      <text x="62" y="126" class="mid small">−4.3</text><text x="122" y="126" class="mid small">−4.3</text><text x="182" y="126" class="mid small">−4.3</text><text x="242" y="126" class="mid small">+2.6</text>
+      <text x="160" y="154" class="mid small t-ok">between the two: the room can be seen</text>
+    </svg>
+    <h4>The mean of the stops</h4>
+    <p>Take log2 first. Now each pixel counts by its area, and the window only pulls a little.</p>
+  </div>
+</div>
+
+<p>Eyes work like this too: they see ratios, not differences. The mean of the logarithms, turned back into light, is called the <b>log mean</b>:</p>
+
+<div class="formula">
+  <p class="eq">found = 2<sup>mean(log<sub>2</sub> L)</sup></p>
+  <dl>
+    <dt>L</dt><dd>the <b>luminance</b> of a pixel: 0.2126 r + 0.7152 g + 0.0722 b, linear and <b>before</b> exposure</dd>
+    <dt>black</dt><dd>has no logarithm, so L is at least a small value such as 0.0001</dd>
+  </dl>
+</div>
+
+<h2 id="extremes"><span class="n">3</span>Leave out the extremes</h2>
+
+<p>A street lamp is 11 stops above the road, and an unlit doorway is many stops under it. Even in stops they pull. But neither is what the picture is about. So sort the values, and leave out the lowest and the highest tenth:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="A histogram of brightness in stops. The lowest tenth and the highest tenth are red and left out. The mean of the green rest is at minus 3 stops.">
+    <g class="bad"><rect x="90" y="140" width="36" height="20"/><rect x="130" y="128" width="36" height="32"/></g>
+    <g class="gpu"><rect x="170" y="116" width="36" height="44"/><rect x="210" y="92" width="36" height="68"/><rect x="250" y="62" width="36" height="98"/><rect x="290" y="44" width="36" height="116"/><rect x="330" y="56" width="36" height="104"/><rect x="370" y="84" width="36" height="76"/><rect x="410" y="112" width="36" height="48"/><rect x="450" y="132" width="36" height="28"/></g>
+    <g class="bad"><rect x="490" y="146" width="36" height="14"/><rect x="530" y="150" width="36" height="10"/><rect x="650" y="138" width="36" height="22"/></g>
+    <line x1="70" y1="160" x2="720" y2="160" class="arrow" marker-end="url(#ah)"/>
+    <line x1="312" y1="26" x2="312" y2="160" class="arrow hot thick"/><text x="322" y="34" class="small t-hot">the mean of the rest</text>
+    <text x="128" y="180" class="mid small t-bad">darkest tenth</text><text x="588" y="180" class="mid small t-bad">brightest tenth</text><text x="668" y="130" class="mid small">lamps</text>
+    <text x="395" y="202" class="mid small">brightness, in stops →</text>
+  </svg>
+  <figcaption>How many pixels have which brightness: a <b>histogram</b>. What is left out may change as it likes, and the exposure stays calm.</figcaption>
+</figure>
+
+<h2 id="factor"><span class="n">4</span>From the mean to the factor</h2>
+
+<p>The goal is that the mean comes out as <b>middle gray</b>, 0.18: halfway between black and white for the eye. The factor is a division, kept within two limits:</p>
+
+<div class="formula">
+  <p class="eq">factor = clamp(0.18 / found, minimum, maximum)</p>
+  <dl>
+    <dt>minimum</dt><dd>how much darker than the scene's own light the image may get</dd>
+    <dt>maximum</dt><dd>how much brighter; this one keeps nights dark</dd>
+  </dl>
+</div>
+
+<p>Try it on four places. Each one shows another weakness:</p>
+
+<figure class="lab" data-lab="light-meter" data-title="A light meter and four places">
+  <figcaption>The image is what the screen shows after <a href="tone-mapping.html">tone mapping</a>. Beside it is the histogram, and the line is the brightness that the meter finds.</figcaption>
+</figure>
+
+<p>Two of them have no answer in the image itself. Snow is white and a night is dark because <b>we know it</b>. This is why a good auto exposure leaves two things to people: the limits, and an exposure of their own on top.</p>
+
+<h2 id="follow"><span class="n">5</span>Follow over time</h2>
+
+<p>To take the new factor at once would flash at each turn of the camera. Eyes need time, and we are used to it. So in each frame the exposure goes a <b>share</b> of the way that is left, and it counts the way in stops:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="The exposure after the camera enters a dark place. The goal jumps up by 4 stops. The exposure follows in a curve: after the time tau it has done 63 percent of the way, after two tau 86 percent, after three tau 95 percent.">
+    <path d="M70,180H150V40H700" class="arrow dashed"/>
+    <path d="M70,180H150L150,180.0L172,154.6L194,133.8L216,116.8L238,102.9L260,91.5L282,82.2L304,74.5L326,68.3L348,63.1L370,58.9L392,55.5L414,52.7L436,50.4L458,48.5L480,47.0L502,45.7L524,44.7L546,43.8L568,43.1L590,42.6L612,42.1L634,41.7L656,41.4L678,41.2L700,40.9" class="arrow hot thick"/>
+    <path d="M260,91.5V196M370,59V196M480,47V196" class="arrow dashed"/>
+    <circle cx="260" cy="91.5" r="5" class="accent"/><circle cx="370" cy="59" r="5" class="accent"/><circle cx="480" cy="47" r="5" class="accent"/>
+    <text x="270" y="106" class="small">63 %</text><text x="380" y="78" class="small">86 %</text><text x="490" y="66" class="small">95 %</text>
+    <text x="150" y="212" class="mid small">dark</text><text x="260" y="212" class="mid small">τ</text><text x="370" y="212" class="mid small">2 τ</text><text x="480" y="212" class="mid small">3 τ</text>
+    <text x="690" y="30" class="end small">what the meter asks for</text>
+    <text x="64" y="28" class="small">stops</text>
+  </svg>
+  <figcaption>Fast at first, then slower and slower. One number, the time τ, says how fast.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">share = 1 − e<sup>−t / τ</sup></p>
+  <p class="eq">exposure = exposure · 2<sup>stops left · share</sup></p>
+  <dl>
+    <dt>t</dt><dd>the time of this frame, in seconds</dd>
+    <dt>τ</dt><dd>after this time 63 % of the way is done; one value to get brighter, another to get darker</dd>
+    <dt>stops left</dt><dd>log<sub>2</sub>(factor / exposure)</dd>
+  </dl>
+</div>
+
+<p>Real eyes need many minutes to get used to the dark, and seconds for the light. No player waits that long, but the order is kept: into the dark slowly, into the light fast.</p>
+
+<p>The <code class="lang-text">e<sup>−t/τ</sup></code> looks like too much for such a small thing. Turn on the simple rule below, "always the same share", and change the frame rate to see why it is there:</p>
+
+<figure class="lab" data-lab="tunnel" data-title="Through a tunnel">
+  <figcaption>Two seconds of sun, six seconds of tunnel, then sun again. The strip at the bottom is a gray wall beside the road.</figcaption>
+</figure>
+
+<h2 id="loop"><span class="n">6</span>Where it sits in a frame</h2>
+
+<p>The meter must read the image <b>before</b> exposure. If it reads the finished image, it measures its own last answer, and the brightness swings up and down.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="The scene's linear light goes to the tone map, which multiplies by the exposure. The meter reads the same linear light, before the exposure. Its result goes through the follow step to the exposure of a later frame.">
+    <rect x="20" y="30" width="150" height="50" rx="6" class="mem"/><text x="95" y="52" class="mid">scene light</text><text x="95" y="70" class="mid small">linear, no exposure yet</text>
+    <rect x="330" y="30" width="150" height="50" rx="6" class="gpu"/><text x="405" y="52" class="mid">tone map</text><text x="405" y="70" class="mid small">light · exposure, curve</text>
+    <rect x="600" y="30" width="130" height="50" rx="6" class="box"/><text x="665" y="60" class="mid">screen</text>
+    <line x1="170" y1="55" x2="328" y2="55" class="arrow gpu" marker-end="url(#ah-gpu)"/><line x1="480" y1="55" x2="598" y2="55" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="20" y="126" width="150" height="50" rx="6" class="gpu"/><text x="95" y="148" class="mid">meter</text><text x="95" y="166" class="mid small">one mean</text>
+    <rect x="330" y="126" width="150" height="50" rx="6" class="cpu"/><text x="405" y="148" class="mid">follow</text><text x="405" y="166" class="mid small">a share of the way</text>
+    <line x1="95" y1="80" x2="95" y2="124" class="arrow gpu" marker-end="url(#ah-gpu)"/><line x1="170" y1="151" x2="328" y2="151" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="405" y1="126" x2="405" y2="84" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="416" y="108" class="small">the next frames' exposure</text>
+    <path d="M665,80V151H484" class="arrow bad dashed" marker-end="url(#ah-bad)"/><text x="676" y="120" class="small t-bad">never this way</text>
+  </svg>
+  <figcaption>The answer may be one or two frames old. The exposure takes half a second or more to follow, so nobody sees 30 milliseconds.</figcaption>
+</figure>
+
+<h2 id="example"><span class="n">7</span>Worked example: into the tunnel</h2>
+
+<p>These are the start values of the second lab. The wall has 0.72 in the sun and 0.045 in the tunnel. To get brighter takes τ = 1 s, to get darker 0.3 s.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Moment</th><th>The meter asks for</th><th>Way done</th><th>Exposure</th><th>The wall on screen (0 to 255)</th></tr>
+  <tr><td>in the sun</td><td>0.18 / 0.72 = 0.25</td><td></td><td>0.25</td><td>128</td></tr>
+  <tr><td>the first frame in the tunnel</td><td>0.18 / 0.045 = 4</td><td>0 of 4 stops</td><td>0.25</td><td><b>21</b>: nearly black</td></tr>
+  <tr><td>1 s later</td><td>4</td><td>63 %: 2.5 stops</td><td>0.25 · 2<sup>2.53</sup> = 1.44</td><td>81</td></tr>
+  <tr><td>3 s later</td><td>4</td><td>95 %: 3.8 stops</td><td>3.48</td><td>121</td></tr>
+  <tr><td>the first frame outside</td><td>0.25</td><td>0 of 4 stops</td><td>4</td><td><b>232</b>: nearly white</td></tr>
+  <tr><td>0.3 s later</td><td>0.25</td><td>63 %: 2.5 stops</td><td>0.69</td><td>174</td></tr>
+  <tr><td>0.9 s later</td><td>0.25</td><td>95 %: 3.8 stops</td><td>0.29</td><td>134</td></tr>
+</table>
+</div>
+
+<p>The limits of 1/8 and 8 are not reached here. A wall ten times darker than the tunnel, at 0.0045, would ask for 40. It gets 8, and comes out as 0.036, more than two stops under middle gray: still dark, as it should be.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid two">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A night street that looks like a gray day.">
+      <rect x="20" y="20" width="90" height="74" fill="rgb(24,26,40)"/><path d="M118,57H134" class="arrow bad" marker-end="url(#ah-bad)"/><rect x="140" y="20" width="84" height="74" fill="rgb(128,130,142)"/>
+      <text x="65" y="112" class="mid small">a night</text><text x="182" y="112" class="mid small t-bad">a gray day</text>
+    </svg>
+    <h4>Night turns into day</h4>
+    <p>The meter brings every place to middle gray, also the ones that should be dark.</p>
+    <p class="cost"><b>Fix:</b> a lower maximum for night levels.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The exposure swings up and down although the scene does not change.">
+      <line x1="20" y1="64" x2="220" y2="64" class="arrow dashed"/>
+      <path d="M20,64C32,20 44,20 56,64S80,108 92,64S116,20 128,64S152,108 164,64S188,20 200,64" class="arrow bad thick"/>
+      <text x="120" y="122" class="mid small t-bad">brighter, darker, brighter</text>
+    </svg>
+    <h4>The image swings</h4>
+    <p>The meter reads the image after exposure, or something small and bright turns on and off in it.</p>
+    <p class="cost"><b>Fix:</b> measure before exposure, and leave out the extremes.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A film cut from a bright place to a dark one: the first second after the cut is black.">
+      <rect x="16" y="30" width="48" height="50" fill="rgb(128,128,128)"/><rect x="68" y="30" width="48" height="50" fill="rgb(14,14,14)"/><rect x="120" y="30" width="48" height="50" fill="rgb(60,60,60)"/><rect x="172" y="30" width="48" height="50" fill="rgb(120,120,120)"/>
+      <line x1="66" y1="18" x2="66" y2="92" class="arrow bad thick"/><text x="66" y="110" class="mid small t-bad">cut</text>
+    </svg>
+    <h4>Slow after a cut</h4>
+    <p>The camera jumps to another place. The eye did not walk there, so the slow start looks like a fault.</p>
+    <p class="cost"><b>Fix:</b> tell the camera about the cut; it then takes the new value at once.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A small statue on a black background is white without any detail.">
+      <rect x="20" y="16" width="200" height="86"/><circle cx="120" cy="40" r="13" fill="rgb(255,255,255)"/><path d="M106,54H134L142,102H98z" fill="rgb(255,255,255)"/>
+      <text x="120" y="122" class="mid small t-bad">a white ghost</text>
+    </svg>
+    <h4>A thing alone in the dark</h4>
+    <p>Most of the image is empty background. The meter asks for all the light it can get, and the one thing in view burns out.</p>
+    <p class="cost"><b>Fix:</b> a product view or an editor does not need it: set the exposure by hand.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>You double all lights of a level, and auto exposure is on. What does the player see?</summary>
+  <p>For a moment a brighter image, then the same as before: the mean is one stop higher, so the factor is half as large. The balance <b>between</b> lights stays visible, their common strength does not. Only when the factor is at a limit does the change stay.</p>
+</details>
+
+<details class="quiz">
+  <summary>Why does the meter take the mean of log2 L, and not log2 of the mean of L?</summary>
+  <p>The second one is the plain mean again, only written in stops: the window still wins. The logarithm must come before the sum, so that each pixel counts by its area and not by its light.</p>
+</details>
+
+<details class="quiz">
+  <summary>A game runs at 60 frames per second and moves 2 % of the way in each frame. On a slow machine it runs at 20. What is different there?</summary>
+  <p>The eyes of that player are three times slower, as 2 % is done 20 times a second instead of 60. With 1 − e<sup>−t/τ</sup> the slow machine takes a larger step in each frame, and both players see the same.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>Auto exposure is a setting of the camera, off by default:</p>
+
+<pre><code>engine.setCameraAutoExposure(camera, {.enabled = true, .maximum = 4.0f});
+engine.setCameraExposure(camera, 1.4f); // half a stop brighter than it finds
+engine.resetCameraHistory(camera);      // after a cut: no slow start</code></pre>
+
+<p>The pass <code class="lang-text">Exposure</code> is in the graph of every view that is tone mapped, and a frame leaves it out while the setting is off.</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>on the GPU</span>
+  <span><i class="mem"></i>buffers</span>
+  <span><i class="cpu"></i>on the CPU, two frames later</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="The Exposure pass splits the HDR image into 64 by 36 tiles and writes the mean log2 luminance of each. The values are copied to a buffer that the CPU can read. Two frames later the CPU sorts them, takes the mean without the extremes, and steps the camera's metered exposure. The resolve, TAA, the tone map and exports multiply by it.">
+    <rect x="16" y="36" width="150" height="86" class="paper"/>
+    <path d="M16,57H166M16,79H166M16,100H166M46,36V122M76,36V122M106,36V122M136,36V122" class="grid"/>
+    <text x="91" y="28" class="mid small">HDR image: 64 × 36 tiles</text>
+    <rect x="206" y="50" width="150" height="56" rx="6" class="gpu"/><text x="281" y="73" class="mid mono">Exposure</text><text x="281" y="92" class="mid small">mean log2 of each tile</text>
+    <rect x="396" y="50" width="130" height="56" rx="6" class="mem"/><text x="461" y="73" class="mid small">2304 floats, copied</text><text x="461" y="92" class="mid small">for the CPU to read</text>
+    <rect x="566" y="42" width="180" height="72" rx="6" class="cpu"/><text x="656" y="62" class="mid small mono">getMeteredExposure</text><text x="656" y="80" class="mid small">without 10 % on each side</text><text x="656" y="100" class="mid small mono">adaptExposure</text>
+    <line x1="166" y1="78" x2="204" y2="78" class="arrow gpu" marker-end="url(#ah-gpu)"/><line x1="356" y1="78" x2="394" y2="78" class="arrow gpu" marker-end="url(#ah-gpu)"/><line x1="526" y1="78" x2="564" y2="78" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="516" y="156" width="230" height="44" rx="6" class="box"/><text x="631" y="175" class="mid small mono">Camera::meteredExposure</text><text x="631" y="191" class="mid small">× the camera's own exposure</text>
+    <line x1="656" y1="114" x2="656" y2="154" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="206" y="156" width="230" height="44" rx="6" class="gpu"/><text x="321" y="175" class="mid small">MSAA resolve, TAA,</text><text x="321" y="191" class="mid small">tone map, exports</text>
+    <line x1="516" y1="178" x2="438" y2="178" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+  </svg>
+  <figcaption>No shader that uses the exposure knows about it: they get one number, as before.</figcaption>
+</figure>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Measure</td><td>36 samples in each of the 64 × 36 tiles, each the mean of up to 4 pixels. The CPU sorts tiles, not pixels, so it needs no histogram on the GPU and no atomics.</td></tr>
+  <tr><td>Extremes</td><td><code>METER_IGNORED_SHARE</code>: the darkest and the brightest 10 % of the tiles.</td></tr>
+  <tr><td>Limits</td><td><code>AutoExposure::minimum</code> 0.125 and <code>maximum</code> 8: three stops each way.</td></tr>
+  <tr><td>Times</td><td><code>brightenSeconds</code> 1, <code>darkenSeconds</code> 0.3. With <code>RendererConfig::fixedDeltaTime</code> every run gives the same images.</td></tr>
+  <tr><td>Delay</td><td>Two frames, the frames in flight. The first measurement counts at once, and so does the first one after <code>resetCameraHistory</code>.</td></tr>
+  <tr><td>Several views</td><td>One camera has one exposure. Its first view in the frame is measured. <a href="debug-views.html">Debug views</a> are not measured.</td></tr>
+  <tr><td>Cost</td><td>0.03 ms at 1920 × 1080 on an M4 Pro. With auto exposure off, the pass is not in the frame.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>API</td><td><code>AutoExposure</code> in <code>include/rasm/camera.h</code>, <code>Renderer::setCameraAutoExposure</code>, <code>Renderer::getCameraShownExposure</code></td></tr>
+  <tr><td>The rule</td><td><code>getMeteredExposure</code> and <code>adaptExposure</code> in <code>src/renderer/autoExposure.cpp</code>, tested without a GPU in <code>tests/autoExposureTests.cpp</code></td></tr>
+  <tr><td>The pass</td><td><code>Renderer::addExposurePass</code>, which <code>addToneMapPass</code> calls, and <code>meterMain</code> in <code>shaders/passes/autoExposure.slang</code></td></tr>
+  <tr><td>Reading it</td><td><code>Renderer::readExposures</code>, after the wait for the slot's fence</td></tr>
+  <tr><td>Example</td><td><code>examples/15_debug_ui/main.cpp</code>: a switch, and the exposure it shows</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>Everything that needs the exposure asks <code>getShownExposure</code>, never <code>Camera::exposure</code> alone.</li>
+    <li>The meter reads the image before exposure and before the curve.</li>
+    <li>The size of the grid is in the shader and in <code>autoExposure.h</code>. Change both.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Erik Reinhard and others, "Photographic Tone Reproduction for Digital Images" (SIGGRAPH 2002): the log mean, and middle gray as the goal.</li>
+  <li>Sébastien Lagarde, Charles de Rousiers, <a href="https://seblagarde.wordpress.com/wp-content/uploads/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf">"Moving Frostbite to Physically Based Rendering"</a> (2014), section 5: exposure, histograms and adaptation in an engine.</li>
+  <li>Krzysztof Narkowicz, <a href="https://knarkowicz.wordpress.com/2016/01/09/automatic-exposure/">"Automatic Exposure"</a> (2016): which pixels to count, and when a night should stay a night.</li>
+  <li>Bruno Opsenica, <a href="https://bruop.github.io/exposure/">"Automatic Exposure Using a Luminance Histogram"</a> (2019): the version with a histogram in a compute shader.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

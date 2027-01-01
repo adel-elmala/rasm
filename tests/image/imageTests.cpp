@@ -173,6 +173,7 @@ namespace
         bool taa = false;
         bool bloom = false;
         bool occlusion = false; // ambient occlusion
+        bool autoExposure = false;
         rasm::DebugView view = rasm::DebugView::NONE;
         uint32_t frames = 4;                 // rendered before the frame that is read
         double time = 0.0;                   // the animation clock of every frame, in seconds
@@ -2279,6 +2280,10 @@ namespace
         {.name = "occlusion",     .build = buildSponza,        .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
          .metalFraction = 0.031},
         {.name = "occlusion_ortho", .build = buildHelmetOrtho, .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.014},
+        // The arcade is dark: its exposure goes up, by what its tiles measure. The brighter image shows more of sponza's
+        // filtering differences: 2.64 % of the pixels past 16 levels on WARP, 3.3 % on an Apple M4.
+        {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0274, .webgpuThreshold = 16, .webgpuFraction = 0.034, .metalThreshold = 16,
+         .metalFraction = 0.034},
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
@@ -2848,6 +2853,8 @@ namespace
         engine.setCameraGrid(camera, grid);
         engine.setCameraTransform(camera, rasm::Transform{content->origin + glm::dvec3(content->eye), glm::quatLookAt(glm::normalize(content->center - content->eye), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(1.0f)});
         engine.setCameraBloomStrength(camera, test.bloom ? 0.15f : 0.0f);
+        // No time constants: the image must not depend on how long a frame took.
+        engine.setCameraAutoExposure(camera, rasm::AutoExposure{.enabled = test.autoExposure, .brightenSeconds = 0.0f, .darkenSeconds = 0.0f});
         engine.resetCameraHistory(camera);
         engine.setDebugView(test.view);
         // With no draw count only mesh shaders draw meshlets (Metal), and asking for another path warns (D80): the test

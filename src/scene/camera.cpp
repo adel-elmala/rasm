@@ -2,6 +2,7 @@
 #include "rasm/renderer.h"
 #include "core/utils.h"
 #include "platform/input.h"
+#include "renderer/autoExposure.h"
 #include "renderer/clipPlanes.h"
 #include "renderer/grid.h"
 #include "renderer/viewGraph.h"
@@ -131,6 +132,7 @@ namespace rasm
             viewGraph->release({}, camera);
         for (Scene &scene : registry.scenes)
             std::erase(scene.cameras, camera);
+        destroyExposureMeter(camera.index);
         registry.cameras[camera.index] = {};
         registry.cameraHandles.release(camera.index, camera.generation);
     }

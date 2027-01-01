@@ -217,6 +217,10 @@ class View(Structure):
                 ("shadows", POINTER(ShadowDesc)), ("ambient_occlusion", c_uint32)]
 
 
+class AutoExposure(Structure):
+    _fields_ = [("size", c_uint32), ("enabled", c_uint32), ("minimum", c_float), ("maximum", c_float), ("brighten_seconds", c_float), ("darken_seconds", c_float)]
+
+
 class AmbientOcclusion(Structure):
     _fields_ = [("size", c_uint32), ("radius", c_float), ("strength", c_float)]
 
@@ -463,6 +467,11 @@ def declare(lib):
         "rasm_scene_load": (c_int32, [c_void_p, c_void_p, c_char_p, POINTER(c_void_p)]),
         "rasm_loaded_scene_get_scene": (Handle, [c_void_p]),
         "rasm_loaded_scene_get_entities": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
+        "rasm_auto_exposure_init": (c_int32, [POINTER(AutoExposure), c_uint32]),
+        "rasm_set_camera_auto_exposure": (c_int32, [c_void_p, Handle, POINTER(AutoExposure)]),
+        "rasm_get_camera_auto_exposure": (c_int32, [c_void_p, Handle, POINTER(AutoExposure)]),
+        "rasm_get_camera_shown_exposure": (c_float, [c_void_p, Handle]),
+        "rasm_get_camera_exposure": (c_float, [c_void_p, Handle]),
         "rasm_ambient_occlusion_init": (c_int32, [POINTER(AmbientOcclusion), c_uint32]),
         "rasm_set_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
         "rasm_get_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
@@ -867,6 +876,22 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         check(lib.rasm_set_camera_ambient_occlusion(renderer, cameras[0], byref(occlusion)) != OK, "a radius of 0 is refused", lib)
         del errors[before:]
         check(lib.rasm_get_camera_ambient_occlusion(renderer, cameras[0], byref(occlusion)) == OK and occlusion.radius == 0.25, "rasm_get_camera_ambient_occlusion", lib)
+
+        # A camera's auto exposure: the same, and the exposure it shows before anything was measured.
+        metering = AutoExposure()
+        check(lib.rasm_auto_exposure_init(byref(metering), ctypes.sizeof(metering)) == OK and metering.enabled == 0 and metering.minimum == 0.125 and metering.maximum == 8.0,
+              "rasm_auto_exposure_init", lib)
+        metering.enabled = 1
+        metering.maximum = 4.0
+        check(lib.rasm_set_camera_auto_exposure(renderer, cameras[0], byref(metering)) == OK, "rasm_set_camera_auto_exposure", lib)
+        check(lib.rasm_get_camera_shown_exposure(renderer, cameras[0]) == lib.rasm_get_camera_exposure(renderer, cameras[0]), "rasm_get_camera_shown_exposure", lib)
+        metering.maximum = 0.0
+        before = len(errors)
+        check(lib.rasm_set_camera_auto_exposure(renderer, cameras[0], byref(metering)) != OK, "a maximum under the minimum is refused", lib)
+        del errors[before:]
+        check(lib.rasm_get_camera_auto_exposure(renderer, cameras[0], byref(metering)) == OK and metering.enabled == 1 and metering.maximum == 4.0, "rasm_get_camera_auto_exposure", lib)
+        metering.enabled = 0
+        check(lib.rasm_set_camera_auto_exposure(renderer, cameras[0], byref(metering)) == OK, "auto exposure goes off again", lib)
 
         # A camera's clip planes, through the camera and through a scene file.
         box = (ClipPlane * 9)()

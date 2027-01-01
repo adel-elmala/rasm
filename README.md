@@ -55,10 +55,10 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 - Four graphics backends behind one interface: Vulkan, Direct3D 12, Metal 4 and WebGPU. Every example runs on all four.
 
 **Rendering**
-- Physically based materials (glTF metallic-roughness with alpha modes, texture transforms and vertex colors) and image-based lighting from HDR environments.
+- Physically based materials (glTF metallic-roughness with alpha modes, texture transforms and vertex colors) and image-based lighting from HDR environments, with ambient and specular occlusion.
 - Cascaded shadow maps for directional lights, and shadows for spot and point lights.
 - Clustered forward lighting: 16K lights by default, and more if you raise the limit.
-- HDR rendering with AgX tone mapping and exposure, bloom, MSAA and TAA.
+- HDR rendering with AgX tone mapping, exposure (set, or found from the image), bloom, MSAA and TAA.
 - Order-independent transparency (weighted blended), GPU particles and projected decals.
 - Animation playback with layers, cross-fades and events, attachments to animated nodes, and root motion.
 - Debug views (normals, overdraw, LODs, culling, light counts) and a GPU buffer inspector.

@@ -67,6 +67,7 @@ namespace rasm
         bool                        hasController   = false;
         CameraController            controller      = {.type = CameraController::Type::NONE};
         float                       exposure        = 1.0f;
+        AutoExposure                autoExposure    = {};
         float                       bloomStrength   = 0.04f;
         AmbientOcclusion            ambientOcclusion = {};
         Grid                        grid            = {};

@@ -160,7 +160,7 @@ lib.rasm_renderer_create((2 &lt;&lt; 16) | 0, ctypes.byref(config), ctypes.byref
 <h2 id="rules"><span class="n">3</span>The rules of the header</h2>
 
 <h3 id="versions">Versions</h3>
-<p><code>RASM_C_API_VERSION</code> is <code>major &lt;&lt; 16 | minor</code>: <code>RASM_C_API_VERSION_MAJOR</code> and <code>RASM_C_API_VERSION_MINOR</code>, 2.2 today. Within one major version the API only grows at its end: new functions, new enum constants, new struct fields after the last one. Nothing is renumbered, reordered or removed. <a href="#rasm_renderer_create"><code>rasm_renderer_create</code></a> and <a href="#rasm_engine_create"><code>rasm_engine_create</code></a> take your <code>RASM_C_API_VERSION</code> and fail with <code>RASM_ERROR_VERSION</code> when the major versions differ, or when your minor version is newer than the library's: a newer header may use fields or functions the library does not have.</p>
+<p><code>RASM_C_API_VERSION</code> is <code>major &lt;&lt; 16 | minor</code>: <code>RASM_C_API_VERSION_MAJOR</code> and <code>RASM_C_API_VERSION_MINOR</code>, 2.3 today. Within one major version the API only grows at its end: new functions, new enum constants, new struct fields after the last one. Nothing is renumbered, reordered or removed. <a href="#rasm_renderer_create"><code>rasm_renderer_create</code></a> and <a href="#rasm_engine_create"><code>rasm_engine_create</code></a> take your <code>RASM_C_API_VERSION</code> and fail with <code>RASM_ERROR_VERSION</code> when the major versions differ, or when your minor version is newer than the library's: a newer header may use fields or functions the library does not have.</p>
 
 <h3 id="sized">Structs that grow</h3>
 
@@ -368,12 +368,17 @@ rasm_result      rasm_set_camera_bloom_strength(rasm_renderer* renderer, rasm_ca
 rasm_result      rasm_ambient_occlusion_init(rasm_ambient_occlusion* occlusion, uint32_t size);
 rasm_result      rasm_set_camera_ambient_occlusion(rasm_renderer* renderer, rasm_camera camera, const rasm_ambient_occlusion* occlusion);
 rasm_result      rasm_get_camera_ambient_occlusion(rasm_renderer* renderer, rasm_camera camera, rasm_ambient_occlusion* occlusion);
+rasm_result      rasm_auto_exposure_init(rasm_auto_exposure* settings, uint32_t size);
+rasm_result      rasm_set_camera_auto_exposure(rasm_renderer* renderer, rasm_camera camera, const rasm_auto_exposure* settings);
+rasm_result      rasm_get_camera_auto_exposure(rasm_renderer* renderer, rasm_camera camera, rasm_auto_exposure* settings);
+float            rasm_get_camera_shown_exposure(rasm_renderer* renderer, rasm_camera camera);
 rasm_result      rasm_reset_camera_history(rasm_renderer* renderer, rasm_camera camera);
 rasm_result      rasm_get_view_matrix(rasm_renderer* renderer, rasm_camera camera, rasm_mat4* matrix);
 rasm_result      rasm_get_projection_matrix(rasm_renderer* renderer, rasm_camera camera, float aspect, rasm_mat4* matrix);</pre>
   <div class="body">
     <p>See <a href="camera.html#createCamera">camera.html</a>. <code>rasm_camera_projection</code> is <a href="camera.html#CameraProjection"><code>CameraProjection</code></a> without its union, a sized struct: <code>type</code> (<code>RASM_PROJECTION_TYPE_PERSPECTIVE</code> or <code>RASM_PROJECTION_TYPE_ORTHOGRAPHIC</code>), <code>fov_y</code> (degrees) and <code>aspect</code> for a perspective, <code>left</code>, <code>right</code>, <code>bottom</code>, <code>top</code> for an orthographic one, <code>near_z</code> and <code>far_z</code> for both (a perspective <code>far_z</code> of 0 is infinite). Its init gives a perspective of 45 degrees, aspect 1, <code>near_z</code> 0.1 and an infinite far plane. A new camera has no controller until <code>rasm_set_camera_controller</code> gives it one: place it with <code>rasm_set_camera_transform</code>. <code>rasm_get_projection_matrix</code> with an <code>aspect</code> of 0 uses the camera's own.</p>
     <p><code>rasm_ambient_occlusion</code> is <a href="camera.html#AmbientOcclusion"><code>AmbientOcclusion</code></a>, a sized struct: <code>radius</code> (0.5 world units by default) and <code>strength</code> (0 to 1). It counts in views with the config's or the view's <code>ambient_occlusion</code> on. Bad values are refused, and the camera keeps what it had.</p>
+    <p><code>rasm_auto_exposure</code> is <a href="camera.html#AutoExposure"><code>AutoExposure</code></a>, a sized struct: <code>enabled</code>, <code>minimum</code> and <code>maximum</code> (0.125 and 8), <code>brighten_seconds</code> and <code>darken_seconds</code> (1 and 0.3). <code>rasm_get_camera_shown_exposure</code> gives the camera's exposure times what it has found.</p>
   </div>
 </div>
 

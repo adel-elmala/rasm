@@ -624,6 +624,18 @@ namespace rasm
                 out += '}';
             }
             putFloatKey(out, first, "exposure", camera.exposure);
+            if (camera.autoExposure != AutoExposure{})
+            {
+                putKey(out, first, "autoExposure");
+                out += '{';
+                firstField = true;
+                putBoolKey(out, firstField, "enabled", camera.autoExposure.enabled);
+                putFloatKey(out, firstField, "minimum", camera.autoExposure.minimum);
+                putFloatKey(out, firstField, "maximum", camera.autoExposure.maximum);
+                putFloatKey(out, firstField, "brightenSeconds", camera.autoExposure.brightenSeconds);
+                putFloatKey(out, firstField, "darkenSeconds", camera.autoExposure.darkenSeconds);
+                out += '}';
+            }
             putFloatKey(out, first, "bloomStrength", camera.bloomStrength);
             if (camera.ambientOcclusion != AmbientOcclusion{})
             {
@@ -792,7 +804,9 @@ namespace rasm
                                             grid.xAxisColor.x, grid.xAxisColor.y, grid.xAxisColor.z, grid.xAxisColor.w, grid.zAxisColor.x, grid.zAxisColor.y, grid.zAxisColor.z, grid.zAxisColor.w,
                                             grid.fadeDistance};
                 const bool gridFinite = isFinite(gridValues, std::size(gridValues)) && std::isfinite(grid.origin.x) && std::isfinite(grid.origin.y) && std::isfinite(grid.origin.z) && std::isfinite(grid.cellSize);
-                const float values[] = {camera.exposure, camera.bloomStrength, camera.ambientOcclusion.radius, camera.ambientOcclusion.strength};
+                const AutoExposure &metering = camera.autoExposure;
+                const float values[] = {camera.exposure, metering.minimum, metering.maximum, metering.brightenSeconds, metering.darkenSeconds, camera.bloomStrength, camera.ambientOcclusion.radius,
+                                        camera.ambientOcclusion.strength};
                 if (!projectionFinite || !isFinite(camera.transform) || (camera.hasController && !controllerFinite) || !isFinite(values, std::size(values)) || !gridFinite)
                 {
                     error = fmt::format("camera {} has a value that is not finite", i);
@@ -1442,15 +1456,36 @@ namespace rasm
             return true;
         }
 
+        bool readAutoExposure(const Json &object, Reader &reader, AutoExposure &settings)
+        {
+            reader.group = "autoExposure";
+            if (!readOptional(object, reader, "enabled", settings.enabled) || !readOptional(object, reader, "minimum", settings.minimum) ||
+                !readOptional(object, reader, "maximum", settings.maximum) || !readOptional(object, reader, "brightenSeconds", settings.brightenSeconds) ||
+                !readOptional(object, reader, "darkenSeconds", settings.darkenSeconds))
+                return false;
+            if (!(settings.minimum > 0.0f))
+                return fail(reader, "minimum", "must be greater than 0");
+            if (!(settings.maximum >= settings.minimum))
+                return fail(reader, "maximum", "must not be below the minimum");
+            if (!(settings.brightenSeconds >= 0.0f))
+                return fail(reader, "brightenSeconds", "must not be negative");
+            if (!(settings.darkenSeconds >= 0.0f))
+                return fail(reader, "darkenSeconds", "must not be negative");
+            reader.group = nullptr;
+            return true;
+        }
+
         bool readCamera(const Json &object, Reader &reader, SceneFileCamera &camera)
         {
             const Json *projection = nullptr;
             const Json *controller = nullptr;
+            const Json *metering = nullptr;
             const Json *occlusion = nullptr;
             const Json *grid = nullptr;
             if (!readObject(object, reader, "projection", projection) || (projection != nullptr && !readProjection(*projection, reader, camera.projection)) ||
                 !readTransform(object, reader, camera.transform) || !readObject(object, reader, "controller", controller) ||
                 (controller != nullptr && !readController(*controller, reader, camera.controller)) || !readOptional(object, reader, "exposure", camera.exposure) ||
+                !readObject(object, reader, "autoExposure", metering) || (metering != nullptr && !readAutoExposure(*metering, reader, camera.autoExposure)) ||
                 !readOptional(object, reader, "bloomStrength", camera.bloomStrength) || !readObject(object, reader, "ambientOcclusion", occlusion) ||
                 (occlusion != nullptr && !readAmbientOcclusion(*occlusion, reader, camera.ambientOcclusion)) || !readObject(object, reader, "grid", grid) ||
                 (grid != nullptr && !readGrid(*grid, reader, camera.grid)) || !readClipPlanes(object, reader, camera.clipPlanes))

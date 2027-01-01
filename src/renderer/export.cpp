@@ -1,5 +1,6 @@
 #include "renderer/export.h"
 #include "rasm/renderer.h"
+#include "renderer/autoExposure.h"
 #include "renderer/gpuScene.h"
 #include "renderer/imageWriter.h"
 #include "renderer/pipelineWarmup.h"
@@ -521,6 +522,9 @@ namespace rasm
                 job->survey = weighted || !drawList.labelEntities.empty();
                 const uint64_t tiles = getTileCount(job->layout);
                 job->framesTotal = tiles * job->desc.samples + (job->survey ? tiles + MAX_FRAMES_IN_FLIGHT : 0);
+                // One exposure for all tiles: what auto exposure has found by now, with the scene loaded.
+                if (isLive(job->view.camera))
+                    registry.cameras[job->camera.index].meteredExposure = registry.cameras[job->view.camera.index].meteredExposure;
                 job->phase = job->survey ? ExportPhase::SURVEY : ExportPhase::TILES;
                 job->phaseFrames = 0;
                 job->tile = 0;
@@ -649,7 +653,7 @@ namespace rasm
             .outputPtr = ctx.getGpuReference(job.outputs[frame]),
             .source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
             .bloom = bloom.isValid() && bloomRuns(job.camera) ? ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
-            .exposure = camera.exposure,
+            .exposure = getShownExposure(camera),
             .bloomStrength = camera.bloomStrength,
             .offsetX = tile.x - tile.renderX,
             .offsetY = tile.y - tile.renderY,

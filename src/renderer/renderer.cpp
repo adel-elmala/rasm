@@ -5,6 +5,7 @@
 #include "platform/input.h"
 #include "platform/paths.h"
 #include "platform/platform.h"
+#include "renderer/autoExposure.h"
 #include "renderer/environmentBake.h"
 #include "renderer/export.h"
 #include "renderer/geometryPool.h"
@@ -93,6 +94,7 @@ namespace rasm
         readbacks = std::make_unique<Readbacks>();
         picks = std::make_unique<Picks>();
         exports = std::make_unique<Exports>();
+        exposureMeters = std::make_unique<ExposureMeters>();
         // Room for a burst of events, so a steady frame does not grow the queue (P27).
         inputState = std::make_unique<InputState>();
         inputEvents.reserve(256);
@@ -857,6 +859,7 @@ namespace rasm
         // Before this frame's endFrame records new picks into the slot, and before syncGpuScene gives its rows away.
         readPicks(static_cast<uint32_t>(frameCount));
         readExports(static_cast<uint32_t>(frameCount));
+        readExposures(static_cast<uint32_t>(frameCount));
 
         // After the wait: they read what the slot's last frame measured and rewrite the tables it read.
         updateFrameStats();
@@ -974,6 +977,7 @@ namespace rasm
         finishReadbackSubmit(presenting);
         finishPickSubmit(presenting);
         finishExportSubmit(presenting);
+        finishExposureSubmit(presenting);
         finishEnvironmentBakes();
         for (uint32_t i = 0; i < MAX_WINDOWS && presenting; ++i)
         {
