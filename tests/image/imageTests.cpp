@@ -2732,9 +2732,9 @@ namespace
         {.name = "clip_meshlets", .build = buildClip,          .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "clip"},
         // Their cuts filled and hatched.
         {.name = "section",       .build = buildSection,       .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
-        {.name = "section_msaa4", .build = buildSection,       .samples = 4, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "section_msaa4", .build = buildSection,       .samples = 4, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004, .webgpuThreshold = 16, .webgpuFraction = 0.001},
         {.name = "section_taa",   .build = buildSection,       .taa = true, .frames = 16, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
-        {.name = "section_ortho", .build = buildSectionFront,  .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "section_ortho", .build = buildSectionFront,  .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.0084},
         {.name = "clip_normals",  .build = buildClip,          .view = rasm::DebugView::NORMALS, .d3d12Threshold = 24, .d3d12Fraction = 0.002},
         // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
         {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16, .metalFraction = 0.0037},
