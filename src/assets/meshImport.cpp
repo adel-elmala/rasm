@@ -27,6 +27,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -39,6 +40,13 @@ namespace rasm
         {
             int index;
             int parent;
+        };
+
+        // The sub-meshes of a node's mesh in the import's list: [first, end).
+        struct SubMeshRange
+        {
+            size_t first = 0;
+            size_t end = 0;
         };
 
         // The glTF extensions a file may require: the others change what the file means, so it fails to load.
@@ -298,12 +306,25 @@ namespace rasm
             return subGltfs;
         }
 
+        // Nodes that place one mesh can draw one copy of its geometry. A pose belongs to one node, so a skinned or morphed
+        // mesh keeps a copy per node.
+        bool canShareMesh(const tinygltf::Model &model, const tinygltf::Node &node)
+        {
+            if (node.skin >= 0 || static_cast<size_t>(node.mesh) >= model.meshes.size())
+                return false;
+            const std::vector<tinygltf::Primitive> &primitives = model.meshes[node.mesh].primitives;
+            return std::all_of(primitives.begin(), primitives.end(), [](const tinygltf::Primitive &primitive)
+                               { return primitive.targets.empty(); });
+        }
+
         // Depth-first walk of the node tree. glTF requires a strict tree, but nothing enforces it: an explicit stack
         // survives arbitrarily deep files, and a node that already has a parent is not visited again, which stops cycles.
-        // The walk keeps each visited node's parent and matrices, which the animation import needs.
+        // The walk keeps each visited node's parent and matrices, which the animation import needs. A mesh is read at the
+        // first node that places it; the sub-meshes of the others share that geometry (P17).
         std::vector<SubGLTFRaw> traverseNodes(const tinygltf::Model &model, const std::vector<int> &rootNodes, GltfNodeWalk &walk)
         {
             std::vector<SubGLTFRaw> subGltfs;
+            std::unordered_map<int, SubMeshRange> sharedMeshes;
             walk.parents.assign(model.nodes.size(), GLTF_NODE_NOT_VISITED);
             walk.locals.assign(model.nodes.size(), glm::mat4(1.0f));
             walk.globals.assign(model.nodes.size(), glm::mat4(1.0f));
@@ -339,10 +360,19 @@ namespace rasm
                 walk.globals[current.index] = globalTransform;
 
                 // If this node instantiates a mesh, we now have its world transform!
-                if (node.mesh >= 0)
+                const auto shared = sharedMeshes.find(node.mesh);
+                if (shared != sharedMeshes.end() && node.skin < 0)
                 {
+                    for (size_t i = shared->second.first; i < shared->second.end; ++i)
+                        subGltfs.push_back({.transform = globalTransform, .materialIndex = subGltfs[i].materialIndex, .node = current.index, .sharedWith = static_cast<int32_t>(i)});
+                }
+                else if (node.mesh >= 0)
+                {
+                    const size_t first = subGltfs.size();
                     auto extractedRaws = extractGLTFRaws(model, node.mesh, current.index, globalTransform);
                     subGltfs.insert(subGltfs.end(), std::make_move_iterator(extractedRaws.begin()), std::make_move_iterator(extractedRaws.end()));
+                    if (canShareMesh(model, node))
+                        sharedMeshes[node.mesh] = {first, subGltfs.size()};
                 }
 
                 for (auto child = node.children.rbegin(); child != node.children.rend(); ++child)

@@ -369,7 +369,7 @@ namespace rasm
         std::vector<MeshGeometry> geometries(subMeshCount);
         for (const SubGLTFRaw &sub : raw.subGltfRaws)
         {
-            if (!renderer->geometryPool->check(sub.objRaw))
+            if (sub.sharedWith < 0 && !renderer->geometryPool->check(sub.objRaw))
             {
                 spdlog::error("Failed to upload mesh: {}", load.path);
                 return;
@@ -377,6 +377,13 @@ namespace rasm
         }
         for (size_t i = 0; i < subMeshCount; ++i)
         {
+            // The sub-mesh it shares with comes first, and owns the ranges.
+            if (raw.subGltfRaws[i].sharedWith >= 0)
+            {
+                geometries[i] = geometries[raw.subGltfRaws[i].sharedWith];
+                geometries[i].allocated = false;
+                continue;
+            }
             if (!renderer->geometryPool->allocate(raw.subGltfRaws[i].objRaw, geometries[i]))
             {
                 for (size_t j = 0; j < i; ++j)
@@ -425,7 +432,7 @@ namespace rasm
             else if (raw.cooked)
                 subMesh.material = loadCookedMaterial(*raw.cooked, sub.materialIndex, cache);
             renderer->registry.meshes[load.handle.index].subMeshes.push_back(subMesh);
-            if (!renderer->geometryPool->write(renderer->ctx, sub.objRaw, subMesh.geometry))
+            if (sub.sharedWith < 0 && !renderer->geometryPool->write(renderer->ctx, sub.objRaw, subMesh.geometry))
             {
                 fail("geometry");
                 return;

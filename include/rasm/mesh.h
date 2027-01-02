@@ -75,7 +75,7 @@ namespace rasm
         uint32_t            pointCount       = 0;        // 0: not a point cloud chunk
         uint32_t            glyphCount       = 0;
         uint32_t            geometryIndex    = 0;
-        bool                allocated        = false;    // it holds ranges of the geometry pool, freed with the mesh
+        bool                allocated        = false;    // it holds ranges of the geometry pool, freed with the mesh; false where it shares another sub-mesh's
         glm::vec3           boundsCenter     = glm::vec3(0.0f);
         float               boundsRadius     = 0.0f;
     };

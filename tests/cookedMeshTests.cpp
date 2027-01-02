@@ -60,7 +60,9 @@ namespace
         }
         triangle.objRaw.indices = {0, 1, 2};
         triangle.objRaw.morphTargetCount = 1;
-        raw.subGltfRaws = {grid, triangle};
+        // A second node that places the grid.
+        const SubGLTFRaw sharedGrid{.transform = glm::mat4(3.0f), .materialIndex = 0, .node = 2, .sharedWith = 0};
+        raw.subGltfRaws = {grid, triangle, sharedGrid};
 
         raw.animation.nodes = {AnimationNode{.parent = -1, .translation = glm::vec3(1, 2, 3)}, AnimationNode{.parent = 0}};
         AnimationClipRaw clip{.info = {.name = "Wave", .duration = 2.0f}};
@@ -151,6 +153,7 @@ TEST_CASE("a cooked mesh reads back exactly what was written")
         CHECK(b.jointCount == a.jointCount);
         CHECK(b.firstWeight == a.firstWeight);
         CHECK(b.jointSpheres == a.jointSpheres);
+        CHECK(b.sharedWith == a.sharedWith);
         CHECK(b.objRaw.morphTargetCount == a.objRaw.morphTargetCount);
         REQUIRE(b.objRaw.vertices.size() == a.objRaw.vertices.size());
         CHECK(sameBytes(b.objRaw.vertices.data(), a.objRaw.vertices.data(), a.objRaw.vertices.size() * sizeof(Vertex)));
@@ -298,6 +301,28 @@ TEST_CASE("a cooked mesh whose indices point past its vertices is refused")
     REQUIRE(grid.lodMeshletCounts.size() > 1);
     grid.meshlets[grid.lodMeshletCounts[0]].firstData = 0;
     CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+
+    // Geometry is shared with an earlier sub-mesh that has its own and no pose.
+    for (const int32_t with : {1, 2, 3, -2})
+    {
+        source = {};
+        sourceModel = {};
+        makeModel(source, sourceModel);
+        source.subGltfRaws[2].sharedWith = with;
+        CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+    }
+    // And it has nothing of its own, which the load would read.
+    source = {};
+    sourceModel = {};
+    makeModel(source, sourceModel);
+    SubGLTFRaw &shared = source.subGltfRaws[2];
+    shared.objRaw.lodMeshletCounts = {0xFFFFFFFF};
+    CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+    shared.objRaw.lodMeshletCounts.clear();
+    shared.objRaw.morphTargetCount = 0x80000000;
+    CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+    shared.objRaw.morphTargetCount = 0;
+    CHECK(readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
 }
 
 TEST_CASE("a section of a newer minor version is skipped")
@@ -330,7 +355,7 @@ TEST_CASE("a section of a newer minor version is skipped")
     CookedModel model;
     std::string error;
     REQUIRE_MESSAGE(readBytes(bytes, raw, model, error), error);
-    CHECK(raw.subGltfRaws.size() == 2);
+    CHECK(raw.subGltfRaws.size() == 3);
     CHECK(model.textures.size() == 2);
 }
 

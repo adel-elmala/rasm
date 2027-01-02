@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A glTF mesh that several nodes place is in the geometry pool once, so an assembly of many equal parts loads faster and takes a small part of the memory (`P17`). Models must be cooked again for it.
 - RASM starts on the system's own backend: Metal on a Mac, Vulkan on Windows and Linux, WebGPU in a web page. `Backend::DEFAULT` is the new default of `preferredBackend`, in place of `VULKAN`, and when a backend does not start, the next one of the build is tried. `RenderContext::getBackend` says which one runs. In the C API (2.9), `RASM_BACKEND_DEFAULT` and `rasm_get_backend`. An application that hands over its own SPIR-V must name `VULKAN`.
 - The Metal backend is in every build on a Mac (`RASM_METAL` is on by default there, and so is the vcpkg port's `metal` feature).
 - `takeRootMotion` returns a `RootMotion`, the travel (`translation`) and the turn, in place of the travel alone.

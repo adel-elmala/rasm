@@ -221,7 +221,7 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
 - [ ] Section planes with filled cuts, on phase 9's clip planes.
 - [ ] Outlines for selected and hovered parts.
 - [ ] Feature edges, and drawings with hidden lines removed or dashed.
-- [ ] Assemblies of many repeated parts: one copy of a glTF mesh that many nodes use (`P17`).
+- [x] Assemblies of many repeated parts: one copy of a glTF mesh that many nodes use (`P17`) (done 2027-01-02).
 - [ ] Prints: an export with the view's shadows (`D58`).
 - [ ] Flat normals that stay clean in a deep orthographic zoom (`D88`): CAD exports often have no normals.
 - [ ] A CAD example on a real assembly, in orthographic views with dimensions, sections and a part list.
