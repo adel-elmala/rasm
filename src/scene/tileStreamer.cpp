@@ -143,6 +143,9 @@ namespace rasm
                 for (const SubMesh &subMesh : mesh.subMeshes)
                 {
                     const MeshGeometry &geometry = subMesh.geometry;
+                    // It draws another sub-mesh's ranges.
+                    if (!geometry.allocated)
+                        continue;
                     // A point chunk's indices are the range every chunk shares, a glyph chunk has none; their units in
                     // the point pool are their own.
                     const uint64_t indices = geometry.pointCount > 0 || geometry.glyphCount > 0 ? 0 : static_cast<uint64_t>(geometry.indexCount) + geometry.lodIndexCount;

@@ -108,6 +108,31 @@ TEST_CASE("a glTF node cycle does not hang the import")
     CHECK(raw.subGltfRaws.size() == 2);
 }
 
+TEST_CASE("nodes that place one glTF mesh share its geometry")
+{
+    const float positions[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    std::vector<unsigned char> buffer;
+    const std::string views = addView(buffer, positions, sizeof(positions));
+    const rasm::GLTFRaw raw = importGltf(buffer, views, R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+                                                           "meshes":[{"primitives":[{"attributes":{"POSITION":0}},{"attributes":{"POSITION":0}}]},
+                                                                     {"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":0}]}]}],
+                                                           "nodes":[{"mesh":0},{"mesh":1},{"mesh":0,"translation":[1,2,3]},{"mesh":1}],
+                                                           "scenes":[{"nodes":[0,1,2,3]}])");
+
+    REQUIRE(raw.subGltfRaws.size() == 6);
+    CHECK(raw.subGltfRaws[0].sharedWith == -1);
+    CHECK(raw.subGltfRaws[0].objRaw.vertices.size() == 3);
+    CHECK(raw.subGltfRaws[3].sharedWith == 0);
+    CHECK(raw.subGltfRaws[4].sharedWith == 1);
+    CHECK(raw.subGltfRaws[4].objRaw.vertices.empty());
+    CHECK(raw.subGltfRaws[4].node == 2);
+    CHECK(glm::vec3(raw.subGltfRaws[4].transform[3]) == glm::vec3(1, 2, 3));
+    // A morphed mesh has a copy per node.
+    CHECK(raw.subGltfRaws[2].sharedWith == -1);
+    CHECK(raw.subGltfRaws[5].sharedWith == -1);
+    CHECK(raw.subGltfRaws[5].objRaw.vertices.size() == 3);
+}
+
 TEST_CASE("glTF interleaved, quantized and sparse attributes decode to floats")
 {
     // Interleaved POSITION + NORMAL (stride 24), normalized unsigned-byte UVs, and TANGENT with an unsnapped w.

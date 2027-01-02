@@ -815,7 +815,7 @@
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Inputs</td><td>glTF and OBJ models, or folders of them; lone PNG and JPEG textures with their use (<samp>--color-texture</samp>, <samp>--data-texture</samp>, <samp>--normal-texture</samp>); <samp>.hdr</samp> skies. All are under <samp>--source</samp>, the game's asset root.</td></tr>
-  <tr><td>The model file</td><td><code>CookedHeader</code>, then a table of <code>CookedSectionEntry</code>, then the sections of <code>CookedSection</code>: sub-meshes, animation, materials, textures, the KTX2 files, node names.</td></tr>
+  <tr><td>The model file</td><td><code>CookedHeader</code>, then a table of <code>CookedSectionEntry</code>, then the sections of <code>CookedSection</code>: sub-meshes, animation, materials, textures, the KTX2 files, node names. A glTF mesh that several nodes place is stored once.</td></tr>
   <tr><td>Versions</td><td>Another <code>COOKED_MESH_MAJOR</code> or another <code>getCookedLayoutKey</code> is refused, with "cook it again". A newer <code>COOKED_MESH_MINOR</code> only adds sections, and <code>readCookedMesh</code> skips them.</td></tr>
   <tr><td>Keys</td><td><code>hashOptions</code> (the versions, the texture format, the quality) and <code>hashJob</code> (the files). Encoded textures are in <samp>.cache</samp> of the output folder. An output whose input left the list is deleted, so each list needs its own folder.</td></tr>
   <tr><td>Textures</td><td><samp>--textures bc</samp> (the default), <samp>uastc</samp> or <samp>etc1s</samp>. The first two are packed with zstd; ETC1S has its own packing. A glTF's own KTX2 images stay as they are. On a device without BC, a BC package is not used: one error says to cook with <samp>uastc</samp>.</td></tr>

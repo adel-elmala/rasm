@@ -185,7 +185,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>Table</th><th>One row</th><th>It stands for</th><th>Rows</th></tr>
-  <tr><td>Geometry</td><td><code>GeometryData</code>, 200 B</td><td>a sub-mesh</td><td><code>geometryPoolSubMeshes</code>: 16,384</td></tr>
+  <tr><td>Geometry</td><td><code>GeometryData</code>, 200 B</td><td>a sub-mesh, or several that draw the same geometry</td><td><code>geometryPoolSubMeshes</code>: 16,384</td></tr>
   <tr><td>Material</td><td><code>MaterialData</code>, 352 B</td><td>a material</td><td><code>maxMaterials</code> + 1: 4,097</td></tr>
   <tr><td>Instance</td><td><code>InstanceData</code>, 164 B</td><td>a sub-mesh of an entity</td><td><code>maxInstances</code>: 65,536</td></tr>
   <tr><td>Draw list</td><td><code>DrawInfo</code>, 20 B</td><td>a draw</td><td>grows ×2</td></tr>
@@ -716,7 +716,7 @@
   <tr><td><code>createMaterial</code></td><td><code>writeMaterialRow</code></td><td>One material row.</td></tr>
   <tr><td><code>updateMaterial</code></td><td><code>writeMaterialRow</code>. If the run changes or a texture still loads, it checks every entity.</td><td>The material row. It keeps its index, so no instance row changes. Draw lists of entities that change run or start to wait; on WebGPU also all lists, if its textures changed.</td></tr>
   <tr><td>a texture load finishes</td><td><code>finishLoads</code> sets <code>texturesFinished</code></td><td>Draw lists of entities that become drawable.</td></tr>
-  <tr><td><code>createMesh</code>, or a mesh load finishes</td><td><code>GeometryPool::write</code></td><td>The vertices, the indices of every LOD, and one geometry row per sub-mesh, once.</td></tr>
+  <tr><td><code>createMesh</code>, or a mesh load finishes</td><td><code>GeometryPool::write</code></td><td>The vertices, the indices of every LOD, and one geometry row per sub-mesh, once. A glTF mesh that several nodes place is written once: their sub-meshes name the same row.</td></tr>
   <tr><td><code>createLight</code>, <code>updateLight</code></td><td><code>writeLightRow</code></td><td>One light row. The light lists only when a light gains or loses its range (<a href="clustered-lighting.html#in-rasm">clustered lighting</a>).</td></tr>
   <tr><td><code>addScenePasses</code></td><td>finds or makes the scene view; its first <code>Cull</code> pass calls <code>prepareSceneView</code></td><td>The view's <code>SceneData</code>, every frame. The buffer is <code>hostVisible</code>, so the CPU writes it directly.</td></tr>
 </table>

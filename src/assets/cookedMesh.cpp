@@ -174,6 +174,7 @@ namespace rasm
                 putU32(writer, sub.firstJoint);
                 putU32(writer, sub.jointCount);
                 putI32(writer, sub.firstWeight);
+                putI32(writer, sub.sharedWith);
                 putU32(writer, obj.morphTargetCount);
                 putArray(writer, obj.vertices.data(), obj.vertices.size(), sizeof(Vertex));
                 putArray(writer, obj.indices.data(), obj.indices.size(), sizeof(uint32_t));
@@ -214,6 +215,7 @@ namespace rasm
                 sub.firstJoint = getU32(reader);
                 sub.jointCount = getU32(reader);
                 sub.firstWeight = getI32(reader);
+                sub.sharedWith = getI32(reader);
                 obj.morphTargetCount = getU32(reader);
                 obj.vertices.resize(getCount(reader, sizeof(Vertex)));
                 getBytes(reader, obj.vertices.data(), obj.vertices.size() * sizeof(Vertex));
@@ -488,9 +490,14 @@ namespace rasm
         }
 
         // Every index a shader, the pool or the animation reads, so a bad file fails here instead of reading past a range.
-        const char *checkSubMesh(const SubGLTFRaw &sub, const GLTFRaw &raw, const CookedModel &model)
+        const char *checkSubMesh(size_t index, const GLTFRaw &raw, const CookedModel &model)
         {
-            const ObjRaw &obj = sub.objRaw;
+            const SubGLTFRaw &sub = raw.subGltfRaws[index];
+            const bool shares = sub.sharedWith != -1;
+            if (shares && (sub.sharedWith < 0 || static_cast<size_t>(sub.sharedWith) >= index || raw.subGltfRaws[sub.sharedWith].sharedWith != -1 || !sub.objRaw.vertices.empty() ||
+                           sub.jointCount > 0 || raw.subGltfRaws[sub.sharedWith].jointCount > 0 || raw.subGltfRaws[sub.sharedWith].objRaw.morphTargetCount > 0))
+                return "a shared sub-mesh";
+            const ObjRaw &obj = shares ? raw.subGltfRaws[sub.sharedWith].objRaw : sub.objRaw;
             const size_t vertexCount = obj.vertices.size();
             if (vertexCount == 0 || obj.indices.empty() || !indicesBelow(obj.indices, vertexCount))
                 return "a sub-mesh's indices";
@@ -776,7 +783,7 @@ namespace rasm
         if (bad == nullptr)
             bad = checkModel(model);
         for (size_t i = 0; bad == nullptr && i < raw.subGltfRaws.size(); ++i)
-            bad = checkSubMesh(raw.subGltfRaws[i], raw, model);
+            bad = checkSubMesh(i, raw, model);
         if (bad != nullptr)
         {
             error = std::string(bad) + " is out of range: the file is damaged";

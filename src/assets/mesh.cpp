@@ -235,6 +235,8 @@ namespace rasm
         MeshSize meshSize{};
         for (const auto &subMesh : registry.meshes[handle.index].subMeshes)
         {
+            if (!subMesh.geometry.allocated)
+                continue;
             meshSize.verticesByteSize += subMesh.geometry.vertexCount * sizeof(Vertex) + subMesh.geometry.colorCount * sizeof(uint32_t) + subMesh.geometry.skinCount * sizeof(SkinVertex) +
                                          subMesh.geometry.morphCount * sizeof(MorphDelta);
             meshSize.indicesByteSize += (subMesh.geometry.indexCount + subMesh.geometry.lodIndexCount) * sizeof(uint32_t);

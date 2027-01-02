@@ -68,6 +68,7 @@ namespace rasm
         uint32_t                jointCount      = 0;        // 0: not skinned
         std::vector<glm::vec4>  jointSpheres;               // per joint of its skin: the sphere around the vertices it moves (radius < 0: none)
         int32_t                 firstWeight     = -1;       // its node's first weight in GLTFRaw::animation.morphWeights, -1 without morph targets
+        int32_t                 sharedWith      = -1;       // the earlier sub-mesh whose geometry it draws (its own objRaw is empty), -1: its own
     };
 
     struct GLTFRaw
