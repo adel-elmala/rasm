@@ -66,6 +66,8 @@ RasmLab.register("tone-curve", function (lab) {
     const grayOut = lab.readout("scene 0.18 on screen (code, byte)");
     const whiteOut = lab.readout("scene value that turns white");
     const note = lab.note();
+    const taskReinhard = lab.task("With Reinhard, bring scene value 0.18 to the middle of the screen range: byte 124 to 132.");
+    const taskAces = lab.task("With the ACES fit, keep detail in scene values up to 10. Then read what it costs: the byte of 0.18.");
 
     const X0 = 70;
     const X1 = 730;
@@ -163,6 +165,9 @@ RasmLab.register("tone-curve", function (lab) {
         const byte = Math.round(255 * grayCode);
         grayOut.set(`${grayCode.toFixed(2)} · ${byte}`, Math.abs(byte - 128) <= 12 ? "ok" : "bad");
 
+        taskReinhard.reach(key === "reinhard" && byte >= 124 && byte <= 132);
+        taskAces.reach(key === "aces" && (white === null || Math.pow(2, white) > 10));
+
         const shift = stops.value === 0 ? "" : ` Exposure ${stops.value > 0 ? "+" : ""}${stops.value} moves every curve ${Math.abs(stops.value)} stops to the ${stops.value > 0 ? "left" : "right"}.`;
         if (key === "clip") note.set(`Clip: every scene value above ${(1 / e).toFixed(2)} is the same white, so lamps, sky and highlights lose all detail.${shift}`, "bad");
         else if (byte < 116) note.set(`Middle gray lands at byte ${byte}, darker than the middle of the screen range (128). Raise the exposure.${shift}`, "bad");
@@ -187,6 +192,8 @@ RasmLab.register("hue-shift", function (lab) {
     const acesOut = lab.readout("hue on screen: ACES fit");
     const agxOut = lab.readout("hue on screen: AgX");
     const note = lab.note();
+    const taskFirst = lab.task("Find the lowest brightness where the red light already looks orange through the ACES fit.");
+    const taskAgx = lab.task("AgX is not perfect. Find a light whose hue it moves by more than 15°.");
 
     const ROWS = ["clip", "reinhard", "aces", "agx"];
     const SW = 52;
@@ -254,9 +261,12 @@ RasmLab.register("hue-shift", function (lab) {
         });
         const srcHue = hue(base);
         srcOut.set(show(srcHue));
+        const acesHueAt = function (s) { return hue(ToneMap.CURVES.aces.map(base.map(function (c) { return c * Math.pow(2, s); }))); };
         const far = function (h) { return h === null ? 0 : Math.min(Math.abs(h - srcHue), 360 - Math.abs(h - srcHue)); };
         const acesMoved = acesHue !== null && far(acesHue) > 15;
         const agxMoved = agxHue !== null && far(agxHue) > 15;
+        taskFirst.reach(colorPick.value === "red" && hueName(acesHue) === "orange" && bright.value > 0 && hueName(acesHueAt(bright.value - 1)) !== "orange");
+        taskAgx.reach(agxMoved);
         const times = `At × ${Math.pow(2, bright.value)}`;
         acesOut.set(show(acesHue), acesMoved ? "bad" : "ok");
         agxOut.set(show(agxHue), agxMoved ? "bad" : "ok");

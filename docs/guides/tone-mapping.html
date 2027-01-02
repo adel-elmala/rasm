@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tone Mapping and Exposure · RASM</title>
-<meta name="description" content="How tone mapping works: scene light spans many stops, a screen shows 0 to 1. Exposure as a multiplier in stops, the tone curves (clip, Reinhard, an ACES fit, AgX), why per-channel curves shift the hue of bright colors, AgX step by step, where the pass sits in a frame, the HDR format, pitfalls, a worked example. Then how RASM does it.">
+<meta name="description" content="How tone mapping works: scene light spans many stops, a screen shows 0 to 1. Exposure as a multiplier in stops, the tone curves (clip, Reinhard, an ACES fit, AgX), why per-channel curves shift the hue of bright colors, AgX step by step, where the pass sits in a frame, the HDR format, a worked example, what goes wrong. Then how RASM does it.">
 <meta name="rasm-sources" content="shaders/passes/toneMap.slang src/renderer/toneMap.cpp src/renderer/bloom.cpp src/renderer/viewGraph.cpp include/rasm/renderer.h include/rasm/camera.h src/scene/camera.cpp shaders/lib/pbr.slang shaders/lib/unlit.slang src/renderer/gpuScene.cpp src/renderer/statsOverlay.cpp src/renderer/renderer.cpp src/rhi/vulkan/vulkanSwapchain.cpp examples/06_shadows/main.cpp examples/01_render_graph/main.cpp shaders/lib/agx.slang">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
@@ -33,13 +33,18 @@
 <h1>Tone mapping and exposure</h1>
 <p class="lead">Light in a scene has no upper limit: a lamp can be a thousand times brighter than the wall it lights. A screen shows values from 0 to 1. <b>Exposure</b> picks which part of the scene's range matters, and a <b>tone curve</b> squeezes the whole range into 0 to 1 so that bright things roll off into white instead of being cut. This page explains both, the common curves, what they do to color, and the AgX curve step by step. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> A lamp is a thousand times brighter than the wall behind it, and the screen has one white. How can both keep their detail and their color?</p>
+  <p><b>Read first</b> <a href="color-spaces.html">Color spaces</a>: what linear light is, and what the sRGB encode does on the way to the screen.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>Lighting gives <b>linear</b> light, often far above 1. Writing it to the screen as it is <b>clips</b> every bright area to the same flat white.</li>
     <li><b>Exposure</b> is one multiplier before the curve. Photographers count it in <b>stops</b>: +1 stop is ×2, −1 stop is ×0.5.</li>
     <li>A <b>tone curve</b> maps 0 … ∞ to 0 … 1, keeps the order of brightness, and keeps contrast in the mid tones. Common ones: Reinhard, filmic curves like the ACES fit, and <b>AgX</b>.</li>
-    <li>A curve applied to each channel on its own changes the <b>hue</b> of bright saturated colors: a red light turns orange, then yellow. AgX mixes the channels a little first, so bright colors go to white instead.</li>
+    <li>A curve applied to each channel on its own changes the <b>hue</b> of bright saturated colors: a red light turns orange. AgX mixes the channels a little first, so bright colors get paler and go to white, with a much smaller change of hue.</li>
     <li>Tone mapping runs once, on a 16-bit float image, after lighting and HDR effects like bloom, and before the UI and the sRGB encode.</li>
   </ul>
 </div>
@@ -86,7 +91,7 @@
   <figcaption>An 8-bit screen has 256 codes for its whole range. A scene has detail in every stop: the shape of a lamp, a bright cloud, the edge of a sunlit spot. Clipping keeps the dark stops and throws away the bright ones.</figcaption>
 </figure>
 
-<p>The bars below show the same four values on screen, as the byte the display gets. Clipping makes three of them equal. A tone curve keeps them apart.</p>
+<p>The bars below show four of these brightness levels on screen, as the byte the display gets. Clipping makes three of them equal. A tone curve keeps them apart.</p>
 
 <div class="split">
   <div class="bad">
@@ -129,7 +134,7 @@
       <text x="272" y="132" class="mid small">20</text>
     </svg>
     <h4>Tone map</h4>
-    <p>Every value keeps its own shade. Bright values get closer together, but never equal, until far above the range.</p>
+    <p>Every value keeps its own shade. Bright values get closer together, and only from about 16 up are they the same white.</p>
   </div>
 </div>
 
@@ -138,15 +143,6 @@
 <h2 id="exposure"><span class="n">2</span>Exposure: one multiplier, counted in stops</h2>
 
 <p>A camera lets more or less light reach the sensor. A renderer does the same with one number: it multiplies the scene's linear color before the tone curve.</p>
-
-<div class="formula">
-  <p class="eq">exposed = scene · 2<sup>EV</sup></p>
-  <dl>
-    <dt>scene</dt><dd>the linear color from lighting, any value from 0 up</dd>
-    <dt>EV</dt><dd>the exposure in stops: +1 doubles the light, −1 halves it, 0 changes nothing</dd>
-    <dt>2<sup>EV</sup></dt><dd>the linear factor: +2 stops is ×4, −3 stops is ×0.125, +3.32 stops is ×10</dd>
-  </dl>
-</div>
 
 <p>On a log axis, a multiplier is a shift. Exposure slides the range the curve can show along the scene's values, and so decides which scene value becomes <b>middle gray</b>: 0.18, the value of a surface that reflects 18% of the light, which looks halfway between black and white.</p>
 
@@ -184,8 +180,17 @@
     <text x="719.6" y="230" class="mid small">100</text>
     <text x="90" y="248" class="small">scene value, linear, on a log axis →</text>
   </svg>
-  <figcaption>The range keeps its width of 16.5 stops; exposure only moves it. A scene lit by the sun needs a lower exposure than a room lit by one lamp, exactly like a real camera.</figcaption>
+  <figcaption>The range keeps its width of 16.5 stops; exposure only moves it. A scene lit by the sun needs a lower exposure than a room lit by one lamp, as with a real camera.</figcaption>
 </figure>
+
+<div class="formula">
+  <p class="eq">exposed = scene · 2<sup>EV</sup></p>
+  <dl>
+    <dt>scene</dt><dd>the linear color from lighting, any value from 0 up</dd>
+    <dt>EV</dt><dd>the exposure in stops: +1 doubles the light, −1 halves it, 0 changes nothing. (On a camera, a higher "exposure value" means less light. Here + always means brighter, like a camera's exposure compensation.)</dd>
+    <dt>2<sup>EV</sup></dt><dd>the linear factor: +2 stops is ×4, −3 stops is ×0.125, +3.32 stops is ×10</dd>
+  </dl>
+</div>
 
 <p>Three ways to choose the number:</p>
 
@@ -274,7 +279,7 @@
     </svg>
     <h4>Filmic: the ACES fit</h4>
     <p><code class="lang-text">x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14)</code></p>
-    <p>An S-curve like film: deep shadows, punchy mid tones, white from about 4. Fitted to the ACES film look.</p>
+    <p>An S-curve like film: dark shadows, strong contrast in the mid tones, white from about 4. A fit of the curve of ACES, the film industry's color system, set so that 1 gives about 0.8.</p>
   </div>
   <div class="vcard good">
     <svg viewBox="0 0 240 130" role="img" aria-label="AgX: a smooth S-curve over 16.5 stops, 0.18 near the middle of the screen range, white from about 13.">
@@ -301,7 +306,7 @@
 </div>
 
 <figure class="lab" data-lab="tone-curve" data-title="Expose and map">
-  <figcaption>Pick Reinhard and raise the exposure until middle gray reaches about byte 128: then look where white begins. Then pick Clip and lower the exposure: the bright end only moves, it never rolls off.</figcaption>
+  <figcaption>The dot is scene value 0.18. Change the curve at the same exposure first: the dot and the start of white both move. Then change the exposure: the curve keeps its shape and slides sideways.</figcaption>
 </figure>
 
 <div class="callout">
@@ -328,7 +333,7 @@
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 150" role="img" aria-label="Left, the light's own mix: red 1, green 0.05, blue 0.02. Right, on screen through the ACES fit at 16 times: red 1, green 0.75, blue 0.46. Green has caught up with red: orange.">
+    <svg viewBox="0 0 320 156" role="img" aria-label="Left, the light's own mix: red 1, green 0.05, blue 0.02. Right, on screen through the ACES fit at 16 times: red 1, green 0.75, blue 0.46. Green has caught up with red: orange.">
       <text x="80" y="18" class="mid small">the light's mix</text>
       <rect x="35"  y="28" width="26" height="90" class="bad"/>
       <rect x="67"  y="113.5" width="26" height="4.5" class="ok"/>
@@ -345,10 +350,10 @@
       <text x="160" y="148" class="mid small t-bad">hue 2° red → 32° orange</text>
     </svg>
     <h4>Per channel: the ACES fit</h4>
-    <p>The big channel is stuck at 1, the small ones keep rising. Red goes to orange, then yellow, then white. Blue goes to cyan or purple.</p>
+    <p>The big channel is stuck at 1, the small ones keep rising. The red goes to orange and then white. Blue goes toward cyan.</p>
   </div>
   <div class="good">
-    <svg viewBox="0 0 320 150" role="img" aria-label="Left, the light's own mix: red 1, green 0.05, blue 0.02. Right, on screen through AgX at 16 times: red 1, green 0.66, blue 0.57. Green and blue rise together: a paler red, toward white.">
+    <svg viewBox="0 0 320 156" role="img" aria-label="Left, the light's own mix: red 1, green 0.05, blue 0.02. Right, on screen through AgX at 16 times: red 1, green 0.66, blue 0.57. Green and blue rise together: a paler red, toward white.">
       <text x="80" y="18" class="mid small">the light's mix</text>
       <rect x="35"  y="28" width="26" height="90" class="bad"/>
       <rect x="67"  y="113.5" width="26" height="4.5" class="ok"/>
@@ -372,17 +377,17 @@
 <p>Bar heights are the linear values on screen. The hue is the angle on the color wheel: 0° red, 30° orange, 60° yellow. Make the light brighter below and watch each row.</p>
 
 <figure class="lab" data-lab="hue-shift" data-title="A bright light, stop by stop">
-  <figcaption>Keep red and move the brightness from +0 to +8: the ACES row turns orange and yellow, the AgX row turns pale and then white. Then try blue.</figcaption>
+  <figcaption>The columns are one light, twice as bright at each step. Look along a row: does the color keep its name until it is white?</figcaption>
 </figure>
 
 <div class="callout">
   <strong>Why this matters</strong>
-  <p>Fire, neon signs, sunsets, colored lamps and emissive materials are bright and saturated. With a per-channel curve they shift hue as they get brighter, and an artist cannot make a "brighter red" any more: it turns orange. A bright light that goes toward white, like on film, looks brighter, not differently colored.</p>
+  <p>Fire, neon signs, sunsets, colored lamps and emissive materials are bright and saturated. With a per-channel curve an artist cannot make a "brighter red": it turns orange. A light that goes toward white, as on film, looks brighter, not differently colored.</p>
 </div>
 
 <h2 id="agx"><span class="n">5</span>AgX, step by step</h2>
 
-<p>AgX is the tone mapper of Blender 4, designed by Troy Sobotka. Real-time engines usually use the "minimal" form by Benjamin Wrensch: two 3×3 matrices, a log2 step and a polynomial fitted to Blender's curve. Five steps, on linear RGB:</p>
+<p>AgX was designed by Troy Sobotka. A version of it, by Eary Chow, is the default view of new files in Blender 4. This page uses the small form for real-time shaders by Benjamin Wrensch: two 3×3 matrices, a log2 step and a polynomial fitted to the curve of Sobotka's AgX. Five steps, on linear RGB:</p>
 
 <ol class="flow">
   <li class="shader"><b>inset</b><span>mix the channels a little</span></li>
@@ -394,7 +399,49 @@
 
 <h3>Inset and outset: the color step</h3>
 
-<p>The <b>inset</b> matrix keeps about 84 to 88% of each channel and mixes about 4 to 8% of each other channel into it. Each row adds up to 1, so a gray stays the same gray: 0.18 stays 0.18. A saturated color moves a little toward gray: the red light (16, 0.8, 0.32) becomes (13.6, 1.41, 1.02). Its small channels are no longer tiny, so they climb the curve with the big one, and the color heads to white. The <b>outset</b> matrix after the curve roughly undoes the mix, so mid-tone colors keep their saturation.</p>
+<p>A bright saturated color has one big channel and two tiny ones, many stops apart. The first step brings them closer, before the curve sees them:</p>
+
+<div class="legend">
+  <span><i class="bad"></i>red channel</span>
+  <span><i class="ok"></i>green channel</span>
+  <span><i class="cpu"></i>blue channel</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="Two rows on one log axis of light values. Before the inset the channels of the red light are at 16, 0.8 and 0.32: red and blue are 5.6 stops apart. After the inset they are at 13.6, 1.41 and 1.02: 3.7 stops apart. Green and blue moved up, red moved down a little.">
+    <path d="M192,40V160M264,40V160M336,40V160M408,40V160M480,40V160M552,40V160M624,40V160" class="grid"/>
+    <text x="20" y="66" class="title">the light</text>
+    <text x="20" y="122" class="title">after the inset</text>
+    <line x1="217.6" y1="62" x2="624" y2="62" class="arrow dashed"/>
+    <circle cx="217.6" cy="62" r="8" class="cpu"/>
+    <circle cx="312.8" cy="62" r="8" class="ok"/>
+    <circle cx="624" cy="62" r="8" class="bad"/>
+    <text x="217.6" y="46" class="mid mono">0.32</text>
+    <text x="312.8" y="46" class="mid mono">0.8</text>
+    <text x="624" y="46" class="mid mono">16</text>
+    <text x="470" y="56" class="mid small halo">5.6 stops apart</text>
+    <line x1="338.3" y1="118" x2="606.9" y2="118" class="arrow dashed"/>
+    <circle cx="338.3" cy="118" r="8" class="cpu"/>
+    <circle cx="371.4" cy="118" r="8" class="ok"/>
+    <circle cx="606.9" cy="118" r="8" class="bad"/>
+    <text x="332" y="102" class="mid mono">1.02</text>
+    <text x="378" y="102" class="mid mono">1.41</text>
+    <text x="606.9" y="102" class="mid mono">13.6</text>
+    <text x="490" y="112" class="mid small halo">3.7 stops apart</text>
+    <line x1="170" y1="160" x2="720" y2="160" class="arrow" marker-end="url(#ah)"/>
+    <text x="192" y="178" class="mid small">0.25</text>
+    <text x="264" y="178" class="mid small">0.5</text>
+    <text x="336" y="178" class="mid small">1</text>
+    <text x="408" y="178" class="mid small">2</text>
+    <text x="480" y="178" class="mid small">4</text>
+    <text x="552" y="178" class="mid small">8</text>
+    <text x="624" y="178" class="mid small">16</text>
+    <text x="720" y="194" class="end small">light, linear, one grid line = one stop</text>
+  </svg>
+  <figcaption>The red light (16, 0.8, 0.32) of section 4. Its small channels start the curve only 3.7 stops behind the big one, so all three reach white close together.</figcaption>
+</figure>
+
+<p>The <b>inset</b> matrix keeps about 84 to 88% of each channel and mixes about 4 to 8% of each other channel into it. Each row adds up to 1, so a gray stays the same gray: 0.18 stays 0.18. A saturated color moves a little toward gray. The <b>outset</b> matrix after the curve roughly undoes the mix, so mid-tone colors keep their saturation.</p>
 
 <pre><code class="lang-text">inset (row by row: out.r = 0.8425 r + 0.0784 g + 0.0792 b, ...)
     0.842479062253094    0.0784335999999992   0.0792237451477643
@@ -412,8 +459,9 @@ outset
 
 <figure class="diagram">
   <svg viewBox="0 0 760 190" role="img" aria-label="A bar of 16.5 stops. Its left end is 10 stops below 0.18, the value 0.00018, which maps to 0. Its right end is 6.5 stops above 0.18, the value 16.3, which maps to 1. 0.18 sits at 0.606 of the bar, and 1.0 at 0.756. Values below the bar become black, values above it white.">
-    <rect x="20" y="70" width="40" height="34" class="shade"/>
-    <rect x="720" y="70" width="30" height="34" class="lit"/>
+    <rect x="20" y="70" width="40" height="34" fill="rgb(0,0,0)"/>
+    <rect x="720" y="70" width="30" height="34" fill="rgb(255,255,255)"/>
+    <path d="M720,70H750V104H720" class="ghost"/>
     <rect x="60" y="70" width="660" height="34" class="shader"/>
     <path d="M100,70V104M140,70V104M180,70V104M220,70V104M260,70V104M300,70V104M340,70V104M380,70V104M420,70V104M500,70V104M540,70V104M580,70V104M620,70V104M660,70V104M700,70V104" class="grid"/>
     <line x1="460" y1="58" x2="460" y2="116" class="arrow hot thick"/>
@@ -446,7 +494,7 @@ outset
 <p>A sigmoid (an S-shaped curve) on the window's 0 … 1. Flat near the ends, so shadows and highlights fade gently; steep in the middle, which gives the mid tones their contrast.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 262" role="img" aria-label="Plot of the AgX polynomial from 0 to 1. It is flat near 0, steep in the middle and flat near 1. Middle gray at 0.606 maps to 0.497. Scene 1.0 at 0.756 maps to 0.787.">
+  <svg viewBox="0 0 760 268" role="img" aria-label="Plot of the AgX polynomial from 0 to 1. It is flat near 0, steep in the middle and flat near 1. Middle gray at 0.606 maps to 0.497. Scene 1.0 at 0.756 maps to 0.787.">
     <rect x="80" y="30" width="300" height="200" class="zone"/>
     <path d="M140,30V230M200,30V230M260,30V230M320,30V230M80,130H380" class="grid"/>
     <line x1="80" y1="230" x2="380" y2="30" class="arrow dashed"/>
@@ -467,7 +515,7 @@ outset
     <text x="230" y="260" class="mid small">position in the log2 window</text>
 
     <rect x="420" y="30" width="330" height="200" rx="8" class="paper"/>
-    <text x="436" y="54" class="title">The polynomial (fit to Blender's curve)</text>
+    <text x="436" y="54" class="title">The polynomial (a fit of AgX's curve)</text>
     <text x="436" y="80" class="mono small">y = 15.5 x^6 − 40.14 x^5 + 31.96 x^4</text>
     <text x="436" y="98" class="mono small">  − 6.868 x^3 + 0.4298 x^2 + 0.1191 x</text>
     <text x="436" y="116" class="mono small">  − 0.00232</text>
@@ -556,22 +604,42 @@ display = saturate(v) ^ 2.2     linear, for an sRGB target</code></pre>
 
 <p>At 1920 × 1080, a 16-bit float RGBA image is 15.8 MiB, twice an 8-bit one (7.9 MiB). Floats keep the same relative precision at every brightness, which suits light: a step in the shadows is as small, relative to the value, as a step in the highlights.</p>
 
-<h2 id="example"><span class="n">7</span>Worked example</h2>
+<h2 id="example"><span class="n">7</span>Worked example: a gray wall and a red light</h2>
 
-<p>Middle gray, 0.18, with exposure 0 stops, through AgX:</p>
+<p>First a <b>gray wall</b>, scene value 0.18, with exposure 0 and the AgX curve: the start of the first lab. Next to it, two brighter grays. A gray has three equal channels, so one number is enough:</p>
 
-<div class="stats">
-  <div><b>0.18</b><span>after the inset: a gray stays gray</span><small>each row sums to 1</small></div>
-  <div><b>−2.474</b><span>log2</span><small>log2(0.18)</small></div>
-  <div><b>0.606</b><span>place in the window</span><small>(−2.474 + 12.474) / 16.5</small></div>
-  <div><b>0.497</b><span>after the S-curve and the outset</span><small>polynomial at 0.606</small></div>
-  <div><b>0.2145</b><span>linear display light</span><small>0.497 ^ 2.2</small></div>
-  <div><b>0.50 · 128</b><span>sRGB code and byte on screen</span><small>sRGB encode of 0.2145</small></div>
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Rule</th><th>0.18</th><th>1</th><th>16</th></tr>
+  <tr><td>1. Exposure</td><td>× 2<sup>0</sup> = × 1</td><td>0.18</td><td>1</td><td>16</td></tr>
+  <tr><td>2. Inset</td><td>each row adds up to 1</td><td>0.18</td><td>1</td><td>16</td></tr>
+  <tr><td>3. log2</td><td>stops from 1</td><td>−2.474</td><td>0</td><td>4</td></tr>
+  <tr><td>4. Window</td><td>(v + 12.474) / 16.5</td><td>0.606</td><td>0.756</td><td>0.998</td></tr>
+  <tr><td>5. S-curve</td><td>the polynomial</td><td>0.497</td><td>0.787</td><td>0.998</td></tr>
+  <tr><td>6. Outset</td><td>a gray stays a gray</td><td>0.497</td><td>0.787</td><td>0.998</td></tr>
+  <tr><td>7. Decode</td><td>v<sup>2.2</sup>, linear light</td><td>0.214</td><td>0.590</td><td>0.995</td></tr>
+  <tr><td>8. Target's sRGB encode</td><td>the byte on screen</td><td><b>128</b></td><td><b>202</b></td><td><b>254</b></td></tr>
+</table>
 </div>
 
-<p>So middle gray lands in the middle of the screen's range. The same for scene value 1.0: window 0.756, curve 0.787, linear <b>0.590</b>, code 0.792, byte <b>202</b>. One stop more exposure turns 0.18 into 0.36: linear 0.351, byte 160.</p>
+<p>The wall lands in the middle of the screen's range. 1, the brightest value without a tone curve, gets byte 202, so 53 codes are left for everything brighter. One stop more exposure turns 0.18 into 0.36, and its byte is 160.</p>
 
-<p>The same values through every curve, as the byte on screen:</p>
+<p>Now the <b>red light</b> (16, 0.8, 0.32), the start of the second lab. The steps are the same, but the matrices have work to do:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>R</th><th>G</th><th>B</th><th>What happened</th></tr>
+  <tr><td>The light</td><td>16</td><td>0.8</td><td>0.32</td><td>B is 5.6 stops below R</td></tr>
+  <tr><td>Inset</td><td>13.57</td><td>1.41</td><td>1.02</td><td>B is 3.7 stops below R</td></tr>
+  <tr><td>log2 and window</td><td>0.984</td><td>0.786</td><td>0.758</td><td></td></tr>
+  <tr><td>S-curve</td><td>0.991</td><td>0.833</td><td>0.790</td><td>R is at the flat end, G and B still climb</td></tr>
+  <tr><td>Outset</td><td>1.026</td><td>0.829</td><td>0.775</td><td>some saturation comes back</td></tr>
+  <tr><td>Clamp, decode</td><td>1</td><td>0.661</td><td>0.571</td><td>hue 13°: a pale red</td></tr>
+  <tr><td>Byte on screen</td><td><b>255</b></td><td><b>212</b></td><td><b>199</b></td><td></td></tr>
+</table>
+</div>
+
+<p>Last, the same grays through every curve of this page, as the byte on screen:</p>
 
 <div class="table-wrap">
 <table>
@@ -584,24 +652,137 @@ display = saturate(v) ^ 2.2     linear, for an sRGB target</code></pre>
 </table>
 </div>
 
-<p>Read it by column. Clip spends all its range below 1. Reinhard keeps the brights apart but makes 0.18 darker than without any curve. The ACES fit has the most contrast and crushes the shadows (0.01 → byte 12). AgX sits between them.</p>
+<p>Read it by column. Clip spends all its range below 1. Reinhard keeps the brights apart but makes 0.18 darker than without any curve. The ACES fit has the most contrast and makes the shadows the darkest (0.01 → byte 12). AgX sits between them.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>The image is flat, gray and too dark in the brights</dt><dd>Tone mapping twice: a material shader applies a curve, and the final pass applies another. Tone map once, in one pass; material shaders write unbounded linear light.</dd></div>
-  <div><dt>Wrong contrast, colors look odd</dt><dd>Tone mapping values that are already sRGB-encoded. The curve expects linear light: run it before the encode, and decode any sRGB input first.</dd></div>
-  <div><dt>UI looks dim or tinted; text is gray instead of white</dt><dd>The UI was drawn into the HDR image and went through the curve (AgX maps 1.0 to byte 202). Draw the UI after the tone map, onto the display image.</dd></div>
-  <div><dt>Bright areas are flat white even with a curve</dt><dd>An 8-bit or UNORM target between lighting and the tone map clamped the values to 1. Every image before the tone map, including post passes, must be float.</dd></div>
-  <div><dt>Bloom glows the same around every light</dt><dd>Bloom runs after the tone map, on values that stop at 1. Run it on the HDR image.</dd></div>
-  <div><dt>Bright saturated lights change hue</dt><dd>A per-channel curve (<a href="#color">section 4</a>). Use a curve with a color step like AgX, or tone map a luminance and keep the color ratios.</dd></div>
-  <div><dt>Transparent edges or blended UI look wrong</dt><dd>The curve was applied to alpha, or to colors already multiplied by alpha. Alpha is coverage, not light: pass it through, or write 1 for the final image.</dd></div>
-  <div><dt>The whole image pumps brighter and darker</dt><dd>Automatic exposure that adapts too fast, or that measures a few very bright pixels. <a href="auto-exposure.html">Auto exposure</a> shows how to measure and how to smooth it.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Bars of scene values 1, 4 and 16. Mapped once they reach bytes 202, 239 and 254. Mapped twice they all stop near 200: 181, 196 and 202.">
+      <line x1="16" y1="104" x2="224" y2="104" class="surface"/>
+      <line x1="16" y1="20" x2="224" y2="20" class="dashed"/>
+      <text x="224" y="14" class="end small">white</text>
+      <rect x="30" y="37.5" width="44" height="66.5" class="dashed"/>
+      <rect x="98" y="25.3" width="44" height="78.7" class="dashed"/>
+      <rect x="166" y="20.3" width="44" height="83.7" class="dashed"/>
+      <rect x="30" y="44.4" width="44" height="59.6" class="bad"/>
+      <rect x="98" y="39.4" width="44" height="64.6" class="bad"/>
+      <rect x="166" y="37.5" width="44" height="66.5" class="bad"/>
+      <text x="52" y="80" class="mid mono">181</text>
+      <text x="120" y="80" class="mid mono">196</text>
+      <text x="188" y="80" class="mid mono">202</text>
+      <text x="52" y="122" class="mid small">1</text>
+      <text x="120" y="122" class="mid small">4</text>
+      <text x="188" y="122" class="mid small">16</text>
+    </svg>
+    <h4>A flat image that never gets white</h4>
+    <p>The curve ran twice: once in a material's shader and once in the last pass. The dashed bars are one run.</p>
+    <p class="cost"><b>Fix:</b> map once, in one pass. Material shaders write linear light with no limit.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Scene value 0.01 should show as byte 18. With an sRGB encode before the curve it shows as byte 100: the shadows turn gray.">
+      <line x1="16" y1="104" x2="224" y2="104" class="surface"/>
+      <rect x="40" y="98" width="50" height="6" class="ok"/>
+      <rect x="150" y="71" width="50" height="33" class="bad"/>
+      <text x="65" y="90" class="mid mono">18</text>
+      <text x="175" y="63" class="mid mono">100</text>
+      <text x="65" y="122" class="mid small">linear input</text>
+      <text x="175" y="122" class="mid small">encoded input</text>
+      <text x="120" y="24" class="mid small">scene value 0.01 on screen</text>
+    </svg>
+    <h4>Shadows are gray</h4>
+    <p>The values were sRGB-encoded before the curve. The encode lifts the dark values, and the curve takes them for brighter light.</p>
+    <p class="cost"><b>Fix:</b> give the curve linear light. The encode is the last step.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Scene values 1, 4 and 16 all show as byte 202: an image between the lighting and the curve clamped them to 1.">
+      <line x1="16" y1="104" x2="224" y2="104" class="surface"/>
+      <line x1="16" y1="20" x2="224" y2="20" class="dashed"/>
+      <text x="224" y="14" class="end small">white</text>
+      <rect x="30" y="37.5" width="44" height="66.5" class="bad"/>
+      <rect x="98" y="37.5" width="44" height="66.5" class="bad"/>
+      <rect x="166" y="37.5" width="44" height="66.5" class="bad"/>
+      <text x="52" y="76" class="mid mono">202</text>
+      <text x="120" y="76" class="mid mono">202</text>
+      <text x="188" y="76" class="mid mono">202</text>
+      <text x="52" y="122" class="mid small">1</text>
+      <text x="120" y="122" class="mid small">4</text>
+      <text x="188" y="122" class="mid small">16</text>
+    </svg>
+    <h4>Everything bright is one light gray</h4>
+    <p>An 8-bit image between the lighting and the curve cut the values at 1. AgX turns each 1 into byte 202.</p>
+    <p class="cost"><b>Fix:</b> use a float format for every image before the tone map, also for the effects between.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two play buttons. Drawn before the tone map the white button shows as gray, byte 202. Drawn after it, it is white, byte 255.">
+      <rect x="22" y="34" width="86" height="40" rx="6" fill="rgb(202,202,202)"/>
+      <path d="M57,44 L77,54 L57,64 Z" fill="rgb(40,40,40)"/>
+      <rect x="132" y="34" width="86" height="40" rx="6" fill="rgb(255,255,255)"/>
+      <path d="M167,44 L187,54 L167,64 Z" fill="rgb(40,40,40)"/>
+      <text x="65" y="94" class="mid mono t-bad">202</text>
+      <text x="175" y="94" class="mid mono t-ok">255</text>
+      <text x="65" y="114" class="mid small">before the curve</text>
+      <text x="175" y="114" class="mid small">after the curve</text>
+    </svg>
+    <h4>White text and buttons are gray</h4>
+    <p>The UI was drawn into the HDR image, so its white, 1, went through the curve too.</p>
+    <p class="cost"><b>Fix:</b> draw the UI after the tone map, on the display image.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A curve of hue against brightness. Through a per-channel curve the red light's hue climbs from 2 degrees to 43 degrees over 6 stops. Through AgX it climbs to 20.">
+      <rect x="40" y="16" width="176" height="84" class="zone"/>
+      <path d="M40,58H216" class="grid"/>
+      <path d="M40,94.6 L69.3,88.5 L98.7,72 L128,52.5 L157.3,36.3 L186.7,24.6 L216,15" class="arrow bad thick"/>
+      <path d="M40,92.7 L69.3,90.5 L98.7,86.6 L128,82.1 L157.3,75 L186.7,67.8 L216,61" class="arrow shader thick"/>
+      <text x="34" y="104" class="end small">0°</text>
+      <text x="34" y="62" class="end small">21°</text>
+      <text x="34" y="20" class="end small">43°</text>
+      <text x="40" y="118" class="small">+0</text>
+      <text x="216" y="118" class="end small">+6 stops</text>
+      <text x="96" y="40" class="mid small t-bad">per channel</text>
+      <text x="170" y="92" class="mid small t-shader">AgX</text>
+    </svg>
+    <h4>Bright lights change color</h4>
+    <p>A curve on each channel alone: the small channels catch up with the big one, and the hue turns.</p>
+    <p class="cost"><b>Fix:</b> a curve with a color step, like AgX (<a href="#color">section 4</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A pixel half covered by a leaf has alpha 0.5. Put through Reinhard's curve, alpha becomes 0.33, so the edge is too thin.">
+      <rect x="26" y="30" width="60" height="60" class="paper"/>
+      <rect x="26" y="30" width="30" height="60" class="gpu"/>
+      <line x1="94" y1="60" x2="146" y2="60" class="arrow" marker-end="url(#ah)"/>
+      <text x="120" y="50" class="mid small">x / (1 + x)</text>
+      <rect x="154" y="30" width="60" height="60" class="paper"/>
+      <rect x="154" y="30" width="20" height="60" class="bad"/>
+      <text x="56" y="110" class="mid small">alpha 0.5</text>
+      <text x="184" y="110" class="mid small">alpha 0.33</text>
+    </svg>
+    <h4>See-through edges get thin or dark</h4>
+    <p>The curve ran on all four channels. Alpha says how much of the pixel is covered. It is not light.</p>
+    <p class="cost"><b>Fix:</b> map RGB only. Pass alpha through, or write 1 for the last image.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
 
-<p>RASM draws the scene into a 16-bit float target and maps it to the swapchain in one pass, <code>Tone Map</code>, with AgX in its minimal form. The default frame of <code>Renderer::render</code> builds it as a <a href="render-graphs.html">render graph</a>. With several views (<a href="multiple-views.html">Many views of one scene</a>) each view has its own target and its own <code>Tone Map</code>, into its rect of the window or into a view texture:</p>
+<details class="quiz">
+  <summary>A gray wall has scene value 0.045, and the lamp on it has 4. You want the wall at middle gray, with AgX. Which exposure do you set, and does the lamp keep its detail?</summary>
+  <p>+2 stops: 0.045 × 4 = 0.18. The lamp becomes 4 × 4 = 16, and AgX's window ends at 16.3, so the lamp gets byte 254. Parts of the lamp that are brighter than 4 are all white. The window is 16.5 stops wide at any exposure: room you give to the dark values is taken from the bright ones.</p>
+</details>
+
+<details class="quiz">
+  <summary>A neon sign has the color (20, 0, 0). Does a per-channel curve turn it orange? What is still wrong with it, and what does AgX do?</summary>
+  <p>It stays red. Each channel goes through the curve alone, and 0 stays 0, so the small channels have nothing to catch up with. But the sign is then (1, 0, 0) at brightness 20, 200 and 2000: a brighter sign looks the same. AgX mixes some red into the other two channels before the curve, so the sign shows as (1, 0.53, 0.53) at 20 and (1, 0.94, 0.94) at 200. It gets whiter as it gets brighter.</p>
+</details>
+
+<details class="quiz">
+  <summary>A window has scene value 3 and a lamp 12. With AgX they should show as bytes 233 and 252, but both show 202. Where do you look for the bug?</summary>
+  <p>Before the curve. 202 is what AgX gives for exactly 1, so both values were already cut to 1 when the curve read them: some image between the lighting and the tone map has an 8-bit format. A bug after the curve, such as a second curve, would still give two different bytes.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>RASM draws the scene into a 16-bit float target and maps it to the swapchain in one pass, <code>Tone Map</code>, with the AgX of this page. <code>Renderer::render</code> adds the pass to its <a href="render-graphs.html">render graph</a>. With several views (<a href="multiple-views.html">Many views of one scene</a>) each view has its own target and its own <code>Tone Map</code>, into its rect of the window or into a view texture:</p>
 
 <div class="legend">
   <span><i class="gpu"></i>graph passes</span>
@@ -615,12 +796,12 @@ display = saturate(v) ^ 2.2     linear, for an sRGB target</code></pre>
     <text x="20" y="22" class="title t-gpu">the graph of Renderer::render, every frame</text>
     <rect x="20" y="34" width="170" height="64" rx="6" class="gpu"/>
     <text x="105" y="56" class="mid title">scene passes</text>
-    <text x="105" y="74" class="mid mono small">Cull 1, Scene 1, Hi-Z,</text>
-    <text x="105" y="90" class="mid mono small">Cull 2, Scene 2</text>
+    <text x="105" y="74" class="mid small">Cull 1, Scene 1, Hi-Z,</text>
+    <text x="105" y="90" class="mid small">Cull 2, Scene 2</text>
     <line x1="190" y1="66" x2="206" y2="66" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="208" y="34" width="150" height="64" rx="6" class="mem"/>
     <text x="283" y="56" class="mid mono">scene_hdr</text>
-    <text x="283" y="74" class="mid mono small">R16G16B16A16_SFLOAT</text>
+    <text x="283" y="74" class="mid small">R16G16B16A16_SFLOAT</text>
     <text x="283" y="90" class="mid small">+ D32_SFLOAT depth</text>
     <line x1="358" y1="66" x2="374" y2="66" class="arrow mem" marker-end="url(#ah-mem)"/>
     <rect x="376" y="34" width="122" height="64" rx="6" class="gpu dashed"/>
@@ -695,21 +876,19 @@ graph.compile();
 
 engine.setCameraExposure(camera, 2.0f);</code></pre>
 
-<p><code>2.0f</code> is one stop brighter. In <code>examples/06_shadows</code> the Post pass (a vignette) reads <samp>scene_rt</samp> and writes <samp>post_rt</samp>, also <code>SCENE_COLOR_FORMAT</code>, and the tone map reads <samp>post_rt</samp>. Its Inset pass then draws the shadow map's raw depths in a corner of the swapchain, after the tone map, so the curve does not change them, and <code>Renderer::addUiPass</code> comes last. <code>examples/01_render_graph</code> draws an unlit duck into an HDR target and has no tone-map pass: its unlit colors are already in display range.</p>
+<p><code>2.0f</code> is a factor, so it is one stop brighter. In the example the Post pass (a vignette) works on the HDR image before the tone map, in another <code>SCENE_COLOR_FORMAT</code> target. Its Inset pass draws the shadow map's raw depths after the tone map, so the curve does not change them, and <code>Renderer::addUiPass</code> comes last.</p>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Curve</td><td>clip, Reinhard, ACES fit, AgX</td><td>AgX only, the minimal form: Blender's matrices, the 16.5-stop window and the polynomial fit (<code>AGX_INSET</code>, <code>AGX_OUTSET</code>, <code>AGX_MIN_EV</code>, <code>AGX_MAX_EV</code>, <code>agxContrast</code>). No choice of curve, and none of Blender's "looks".</td></tr>
-  <tr><td>Exposure</td><td>manual, automatic, physical camera</td><td>Per camera: <code>Camera::exposure</code>, a <b>linear factor</b> (not stops), 1 by default, times what <a href="auto-exposure.html">auto exposure</a> finds when <a href="../api/camera.html#setCameraAutoExposure"><code>Camera::autoExposure</code></a> is on. <a href="../api/camera.html#setCameraExposure"><code>Renderer::setCameraExposure</code></a> logs an error and keeps the old value for zero or a negative value. No EV100.</td></tr>
-  <tr><td>What goes through the curve</td><td>the lit scene</td><td>Everything in the source target: PBR materials, <b>unlit materials</b> and the clear color. So an unlit white (1.0) shows as byte 202, not 255.</td></tr>
-  <tr><td>HDR format</td><td>RGBA 16-bit float</td><td><code>SCENE_COLOR_FORMAT</code>, <code>R16G16B16A16_SFLOAT</code>. <code>Renderer::addScenePasses</code> takes no other format for the first color. A second <code>MOTION_FORMAT</code> color is for <a href="taa.html">TAA</a>, and a depth-only target is for shadows.</td></tr>
-  <tr><td>Where it sits</td><td>after HDR effects, before UI and the encode</td><td>The last HDR pass of the default graph. It reads one value per pixel, so a multisampled target is resolved first (<a href="msaa.html"><code>Renderer::addMsaaResolvePass</code></a>), and with <a href="taa.html">TAA</a> it reads the output of <code>Renderer::addTaaPass</code>. The one HDR effect built in is <a href="bloom.html">bloom</a>: <code>Renderer::addBloomPasses</code> blurs the HDR target, and the tone map mixes it in, <code>lerp(scene, bloom, Camera::bloomStrength)</code>, before the exposure (<code>EngineConfig::bloom</code> for <code>Renderer::render</code>, off by default). An app adds other effects of its own before the pass. After it, not tone mapped, come the Dear ImGui windows (<a href="immediate-mode-ui.html"><code>Renderer::addUiPass</code></a>, with <code>EngineConfig::ui</code>) or, with the UI off, the stats overlay, and overlays like the shadow-map inset of <code>examples/06_shadows</code>. The swapchain encodes.</td></tr>
-  <tr><td>Display decode</td><td>power 2.2, then the target's sRGB encode</td><td>The same: <code>pow(saturate(v), 2.2)</code>, then <code>B8G8R8A8_SRGB</code> (a headless engine's offscreen swapchain is <code>R8G8B8A8_SRGB</code>, also sRGB). The two curves differ near black: a curve output of 0.05 shows as code 0.018.</td></tr>
-  <tr><td>Alpha</td><td>pass through, or 1</td><td>The pass writes 1.</td></tr>
-  <tr><td>Display</td><td>SDR or HDR displays</td><td>SDR only: an 8-bit sRGB swapchain. No HDR10 or scRGB output.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Curve</td><td>AgX only, in Wrensch's form, with no "looks" (the extra contrast and color settings some AgX versions have).</td></tr>
+  <tr><td>Exposure</td><td>Per camera: <code>Camera::exposure</code>, a <b>linear factor</b> and not stops, 1 by default, times what <a href="auto-exposure.html">auto exposure</a> finds when <a href="../api/camera.html#setCameraAutoExposure"><code>Camera::autoExposure</code></a> is on. <a href="../api/camera.html#setCameraExposure"><code>Renderer::setCameraExposure</code></a> refuses zero and negative values. There is no physical camera.</td></tr>
+  <tr><td>What is mapped</td><td>Everything in the source target: lit materials, <b>unlit materials</b> and the clear color. So an unlit white (1) shows as byte 202.</td></tr>
+  <tr><td>Before the curve</td><td>The pass reads one value per pixel, so MSAA is resolved first (<a href="msaa.html"><code>Renderer::addMsaaResolvePass</code></a>), and <a href="taa.html">TAA</a> also comes before. The shader mixes in the <a href="bloom.html">bloom</a>, then multiplies by the exposure.</td></tr>
+  <tr><td>After the curve</td><td>The UI (<a href="immediate-mode-ui.html"><code>Renderer::addUiPass</code></a>) or the stats overlay, and the application's own overlays.</td></tr>
+  <tr><td>Output</td><td>Linear display light and alpha 1, into an 8-bit sRGB format that encodes on write. The curve's output is decoded with a power of 2.2 and encoded with the sRGB curve. The two differ near black: an output of 0.05 shows as code 0.018. There is no output for HDR displays.</td></tr>
 </table>
 </div>
 
@@ -718,15 +897,14 @@ engine.setCameraExposure(camera, 2.0f);</code></pre>
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The curve</td><td><code>agx</code>, <code>agxContrast</code> and the constants in <code>shaders/lib/agx.slang</code>, which the <a href="tiled-export.html">export</a> pass shares; <code>fragMain</code> multiplies by <code>exposure</code> first</td></tr>
-  <tr><td>The pass</td><td><code>Renderer::addToneMapPass</code> in <code>src/renderer/toneMap.cpp</code>: checks the camera, the source, the bloom target and the output, and adds <code>Tone Map</code> with <code>read</code> of the source (and the bloom) and <code>writeSwapchain</code>, or <code>write</code> of the output's target (a view texture: one color, no depth). When it runs it sets the viewport and the scissor to the output's rect (<code>getViewPixels</code>) and takes its pipeline from <code>getToneMapPipeline</code>, made the first time an output format needs it (<code>Renderer::ToneMapPipelines</code>, at most <code>MAX_TONE_MAP_FORMATS</code>); on a shader error it draws nothing and tries again next frame. While a <a href="debug-views.html">debug view</a> is shown (<code>getDrawnDebugView</code>), it binds that format's debug pipeline instead (<code>fragDebug</code>: the values as they are; <code>fragDebugHeat</code>: a count as a heat color), with no exposure, bloom or curve.</td></tr>
-  <tr><td>Push constants</td><td><code>gfx::ToneMapPushConstants</code> in <code>src/renderer/uberMaterialTypes.h</code> and <code>ToneMapPushConstants</code> in <code>shaders/passes/toneMap.slang</code>: <code>source</code> (bindless index), <code>exposure</code>, <code>bloom</code> (bindless index, <code>INVALID_TEXTURE_INDEX</code> without one) and <code>bloomStrength</code>: 16 bytes, all of <code>PUSH_CONSTANTS_SIZE</code>. <code>validateRasmStructs</code> in <code>src/renderer/shaderCompiler.cpp</code> compares them.</td></tr>
-  <tr><td>The default frame</td><td><code>ViewGraph::render</code> and <code>ViewGraph::addView</code> in <code>src/renderer/viewGraph.cpp</code>: each view's target (<samp>scene_hdr</samp>, then <samp>scene_hdr_1</samp>, ...), cleared to <code>BACKGROUND_COLOR</code> (<code>src/renderer/viewGraph.h</code>), and with bloom (<code>EngineConfig::bloom</code>, <code>View::bloom</code>) the bloom passes</td></tr>
-  <tr><td>The HDR format</td><td><code>SCENE_COLOR_FORMAT</code> in <code>include/rasm/types.h</code>; checked in <code>Renderer::addScenePasses</code>, <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Exposure</td><td><code>Camera::exposure</code> in <code>include/rasm/camera.h</code>; <code>Renderer::setCameraExposure</code>, <code>Renderer::getCameraExposure</code> in <code>src/scene/camera.cpp</code></td></tr>
-  <tr><td>Material output</td><td><code>shadePBR</code> in <code>shaders/lib/pbr.slang</code> and <code>shadeUnlit</code> in <code>shaders/lib/unlit.slang</code>: linear, no curve</td></tr>
-  <tr><td>After the tone map</td><td><code>Renderer::addUiPass</code> in <code>src/renderer/ui.cpp</code>, added by <code>ViewGraph::render</code>; without the UI, <code>drawStatsOverlay</code> in <code>src/renderer/statsOverlay.cpp</code>, from <code>Renderer::endFrame</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Examples</td><td><code>examples/06_shadows/main.cpp</code> (scene → Post → tone map → Inset); <code>examples/01_render_graph/main.cpp</code> (HDR target, no tone map); <code>examples/20_views/main.cpp</code> (a tone map per view, into rects of the window and into a view texture)</td></tr>
+  <tr><td>The curve</td><td><code>agx</code>, <code>agxContrast</code>, <code>AGX_INSET</code>, <code>AGX_OUTSET</code>, <code>AGX_MIN_EV</code> and <code>AGX_MAX_EV</code> in <code>shaders/lib/agx.slang</code>, which the <a href="tiled-export.html">export</a> pass shares</td></tr>
+  <tr><td>The shader</td><td><code>fragMain</code> in <code>shaders/passes/toneMap.slang</code>; <code>fragDebug</code> and <code>fragDebugHeat</code> show a <a href="debug-views.html">debug view</a> with no exposure, bloom or curve</td></tr>
+  <tr><td>The pass</td><td><code>Renderer::addToneMapPass</code> and <code>Renderer::getToneMapPipeline</code> (one set of pipelines per output format, at most <code>MAX_TONE_MAP_FORMATS</code>) in <code>src/renderer/toneMap.cpp</code></td></tr>
+  <tr><td>Push constants</td><td><code>gfx::ToneMapPushConstants</code> in <code>src/renderer/uberMaterialTypes.h</code>: source, exposure, bloom, bloom strength</td></tr>
+  <tr><td>The default frame</td><td><code>ViewGraph::render</code>, <code>ViewGraph::addView</code> in <code>src/renderer/viewGraph.cpp</code>; <code>BACKGROUND_COLOR</code> in <code>src/renderer/viewGraph.h</code></td></tr>
+  <tr><td>The HDR format</td><td><code>SCENE_COLOR_FORMAT</code> in <code>include/rasm/types.h</code>; <code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code> takes no other</td></tr>
+  <tr><td>Exposure</td><td><code>Camera::exposure</code> in <code>include/rasm/camera.h</code>; <code>Renderer::setCameraExposure</code> in <code>src/scene/camera.cpp</code></td></tr>
+  <tr><td>Examples</td><td><code>examples/06_shadows/main.cpp</code> (a post pass before, an inset after); <code>examples/20_views/main.cpp</code> (a tone map per view); <code>examples/01_render_graph/main.cpp</code> (no tone map: an unlit model already in display range)</td></tr>
 </table>
 </div>
 
@@ -736,20 +914,20 @@ engine.setCameraExposure(camera, 2.0f);</code></pre>
     <li>Tone map once. <code>shadePBR</code> and <code>shadeUnlit</code> return unbounded linear light; no material shader applies a curve.</li>
     <li>Every target between the scene passes and <code>Tone Map</code> is <code>SCENE_COLOR_FORMAT</code>, post passes too, or the values clamp at 1 before the curve.</li>
     <li>The shader returns linear display light and relies on the sRGB swapchain to encode. It never applies the sRGB curve itself.</li>
-    <li>The C++ and Slang <code>ToneMapPushConstants</code> keep the same name and layout: <code>validateRasmStructs</code> finds the shader's struct by its name, and the <code>static_assert</code>s in <code>uberMaterialTypes.h</code> pin the C++ side.</li>
+    <li>The C++ and Slang <code>ToneMapPushConstants</code> keep the same name and layout: <code>validateRasmStructs</code> finds the shader's struct by its name.</li>
     <li>UI and debug overlays draw after <code>Tone Map</code>, onto the swapchain.</li>
     <li>A change to the curve's matrices, window or polynomial changes the labs on this page too (<code>docs/assets/labs/tone-mapping.js</code> copies them).</li>
   </ul>
 </div>
 
-<h3>Further reading</h3>
+<h3 id="further">Further reading</h3>
 <ul>
-  <li>Troy Sobotka, AgX: the original design and its notes on "display rendering" (github.com/sobotka/AgX); Blender 4.0 manual, "Color Management".</li>
-  <li>Benjamin Wrensch, "Minimal AgX implementation" (iolite engine blog, 2023): the matrices and the polynomial fit used here.</li>
-  <li>Krzysztof Narkowicz, "ACES Filmic Tone Mapping Curve" (2016): the ACES fit.</li>
-  <li>Erik Reinhard, Michael Stark, Peter Shirley, James Ferwerda, "Photographic Tone Reproduction for Digital Images", SIGGRAPH 2002.</li>
-  <li>Sébastien Lagarde, Charles de Rousiers, "Moving Frostbite to Physically Based Rendering" (SIGGRAPH 2014 course): physical light units and camera exposure.</li>
-  <li>John Hable, "Filmic Tonemapping Operators" (2010): the Uncharted 2 curve.</li>
+  <li>Benjamin Wrensch, <a href="https://web.archive.org/web/20260218051208/https://iolite-engine.com/blog_posts/minimal_agx_implementation">Minimal AgX implementation</a> (2023, archived copy): the matrices, the window and the polynomial of this page.</li>
+  <li>Troy Sobotka, <a href="https://github.com/sobotka/AgX">AgX</a>: the original. Eary Chow, <a href="https://github.com/EaryChow/AgX">AgX for Blender</a>: the version in <a href="https://developer.blender.org/docs/release_notes/4.0/color_management/">Blender 4.0</a>, which works in the wider Rec.2020 color space with other matrices.</li>
+  <li>Krzysztof Narkowicz, <a href="https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/">ACES Filmic Tone Mapping Curve</a> (2016): the ACES fit, and why it is set to give 0.8 for 1.</li>
+  <li>Erik Reinhard and others, <a href="https://www-old.cs.utah.edu/docs/techreports/2002/pdf/UUCS-02-001.pdf">Photographic Tone Reproduction for Digital Images</a> (2002): x / (1 + x), and middle gray as the key of a scene.</li>
+  <li>John Hable, <a href="http://filmicworlds.com/blog/filmic-tonemapping-operators/">Filmic Tonemapping Operators</a> (2010): several curves side by side, with code.</li>
+  <li>Sébastien Lagarde, Charles de Rousiers, <a href="https://seblagarde.wordpress.com/2015/07/14/siggraph-2014-moving-frostbite-to-physically-based-rendering/">Moving Frostbite to Physically Based Rendering</a> (2014): light in real units and the physical camera.</li>
 </ul>
 
 </main>
