@@ -10,6 +10,8 @@ RasmLab.register("decal-project", function (lab) {
     const stretchOut = lab.readout("largest stretch painted");
     const coverOut = lab.readout("ground painted");
     const note = lab.note();
+    const smearTask = lab.task("With the fade off, turn the box until the picture is stretched 5 times or more somewhere.");
+    const wallTask = lab.task("With the fade on, paint the step's upright face at half strength or more.");
 
     const SCALE = 70;           // pixels per meter
     const LEFT = 30;
@@ -81,6 +83,7 @@ RasmLab.register("decal-project", function (lab) {
         // Each ground point: into the box's frame, inside or not, its stripe, its stretch and its fade.
         let worst = 0;
         let painted = 0;
+        let wall = 0;               // the strongest paint on the step's upright face
         for (let k = 0; k + 1 < points.length; k++) {
             const p = points[k];
             const dx = p.x - CENTER.x;
@@ -101,10 +104,16 @@ RasmLab.register("decal-project", function (lab) {
             lab.el(paint, "line", { x1: s0[0], y1: s0[1], x2: s1[0], y2: s1[1], class: (stripe % 2 === 0 ? "arrow hot" : "arrow cpu") + " thick", opacity: weight.toFixed(2) });
             worst = Math.max(worst, 1 / Math.max(cosine, 1e-3));
             painted += 1;
+            if (p.nx === -1)
+                wall = Math.max(wall, weight);
         }
+        smearTask.reach(!fade.value && worst >= 5);
+        wallTask.reach(fade.value && wall >= 0.5);
         stretchOut.set(worst > 20 ? "> 20 ×" : `${worst.toFixed(1)} ×`, worst > 3 ? "bad" : "ok");
         coverOut.set(`${(painted * 0.02).toFixed(1)} m`, "gpu");
-        if (worst > 3)
+        if (worst > 3 && fade.value)
+            note.set(`The ground at ${Math.round(Math.acos(1 / worst) * 180 / Math.PI)}° from Z still takes a little of the picture, thinned out by the fade: the smear is hard to see.`, "ok");
+        else if (worst > 3)
             note.set(`Somewhere the ground turns ${Math.round(Math.acos(1 / worst) * 180 / Math.PI)}° away from Z: the picture is ${worst.toFixed(1)} times longer there. Turn the fade on.`, "bad");
         else if (fade.value)
             note.set("The fade keeps only ground within 80° of Z; past 60° it thins out. No smear is left.", "ok");
@@ -123,6 +132,8 @@ RasmLab.register("decal-mip", function (lab) {
     const seamOut = lab.readout("mip at the seam");
     const restOut = lab.readout("mip elsewhere");
     const note = lab.note();
+    const worseTask = lab.task("Make the line along the seam blurrier: a mip of 9 or more there.");
+    const evenTask = lab.task("With the larger texture, read the same mip in every quad.");
 
     const PIXELS = 16;
     const LEFT = 60;
@@ -169,6 +180,8 @@ RasmLab.register("decal-mip", function (lab) {
         }
         seamOut.set(seamMip.toFixed(1), seamMip > restMip + 1 ? "bad" : "ok");
         restOut.set(restMip.toFixed(1), "gpu");
+        worseTask.reach(seamMip >= 9);
+        evenTask.reach(texels === 1024 && Math.abs(seamMip - restMip) < 0.01);
         if (seamMip > restMip + 1)
             note.set(`Across the seam u jumps by ${Math.abs(u(SEAM) - u(SEAM - 1)).toFixed(2)}: the quad reads mip ${seamMip.toFixed(1)}, a blur of the whole image, as a line along the seam.`, "bad");
         else
@@ -176,16 +189,18 @@ RasmLab.register("decal-mip", function (lab) {
     });
 });
 
-// The view from above, cut into 4 tiles across and 6 slices in depth. Each cluster's box is the box around its four
+// The view from above, cut into 4 tiles across and 5 slices in depth. Each cluster's box is the box around its four
 // corners. A decal is a rotated rectangle; it is in a cluster when no axis of the two boxes separates them. A cluster
 // keeps its decals from the highest priority down, up to its capacity.
 RasmLab.register("decal-clusters", function (lab) {
-    const svg = lab.svg(760, 330, "A view from above cut into 4 tiles and 6 depth slices. Rotated rectangles are decals with priorities. Each cluster is shaded by how many decals it keeps; a cluster that had to drop decals is outlined in red.");
+    const svg = lab.svg(760, 330, "A view from above cut into 4 tiles and 5 depth slices. Rotated rectangles are decals with priorities. Each cluster is shaded by how many decals it keeps; a cluster that had to drop decals is outlined in red.");
     const capacity = lab.choice({ label: "Capacity", options: ["1", "2", "3", "4"], value: "3" });
     const turn = lab.slider({ label: "Turn the dragged decal", min: 0, max: 90, step: 1, value: 20, format: function (v) { return `${v}°`; } });
     const inOut = lab.readout("clusters the dragged decal is in");
     const dropOut = lab.readout("decals dropped");
     const note = lab.note();
+    const manyTask = lab.task("Drag the decal to where it lies in 6 clusters or more. Its size stays the same: what is different there?");
+    const fullTask = lab.task("Set the capacity to 2, and make a cluster drop a decal.");
 
     const EYE = { x: 380, y: 310 };
     const TAN_HALF = 0.78;
@@ -281,6 +296,8 @@ RasmLab.register("decal-clusters", function (lab) {
         });
         inOut.set(String(draggedIn), "gpu");
         dropOut.set(String(dropped), dropped > 0 ? "bad" : "ok");
+        manyTask.reach(draggedIn >= 6);
+        fullTask.reach(keep === 2 && dropped > 0);
         if (dropped > 0)
             note.set(`${dropped} times a cluster had more decals than its ${keep} places: it kept the highest priorities (the numbers) and dropped the rest.`, "bad");
         else
