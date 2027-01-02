@@ -11,12 +11,12 @@ namespace
     constexpr float MAX_STEP_SECONDS = 1.0f / 60.0f;
     constexpr float GRAVITY = 15.0f;
     constexpr float JUMP_SPEED = 5.6f;          // 1.05 m high
-    constexpr float STEP_HEIGHT = 0.35f;        // the highest edge the fox walks up
     constexpr float LATE_JUMP_SECONDS = 0.1f;   // a jump still works this long after the fox ran off an edge
     constexpr float EARLY_JUMP_SECONDS = 0.12f; // and when the key came this long before it landed
     constexpr float LIGHT_DISTANCE = 1.6f;
     constexpr float FLAME_SECONDS = 1.2f;
     constexpr float GATE_SECONDS = 4.0f;
+    constexpr float CAUGHT_SECONDS = 1.2f; // the fox lies still, then it wakes at its last lantern
 
     struct Waypoint
     {
@@ -25,48 +25,11 @@ namespace
     };
 
     const Waypoint DEMO_WAY[] = {
-        {{4.0f, 14.0f}}, {{0.0f, 11.5f}}, {{0.0f, 7.5f}}, {{-7.0f, -1.0f}}, {{-18.2f, -1.0f}}, {{-7.0f, -1.0f}}, {{2.0f, 2.8f}}, {{7.0f, 4.0f}}, {{10.8f, 4.0f}, 2.3f}, {{13.8f, 3.8f}, 2.3f}, {{16.8f, 3.4f}, 2.3f}, {{19.6f, 0.4f}, 3.1f}, {{19.5f, -3.4f}, 2.9f}, {{19.3f, -4.8f}}, {{15.5f, -4.8f}}, {{13.0f, -9.0f}}, {{17.0f, -13.0f}}, {{17.0f, -21.0f}}, {{11.0f, -21.0f}}, {{11.0f, -18.5f}}, {{12.4f, -17.3f}}, {{9.0f, -17.0f}}, {{2.0f, -12.0f}}, {{-2.5f, -15.0f}}, {{-2.5f, -20.5f}}, {{-9.0f, -20.5f}}, {{-12.5f, -18.8f}}, {{-9.0f, -20.5f}}, {{-1.0f, -20.5f}}, {{0.0f, -21.5f}}, {{0.0f, -28.0f}}, {{0.0f, -33.0f}}};
+        {{4.0f, 14.0f}}, {{0.0f, 11.5f}}, {{0.0f, 7.5f}}, {{-7.0f, -1.0f}}, {{-18.2f, -1.0f}}, {{-7.0f, -1.0f}}, {{2.0f, 2.8f}}, {{7.0f, 4.0f}}, {{10.8f, 4.0f}, 2.3f}, {{13.8f, 3.8f}, 2.3f}, {{16.8f, 3.4f}, 2.3f}, {{19.6f, 0.4f}, 3.1f}, {{19.5f, -3.4f}, 2.9f}, {{19.3f, -4.8f}}, {{15.5f, -4.8f}}, {{13.0f, -9.0f}}, {{17.0f, -13.0f}}, {{17.0f, -21.0f}}, {{11.0f, -21.0f}}, {{11.0f, -18.5f}}, {{12.4f, -17.3f}}, {{9.0f, -17.0f}}, {{3.0f, -21.0f}}, {{-9.0f, -20.5f}}, {{-12.5f, -18.8f}}, {{-9.0f, -20.5f}}, {{-1.0f, -20.5f}}, {{0.0f, -21.5f}}, {{0.0f, -28.0f}}, {{0.0f, -33.0f}}};
 }
 
 namespace
 {
-    // From the nearest point of the box's floor plan to the fox's middle.
-    glm::vec2 getOffset(const Box &box, const glm::vec3 &position)
-    {
-        const glm::vec2 p(position.x, position.z);
-        return p - glm::clamp(p, glm::vec2(box.min.x, box.min.z), glm::vec2(box.max.x, box.max.z));
-    }
-
-    // Moves the fox by push and takes the speed it had against it. The push itself gives no speed.
-    void push(glm::vec3 &position, glm::vec3 &velocity, const glm::vec2 &push)
-    {
-        const float length = glm::length(push);
-        if (length == 0.0f)
-            return;
-        const glm::vec2 away = push / length;
-        const float speed = std::min(velocity.x * away.x + velocity.z * away.y, 0.0f);
-        position += glm::vec3(push.x, 0.0f, push.y);
-        velocity -= glm::vec3(away.x, 0.0f, away.y) * speed;
-    }
-
-    // Out of every box that is too high to step on. Twice: the way out of one wall can lead into the next.
-    void pushOutOfWalls(const Level &level, glm::vec3 &position, glm::vec3 &velocity)
-    {
-        for (int pass = 0; pass < 2; ++pass)
-        {
-            for (const Box &box : level.boxes)
-            {
-                if (box.max.y <= position.y + STEP_HEIGHT || box.min.y >= position.y + FOX_HEIGHT)
-                    continue;
-                const glm::vec2 offset = getOffset(box, position);
-                const float distance = glm::length(offset);
-                if (distance >= FOX_RADIUS || distance <= 0.0f)
-                    continue;
-                push(position, velocity, offset * ((FOX_RADIUS - distance) / distance));
-            }
-        }
-    }
-
     // The fox can climb the outer walls and look over them, but not get down on the other side. Only the open gate leads
     // into the garden.
     void keepInside(glm::vec3 &position, glm::vec3 &velocity, bool gateOpen)
@@ -74,19 +37,7 @@ namespace
         const bool garden = gateOpen && position.z < -COURT_HALF && std::abs(position.x) < GARDEN_HALF + 1.0f;
         const float side = garden ? GARDEN_HALF : COURT_HALF;
         const glm::vec2 inside(std::clamp(position.x, -side, side), std::clamp(position.z, garden ? GARDEN_END : -COURT_HALF, COURT_HALF));
-        push(position, velocity, inside - glm::vec2(position.x, position.z));
-    }
-
-    // The highest thing under the fox that it can stand on.
-    float getFloor(const Level &level, const glm::vec3 &position)
-    {
-        float floor = 0.0f;
-        for (const Box &box : level.boxes)
-        {
-            if (box.max.y <= position.y + STEP_HEIGHT && glm::length(getOffset(box, position)) < 0.6f * FOX_RADIUS)
-                floor = std::max(floor, box.max.y);
-        }
-        return floor;
+        applyPush(position, velocity, inside - glm::vec2(position.x, position.z));
     }
 
     void stepFox(Fox &fox, const Level &level, const GameInput &input, bool gateOpen, float seconds)
@@ -112,10 +63,10 @@ namespace
 
         const glm::vec3 before = fox.position;
         fox.position += glm::vec3(fox.velocity.x, 0.0f, fox.velocity.z) * seconds;
-        pushOutOfWalls(level, fox.position, fox.velocity);
+        pushOutOfWalls(level, fox.position, fox.velocity, FOX_RADIUS, FOX_HEIGHT);
         keepInside(fox.position, fox.velocity, gateOpen);
 
-        const float floor = getFloor(level, fox.position);
+        const float floor = getFloor(level, fox.position, FOX_RADIUS);
         const bool stays = !fox.jumping && fox.sinceGround == 0.0f && fox.position.y - floor <= STEP_HEIGHT;
         fox.velocity.y -= GRAVITY * seconds;
         fox.position.y += fox.velocity.y * seconds;
@@ -140,6 +91,43 @@ namespace
             fox.sinceGround += seconds;
         }
     }
+
+    void stepShades(Game &game, float seconds)
+    {
+        ShadeWorld world = {.level = game.level, .fox = game.fox.position};
+        for (uint32_t i = 0; i < LANTERN_COUNT; ++i)
+            world.lit[i] = game.lanterns[i].lit;
+        // A lit lantern is where the fox wakes when a shade has touched it.
+        if (game.fox.sinceGround == 0.0f && isInLight(world, game.fox.position))
+            game.wakePlace = game.fox.position;
+        for (uint32_t i = 0; i < SHADE_COUNT; ++i)
+        {
+            updateShade(game.shades[i], game.level.posts[i], world, seconds);
+            // In the light nothing catches it, not even from the edge.
+            if (game.caught == 0.0f && touchesFox(game.shades[i], game.fox.position) && !isInLight(world, game.fox.position))
+            {
+                game.caught = seconds;
+                game.fox.velocity.x = 0.0f;
+                game.fox.velocity.z = 0.0f;
+            }
+        }
+    }
+
+    // True while the fox lies still.
+    bool stepCaught(Game &game, float seconds)
+    {
+        if (game.caught == 0.0f)
+            return false;
+        game.caught += seconds;
+        if (game.caught < CAUGHT_SECONDS)
+            return true;
+        game.caught = 0.0f;
+        ++game.caughtCount;
+        game.fox = {.position = game.wakePlace, .yaw = game.fox.yaw};
+        for (Shade &shade : game.shades)
+            shade.state = ShadeState::FADE;
+        return false;
+    }
 }
 
 Game startGame()
@@ -148,6 +136,9 @@ Game startGame()
     game.level = makeLevel();
     game.fox.position = game.level.start;
     game.fox.yaw = glm::pi<float>();
+    game.wakePlace = game.fox.position;
+    for (uint32_t i = 0; i < SHADE_COUNT; ++i)
+        game.shades[i] = {.position = game.level.posts[i].ends[0], .strength = 1.0f, .goal = 1};
     return game;
 }
 
@@ -166,8 +157,11 @@ void updateGame(Game &game, const GameInput &input, float seconds)
     const float part = seconds / static_cast<float>(steps);
     for (int index = 0; index < steps; ++index)
     {
-        stepFox(game.fox, game.level, step, game.gateOpen == 1.0f, part);
+        // A fox that is caught does nothing any more, but it still falls.
+        const bool lies = stepCaught(game, part);
+        stepFox(game.fox, game.level, lies ? GameInput{} : step, game.gateOpen == 1.0f, part);
         step.jump = false;
+        stepShades(game, part);
 
         for (uint32_t i = 0; i < LANTERN_COUNT; ++i)
         {

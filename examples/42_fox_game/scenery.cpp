@@ -270,6 +270,10 @@ namespace
 
     bool isFree(const Level &level, const glm::vec2 &p)
     {
+        // The signs under the lanterns are kept clean.
+        if (std::any_of(level.lanterns, level.lanterns + LANTERN_COUNT, [&](const glm::vec3 &lantern)
+                        { return glm::distance(p, glm::vec2(lantern.x, lantern.z)) < SIGN_RADIUS; }))
+            return false;
         return std::none_of(level.boxes.begin(), level.boxes.end(), [&](const Box &box)
                             { return p.x > box.min.x - 0.05f && p.x < box.max.x + 0.05f && p.y > box.min.z - 0.05f && p.y < box.max.z + 0.05f; });
     }
@@ -314,7 +318,11 @@ namespace
             }
             // No LODs: a simplified blade is no blade.
             if (!mesh.indices.empty())
-                addEntity(engine, scene, "grass", engine.createMesh(rasm::buildMesh(std::move(mesh.vertices), std::move(mesh.indices), std::move(mesh.colors), {.lods = false})), material);
+            {
+                const rasm::EntityHandle grass = addEntity(engine, scene, "grass", engine.createMesh(rasm::buildMesh(std::move(mesh.vertices), std::move(mesh.indices), std::move(mesh.colors), {.lods = false})), material);
+                // The fox's prints are on the earth, not on the blades.
+                engine.setReceivesDecals(grass, rasm::DecalReceive::OFF);
+            }
         }
     }
 

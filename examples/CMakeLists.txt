@@ -64,7 +64,7 @@ rasm_add_example(40_web_model)
 rasm_add_example(41_sky)
 # A game in parts: the rules and the level, which tests/foxGameTests.cpp also plays, its camera and its look.
 rasm_add_example(42_fox_game)
-target_sources(42_fox_game PRIVATE 42_fox_game/followCamera.cpp 42_fox_game/game.cpp 42_fox_game/level.cpp 42_fox_game/scenery.cpp)
+target_sources(42_fox_game PRIVATE 42_fox_game/effects.cpp 42_fox_game/followCamera.cpp 42_fox_game/game.cpp 42_fox_game/level.cpp 42_fox_game/scenery.cpp 42_fox_game/shades.cpp)
 # Loads a package its build cooks with rasm-cook (rasm_cook_assets): build/<preset>/examples/cooked, which any example
 # also loads with --cooked <dir>. QUALITY fast keeps the cook short; a game ships with the default quality.
 if (TARGET rasm::cook)

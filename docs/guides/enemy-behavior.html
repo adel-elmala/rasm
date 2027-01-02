@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enemies That See, Chase and Give Up · RASM</title>
+<meta name="description" content="How a game's enemy decides what to do: a state machine, three tests for what it sees, two timers so that it does not twitch, speeds that make a fair chase, walls without path finding, and signs the player can read. With a live hunt, pitfalls and a worked example. Then how the shades in examples/42_fox_game are made of particles and light.">
+<meta name="rasm-sources" content="examples/42_fox_game/shades.cpp examples/42_fox_game/shades.h examples/42_fox_game/effects.cpp examples/42_fox_game/effects.h examples/42_fox_game/game.cpp examples/42_fox_game/level.cpp examples/42_fox_game/main.cpp tests/foxGameTests.cpp include/rasm/particles.h include/rasm/decal.h">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/enemy-behavior.js"></script>
+</head>
+<body data-root="../" data-page="guides/enemy-behavior.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Enemies that see, chase and give up</h1>
+<p class="lead">A shape walks up and down in the dark. Then its eyes go red, and it comes for you. You run around a column, and a moment later it loses you. It feels alive, but it is one variable with three values, a few tests and two clocks. This page shows how they fit together, and why the clocks matter most.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does an enemy decide what to do, so that it is dangerous, fair and not confused?</p>
+  <p><b>Read first</b> <a href="character-movement.html#walls">Walls push back</a> and <a href="character-movement.html#camera">the ray through boxes</a>: an enemy moves and looks with the same two rules.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>An enemy is a <b>state machine</b>. It is in one state at a time, and each state knows when to leave.</li>
+    <li>It <b>sees</b> when the player is near, in front of it, and no wall is between them. Ask in this order.</li>
+    <li>Two timers keep it calm: one before it <b>reacts</b>, one before it <b>gives up</b>.</li>
+    <li>It is slower than a player who runs and faster than one who walks.</li>
+    <li>The player must <b>see its state</b>, and must have a safe place to run to.</li>
+  </ul>
+</div>
+
+<h2 id="states"><span class="n">1</span>One state at a time</h2>
+
+<p>Write down what the enemy can do. For each of these states say how it moves, and what ends it. That is the whole design:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Three states with arrows between them. Patrol leads to chase when the enemy has seen the player for half a second. Chase leads to fade when it has not seen the player for one and a half seconds. Fade leads to patrol when it is gone. Light, or a player who was caught, leads from every state to fade.">
+    <rect x="30" y="70" width="170" height="70" rx="10" class="shader"/><text x="115" y="100" class="mid title">patrol</text><text x="115" y="120" class="mid small">up and down, slowly</text>
+    <rect x="300" y="70" width="170" height="70" rx="10" class="bad"/><text x="385" y="100" class="mid title">chase</text><text x="385" y="120" class="mid small">straight to the player</text>
+    <rect x="570" y="70" width="170" height="70" rx="10" class="box"/><text x="655" y="100" class="mid title">fade</text><text x="655" y="120" class="mid small">dissolve, stand still</text>
+    <path d="M200,105H297" class="arrow bad thick" marker-end="url(#ah-bad)"/><text x="248" y="60" class="mid small">seen for 0.5 s</text>
+    <path d="M470,105H567" class="arrow thick" marker-end="url(#ah)"/><text x="518" y="60" class="mid small">not seen for 1.5 s</text>
+    <path d="M655,140V205H115V143" class="arrow thick" marker-end="url(#ah)"/><text x="385" y="197" class="mid small">all gone: stand at the post again</text>
+    <text x="385" y="236" class="mid small t-hot">from every state: light, or the player was caught → fade</text>
+  </svg>
+  <figcaption>Read an arrow as "when this happens, go there". What is not an arrow cannot happen: a shade never starts to chase while it fades, so nobody has to forbid it.</figcaption>
+</figure>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 130" role="img" aria-label="Three switches, each on or off: is chasing, is fading, is patrolling. Eight combinations, most of them nonsense.">
+      <text x="40" y="36" class="mono">isPatrolling</text><text x="40" y="66" class="mono">isChasing</text><text x="40" y="96" class="mono">isFading</text>
+      <rect x="180" y="22" width="40" height="18" rx="9" class="ok"/><rect x="180" y="52" width="40" height="18" rx="9" class="ok"/><rect x="180" y="82" width="40" height="18" rx="9" class="box"/>
+      <text x="236" y="52" class="small t-bad">both?</text>
+      <text x="160" y="124" class="mid small t-bad">8 combinations, 3 of them make sense</text>
+    </svg>
+    <h4>A switch for each thing</h4>
+    <p>Every new switch doubles the cases. One day two are on at once.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 130" role="img" aria-label="One variable called state that holds one of three names.">
+      <text x="40" y="66" class="mono">state</text>
+      <rect x="110" y="22" width="110" height="24" rx="5" class="box"/><text x="165" y="39" class="mid small">patrol</text>
+      <rect x="110" y="50" width="110" height="24" rx="5" class="bad"/><text x="165" y="67" class="mid small">chase</text>
+      <rect x="110" y="78" width="110" height="24" rx="5" class="box"/><text x="165" y="95" class="mid small">fade</text>
+      <text x="160" y="124" class="mid small t-ok">always exactly one</text>
+    </svg>
+    <h4>One variable</h4>
+    <p>A new state is one more name, one more case, and the arrows that lead there.</p>
+  </div>
+</div>
+
+<h2 id="seeing"><span class="n">2</span>What it sees</h2>
+
+<p>An enemy that always knows where you are is not clever, it cheats. So it must look. Three questions, and every one must be answered with yes:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A circle around the enemy. The player is inside it."><circle cx="90" cy="65" r="56" class="light o-50"/><circle cx="90" cy="65" r="10" class="shader"/><circle cx="130" cy="52" r="8" class="gpu"/><circle cx="200" cy="80" r="8" class="arrow dashed"/><text x="90" y="92" class="mid small">near</text></svg>
+    <h4>1. Near enough?</h4>
+    <p>One subtraction and one length. Nearly every enemy of a level stops here.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A cone in front of the enemy. One player is in it, one is behind the enemy's back."><path d="M80,65L190,20V110Z" class="light o-50"/><circle cx="80" cy="65" r="10" class="shader"/><circle cx="150" cy="58" r="8" class="gpu"/><circle cx="36" cy="80" r="8" class="arrow dashed"/><text x="36" y="106" class="mid small">behind</text></svg>
+    <h4>2. In front?</h4>
+    <p>The angle between where it looks and where the player is. Leave it out for a creature that feels you.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A wall cuts the line from the enemy to the player."><circle cx="46" cy="65" r="10" class="shader"/><rect x="112" y="24" width="20" height="82" class="solid"/><circle cx="196" cy="65" r="8" class="arrow dashed"/><path d="M58,65H110" class="arrow bad" marker-end="url(#ah-bad)"/></svg>
+    <h4>3. Is the line free?</h4>
+    <p>A ray from its eyes to the player's head. It goes through all walls, so it is the expensive one, and comes last.</p>
+  </div>
+</div>
+
+<div class="formula">
+  <p class="eq">sees = |p| &lt; sight</p>
+  <p class="eq">&nbsp; and &nbsp;look · p / |p| &gt; cos(angle / 2)</p>
+  <p class="eq">&nbsp; and &nbsp;free(eyes, head)</p>
+  <dl>
+    <dt>p</dt><dd>from the enemy's eyes to the player's head</dd>
+    <dt>look</dt><dd>where the enemy looks, 1 long. The dot product of two such arrows is the cosine of the angle between them</dd>
+    <dt>free</dt><dd>no box on the line, see <a href="character-movement.html#camera">A camera on a line</a></dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="sight" data-title="Does it see the fox?">
+  <figcaption>Drag the fox. Then let the shade see only in front, and turn it.</figcaption>
+</figure>
+
+<h2 id="timers"><span class="n">3</span>Two timers against twitching</h2>
+
+<p>What it sees flickers. The fox runs past a column, and for a third of a second the line is blocked. An enemy that obeys its eyes at once stops, starts and stops again. So give it a moment in both directions:</p>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 120" role="img" aria-label="A bar of sight and a clock that fills while it lasts. When the clock is full the chase starts.">
+      <rect x="30" y="20" width="220" height="18" class="gpu"/><text x="262" y="34" class="small">seen</text>
+      <path d="M30,92L110,56H250" class="arrow hot thick"/><path d="M110,50V98" class="arrow dashed"/>
+      <text x="36" y="66" class="small">notice</text><text x="118" y="92" class="small t-bad">now it chases</text>
+    </svg>
+    <h4>A moment to notice</h4>
+    <p>It counts the seconds that it sees the player without a break. A glimpse starts nothing, and the player has a moment to step back.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 120" role="img" aria-label="Sight with a gap in it. The clock of giving up runs in the gap and goes back to zero when the player is seen again. After the last look it runs full and the chase ends.">
+      <rect x="30" y="20" width="70" height="18" class="gpu"/><rect x="130" y="20" width="60" height="18" class="gpu"/>
+      <path d="M30,96H100L130,80V96H190L270,54" class="arrow hot thick"/><path d="M270,48V100" class="arrow dashed"/>
+      <text x="196" y="110" class="small">gives up</text><text x="115" y="60" class="mid small">a short gap</text>
+    </svg>
+    <h4>A moment to give up</h4>
+    <p>It counts the seconds that it does not see the player. Every look sets the clock back to 0. So it runs around the corner after you, as anybody would.</p>
+  </div>
+</div>
+
+<figure class="lab" data-lab="timers" data-title="Ten seconds in the life of a shade">
+  <figcaption>The upper bar is given: a glimpse, a long look, a column, another look. Move the two timers and watch the lower bar.</figcaption>
+</figure>
+
+<p>There is a word for this: <b>hysteresis</b>. The way in and the way out are different, so a value that trembles around the border does not switch anything. Heaters, buttons and <a href="lod-selection.html">levels of detail</a> use the same trick.</p>
+
+<h2 id="speed"><span class="n">4</span>Speeds decide the game</h2>
+
+<p>Draw the distance between the two over time. Its slope is the difference of their speeds, and nothing else:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="Distance over time. A player who runs at 5 meters a second gets away from an enemy of 3.9. A player who walks at 1.4 is reached after two seconds.">
+    <path d="M70,20V190H720" class="arrow"/>
+    <text x="62" y="28" class="end small">distance</text><text x="716" y="210" class="end small">time</text>
+    <path d="M70,172H716" class="arrow bad dashed"/><text x="712" y="166" class="end small t-bad">a touch: 0.9 m</text>
+    <circle cx="70" cy="100" r="5" class="accent"/><text x="84" y="92" class="small">5.8 m</text>
+    <path d="M70,100L640,30" class="arrow ok thick"/><text x="560" y="28" class="end small t-ok">runs, 5 m/s: +1.1 m each second</text>
+    <path d="M70,100L270,172" class="arrow bad thick"/><text x="280" y="146" class="small t-bad">walks, 1.4 m/s: −2.5 m each second</text>
+    <path d="M270,172V190" class="arrow"/><text x="270" y="208" class="mid small">2 s</text>
+  </svg>
+  <figcaption>With 3.9 m/s the enemy lies between the walk and the run of the fox. So running is always an answer, and not running never is. A faster enemy needs a door that shuts, or a shorter memory.</figcaption>
+</figure>
+
+<div class="callout rule">
+  <strong>Straight to the player is enough, up to a point</strong>
+  <p>The enemy takes the straight way and lets the walls push it, as the player does. It slides around a column, and it gets stuck in a corner. For a monster that gives up soon, that is fine. One that must find the way through a house needs a <b>path</b>: a grid or a mesh of the floor, and a search such as A* on it.</p>
+</div>
+
+<h2 id="hunt"><span class="n">5</span>All of it, live</h2>
+
+<p>These are the rules of the sections above and nothing more, in the order in which the game asks them. Only the moment in which a caught fox lies still is left out.</p>
+
+<figure class="lab" data-lab="hunt" data-title="The hunt">
+  <figcaption>Drag the point, and the fox runs there at 5 m/s. The shade sees 7.5 m far, in all directions.</figcaption>
+</figure>
+
+<h2 id="fair"><span class="n">6</span>Dangerous and fair</h2>
+
+<p>The rules are hidden. The player can only react to what they see and hear:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two pairs of eyes. Pale blue on patrol, red in a chase."><path d="M34,60l22,-8l10,10l-20,6zM106,60l-22,-8l-10,10l20,6z" class="cpu"/><path d="M134,60l22,-8l10,10l-20,6zM206,60l-22,-8l-10,10l20,6z" class="bad"/><text x="70" y="96" class="mid small">calm</text><text x="170" y="96" class="mid small">angry</text></svg>
+    <h4>Show the state</h4>
+    <p>One clear sign for each state: a color, a pose, a sound. It changes in the same moment as the state.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A circle of light with the player in it. The enemy stops at its edge."><circle cx="90" cy="65" r="52" class="light"/><circle cx="90" cy="65" r="6" class="hot"/><circle cx="66" cy="76" r="9" class="gpu"/><circle cx="184" cy="65" r="11" class="shader"/><path d="M172,65H146" class="arrow bad" marker-end="url(#ah-bad)"/></svg>
+    <h4>A safe place</h4>
+    <p>A place where it cannot come, that can be seen from afar. It gives the player something to run to, and the level a rhythm.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The player is caught and goes back to the last safe place, not to the start."><circle cx="40" cy="65" r="8" class="arrow dashed"/><text x="40" y="94" class="mid small">start</text><circle cx="120" cy="65" r="20" class="light"/><circle cx="120" cy="65" r="8" class="gpu"/><circle cx="204" cy="65" r="9" class="bad"/><path d="M196,52Q162,22 130,50" class="arrow ok" marker-end="url(#ah-ok)"/><text x="120" y="110" class="mid small">last light</text></svg>
+    <h4>A small price</h4>
+    <p>Caught means a short way back, and what was won stays won. Then a mistake is a lesson and not a punishment.</p>
+  </div>
+</div>
+
+<h2 id="example"><span class="n">7</span>Worked example: ten seconds with both timers</h2>
+
+<p>These are the start values of the lab with the two bars: 0.5 s to notice, 1.5 s to give up. The fox is in sight three times.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Time</th><th>What the shade sees</th><th>Its clock</th><th>What it does</th></tr>
+  <tr><td>0.5 to 0.8 s</td><td>a glimpse</td><td>notice: 0.3 of 0.5 s, then back to 0</td><td>stays on patrol</td></tr>
+  <tr><td>1.5 s</td><td>the fox again</td><td>notice starts</td><td>patrol</td></tr>
+  <tr><td>2.0 s</td><td>still there</td><td>notice: 0.5 s, full</td><td><b>starts to chase</b></td></tr>
+  <tr><td>3.1 to 3.9 s</td><td>nothing: a column</td><td>give up: 0.8 of 1.5 s, then back to 0</td><td>keeps running</td></tr>
+  <tr><td>5.0 s</td><td>nothing from now on</td><td>give up starts</td><td>runs to the corner</td></tr>
+  <tr><td>6.5 s</td><td>nothing</td><td>give up: 1.5 s, full</td><td><b>gives up</b></td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>1</b><span>chase, 4.5 s long</span></div>
+  <div><b>3</b><span>chases with both timers at 0</span></div>
+  <div><b>0.5 s</b><span>later than its eyes. At 3.9 m/s this is 2 m, the player's gift</span></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The enemy shakes left and right at the edge of its sight."><circle cx="80" cy="65" r="12" class="bad"/><path d="M110,54H150" class="arrow bad" marker-end="url(#ah-bad)"/><path d="M150,76H110" class="arrow bad" marker-end="url(#ah-bad)"/><path d="M170,12V96" class="arrow dashed"/><text x="120" y="118" class="mid small t-bad">go, stop, go, stop</text></svg>
+    <h4>It twitches</h4>
+    <p>The player stands exactly at the edge of its sight, and it changes its mind in every frame.</p>
+    <p class="cost"><b>Fix:</b> a timer on both ways, or a larger sight while it chases.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The eyes' ray starts at the feet and hits a low step."><path d="M14,104H226" class="ink"/><rect x="100" y="84" width="40" height="20" class="solid"/><circle cx="46" cy="76" r="20" class="shader"/><circle cx="196" cy="84" r="16" class="gpu"/><path d="M50,98H98" class="arrow bad" marker-end="url(#ah-bad)"/><text x="120" y="30" class="mid small t-bad">blind behind a low step</text></svg>
+    <h4>The ray starts at its feet</h4>
+    <p>Positions are on the floor, so a ray between two positions runs along the floor and hits every stone.</p>
+    <p class="cost"><b>Fix:</b> from the eyes to the head. Add both heights first.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The enemy pushes against a wall. The player is right behind it."><rect x="104" y="14" width="22" height="102" class="solid"/><circle cx="84" cy="65" r="14" class="bad"/><circle cx="184" cy="65" r="10" class="gpu"/><path d="M84,65H102" class="arrow bad" marker-end="url(#ah-bad)"/><text x="50" y="116" class="mid small t-bad">for ever</text></svg>
+    <h4>Stuck at a wall</h4>
+    <p>It lost the player, and the straight way home leads through a wall too.</p>
+    <p class="cost"><b>Fix:</b> a path search. Or a creature that may vanish and stand at its post again.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The player wakes up, and the enemy stands right beside."><circle cx="110" cy="65" r="10" class="gpu"/><circle cx="140" cy="65" r="12" class="bad"/><path d="M150,40q14,-22 -34,-22q-40,0 -18,30" class="arrow bad" marker-end="url(#ah-bad)"/><text x="120" y="112" class="mid small t-bad">caught, caught, caught</text></svg>
+    <h4>Caught again at once</h4>
+    <p>The player comes back to a place where the enemy still waits.</p>
+    <p class="cost"><b>Fix:</b> they wake only where it cannot come, and everybody who chased gives up.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two counters. One counts frames and depends on the computer. One counts seconds."><rect x="24" y="30" width="86" height="40" rx="5" class="bad"/><text x="67" y="55" class="mid small">30 frames</text><rect x="130" y="30" width="86" height="40" rx="5" class="ok"/><text x="173" y="55" class="mid small">0.5 s</text><text x="67" y="92" class="mid small t-bad">0.2 s at 144 fps</text></svg>
+    <h4>Timers that count frames</h4>
+    <p>On a fast computer it reacts in less than half the time.</p>
+    <p class="cost"><b>Fix:</b> add the seconds of each step, never 1.</p>
+  </div>
+</div>
+
+<h2 id="quiz"><span class="n">9</span>Check yourself</h2>
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A designer wants an enemy that hears: a noise within 12 m makes it walk to the place of the noise and look around. What changes in the state machine?</summary>
+  <p>One new state, <b>search</b>, with its own movement (to the place of the noise, which it must remember) and its own exits: it sees the player long enough → chase; it has stood there for some seconds → patrol. And one new arrow: patrol → search, when there is a noise. The chase, the fading and the seeing stay as they are.</p>
+</details>
+<details class="quiz">
+  <summary>Two players run with 5 m/s from the same enemy, one on a screen with 30 frames a second and one with 144. The enemy has 3.9 m/s and both timers. Who has it easier?</summary>
+  <p>Nobody, if everything counts seconds. The only difference is when a timer is found to be full: at most one frame late, 33 ms or 7 ms. At 3.9 m/s this is 13 cm or 3 cm.</p>
+</details>
+<details class="quiz">
+  <summary>An enemy gives up after 1.5 s without sight, at 3.9 m/s. How far does it run around a corner, and what does that say about the level?</summary>
+  <p>About 5.9 m. If the next corner is nearer than that, the chase goes on to it, and if it sees the player from there, the clock starts again. So hiding places nearer than 6 m from each other make long chases, and a single long wall ends them.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>The engine has no enemies. The shades live in the game of <samp>examples/42_fox_game</samp>, and they show how little is needed to make one visible: a shade has no model. It is an emitter of smoke and two glowing eyes, and its state is the color of its eyes.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="At the left the rules: a shade's position, state and strength. Arrows lead to what draws it: a particle emitter, an entity with a glowing material. Below, the fox's steps lead to paw prints, and a lantern's flame to sparks and to the sign on the ground.">
+    <rect x="20" y="20" width="220" height="110" rx="8" class="cpu"/><text x="130" y="42" class="mid title">Shade (no engine)</text>
+    <text x="36" y="66" class="mono small">position, yaw</text><text x="36" y="88" class="mono small">state</text><text x="36" y="110" class="mono small">strength</text>
+    <rect x="450" y="14" width="290" height="46" rx="6" class="gpu"/><text x="595" y="34" class="mid mono">setParticleEmitterTransform</text><text x="595" y="50" class="mid small">320 smoke particles a second</text>
+    <rect x="450" y="70" width="290" height="46" rx="6" class="gpu"/><text x="595" y="90" class="mid mono">updateMaterial</text><text x="595" y="106" class="mid small">blue or red eyes, above 1: they bloom</text>
+    <path d="M240,62C340,62 350,37 447,37" class="arrow gpu" marker-end="url(#ah-gpu)"/><path d="M240,84C340,84 350,93 447,93" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="20" y="160" width="220" height="46" rx="6" class="cpu"/><text x="130" y="180" class="mid mono">getAnimationEvents</text><text x="130" y="196" class="mid small">a paw came down</text>
+    <rect x="450" y="160" width="290" height="46" rx="6" class="mem"/><text x="595" y="180" class="mid mono">createDecal, updateDecal</text><text x="595" y="196" class="mid small">a ring of 160 prints</text>
+    <path d="M240,183H447" class="arrow mem" marker-end="url(#ah-mem)"/><text x="345" y="175" class="mid small">where the paw is now</text>
+    <rect x="20" y="226" width="220" height="46" rx="6" class="cpu"/><text x="130" y="246" class="mid mono">Lantern::flame</text><text x="130" y="262" class="mid small">0 to 1</text>
+    <rect x="450" y="226" width="290" height="46" rx="6" class="mem"/><text x="595" y="246" class="mid mono">updateParticleEmitter, updateDecal</text><text x="595" y="262" class="mid small">sparks, and the sign turns to gold</text>
+    <path d="M240,249H447" class="arrow mem" marker-end="url(#ah-mem)"/>
+  </svg>
+  <figcaption>The rules write numbers, and <code>effects.cpp</code> turns them into calls. A paw print needs no rule at all: the animation clip tells when a foot is down (<code>setAnimationEvents</code>), and the skeleton tells where (<code>getAnimationNodeTransform</code>).</figcaption>
+</figure>
+
+<h3>What the game chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>A shade</th></tr>
+  <tr><td>Sight</td><td>7.5 m, in all directions, from its eyes to the fox's back (<code>castRay</code>)</td></tr>
+  <tr><td>Timers</td><td>0.5 s to notice, 1.5 s to give up</td></tr>
+  <tr><td>Speeds</td><td>1.2 m/s on patrol, 3.9 m/s in a chase; the fox walks with 1.4 and runs with 5</td></tr>
+  <tr><td>Safe places</td><td>4.5 m around a lit lantern (<code>LIGHT_RADIUS</code>), if no wall keeps the light away: no shade stays in it, and none catches a fox in it; and pillars of 1 m and more, which it cannot climb</td></tr>
+  <tr><td>Caught</td><td>the fox lies still for 1.2 s, then it wakes where it was last in the light (<code>Game::wakePlace</code>)</td></tr>
+  <tr><td>Smoke</td><td><code>ParticleBlend::SORTED</code>, nearly black: a pale shape while the night has the camera wide open, and dark smoke by day. It takes 0.9 of the shade's speed with it (<code>inheritVelocity</code>). Without that a running shade loses its body.</td></tr>
+  <tr><td>Prints</td><td>a ring of 160 <a href="decals.html">decals</a>. The oldest ones fade, one step with each new print. The signs have a higher priority (<code>DecalDesc::priority</code>), because a cluster has room for 32 decals and a fox that waits leaves more.</td></tr>
+</table>
+</div>
+
+<p>All of it together, the smoke, sparks, dust, prints and signs, costs the GPU about 0.5 ms of a frame at 1920 × 1080 (Apple M4 Pro, Metal, Release, the middle frame of the demo). The rules cost next to nothing. The <a href="character-movement.html#in-rasm">whole frame</a> takes 6.8 ms.</p>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The states, sight and timers</td><td><code>updateShade</code> in <code>examples/42_fox_game/shades.cpp</code></td></tr>
+  <tr><td>Light, touch and waking up</td><td><code>isInLight</code>, <code>touchesFox</code> there, and <code>updateGame</code> in <code>examples/42_fox_game/game.cpp</code></td></tr>
+  <tr><td>Their posts</td><td><code>Level::posts</code>, filled by <code>makeLevel</code></td></tr>
+  <tr><td>Smoke, eyes, sparks, dust, prints, signs</td><td><code>updateEffects</code> in <code>examples/42_fox_game/effects.cpp</code></td></tr>
+  <tr><td>The tests</td><td><code>tests/foxGameTests.cpp</code>: it catches a fox that waits, it sees through no wall, it gives up, light ends it</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>A shade's rules include no header of the engine. What it looks like is never asked by a rule.</li>
+    <li>The demo must win without being caught. The unit test checks it, so a new post or speed cannot break the game unseen.</li>
+    <li>Particles take no light. The smoke is so dark that only the darkest night is darker, and the dust is told how bright the day is.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li><a href="https://gameprogrammingpatterns.com/state.html">Robert Nystrom, "State", in <i>Game Programming Patterns</i></a>: from switches to a state machine, step by step.</li>
+  <li><a href="https://www.redblobgames.com/pathfinding/a-star/introduction.html">Amit Patel, "Introduction to the A* Algorithm"</a>: the path search for enemies that must find the way.</li>
+  <li><a href="http://www.gameaipro.com/">Game AI Pro</a>: free chapters by people who made the enemies you know, also on sight and hearing.</li>
+  <li><a href="gpu-particles.html">GPU particles</a>, <a href="decals.html">Decals</a>, <a href="attachments-root-motion.html">Attachments and root motion</a>: what the shades and the prints are made of.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

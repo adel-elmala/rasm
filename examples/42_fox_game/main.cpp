@@ -1,5 +1,6 @@
 // Example 42: a small game. A fox wakes in walled ruins before dawn. Each lantern it lights lets the sun rise a little,
-// and all five open the gate to the morning.
+// and all five open the gate to the morning. Shades walk the ruins. They chase the fox when they see it, and a touch takes
+// it back to its last lantern; the light of a lantern dissolves them.
 //
 //   W A S D       run (hold Shift to walk), where the camera looks
 //   Space         jump
@@ -12,8 +13,10 @@
 //   --skip S      start S seconds into the demo
 //   --plain       without the effects: no ambient occlusion, environment shadows, soft shadows, fog, bloom or TAA
 //
-// Each part has one job: level.cpp is the place, game.cpp the rules (no engine in either: tests/foxGameTests.cpp plays
-// the game on the CPU), followCamera.cpp the camera, scenery.cpp what it all looks like, and this file joins them.
+// Each part has one job: level.cpp is the place, game.cpp the rules and shades.cpp the enemies (no engine in these:
+// tests/foxGameTests.cpp plays the game on the CPU), followCamera.cpp the camera, scenery.cpp what the place looks like,
+// effects.cpp smoke, sparks, dust and paw prints, and this file joins them.
+#include "effects.h"
 #include "followCamera.h"
 #include "game.h"
 #include "level.h"
@@ -52,6 +55,7 @@ namespace
 
     struct FoxModel
     {
+        rasm::MeshHandle mesh;
         rasm::EntityHandle entity;
         uint32_t survey = 0;
         uint32_t walk = 0;
@@ -98,6 +102,7 @@ namespace
         const std::vector<rasm::AnimationClip> clips = engine.getAnimations(mesh);
         fox.walkLength = clips[fox.walk].duration;
         fox.runLength = clips[fox.run].duration;
+        fox.mesh = mesh;
         fox.entity = engine.createEntity("fox", mesh);
         engine.addEntityToScene(scene, fox.entity);
         // All three play all the time. Their weights say which one shows.
@@ -218,17 +223,20 @@ namespace
 
 #if defined(RASM_IMGUI)
     // One line of text at the bottom and the lanterns at the top.
-    void drawUi(rasm::Engine &engine, const Game &game, bool demo)
+    void drawUi(rasm::Engine &engine, const Game &game, bool demo, float darkness)
     {
         const float scale = ImGui::GetStyle().FontScaleDpi;
         const rasm::Window &window = engine.getMainWindow();
         const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(static_cast<float>(window.width), static_cast<float>(window.height)), IM_COL32(0, 0, 0, static_cast<int>(darkness * 255.0f)));
         ImGui::SetNextWindowBgAlpha(0.35f);
         ImGui::SetNextWindowPos(ImVec2(static_cast<float>(window.width) * 0.5f, static_cast<float>(window.height) - 18.0f * scale), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
         ImGui::Begin("Fox", nullptr, flags);
         const uint32_t lit = countLit(game);
         if (game.won)
             ImGui::Text("Good morning. All lanterns lit after %.0f seconds.%s", game.seconds, demo ? "" : "  R: once more");
+        else if (darkness > 0.0f)
+            ImGui::TextUnformatted("A shade. Light keeps them away.");
         else if (lit == LANTERN_COUNT)
             ImGui::TextUnformatted("The gate in the north is open.");
         else if (lit > 0 || demo)
@@ -295,9 +303,11 @@ int main(int argc, char **argv)
     // Night stays darker than day: the camera opens up by 3.3 stops and no more.
     engine.setCameraAutoExposure(camera, {.enabled = true, .minimum = 0.5f, .maximum = 10.0f});
 
+    Effects looks = createEffects(engine, scene, game.level, fox.mesh, fox.entity, fox.walk, fox.run);
+    float darkness = 0.0f; // 0 to 1: over the picture while the fox is taken back
 #if defined(RASM_IMGUI)
     engine.setUiCallback([&]()
-                         { drawUi(engine, game, demoOn); });
+                         { drawUi(engine, game, demoOn, darkness); });
 #endif
 
     const auto play = [&](const GameInput &input, const glm::vec2 &turn, float seconds)
@@ -323,6 +333,7 @@ int main(int argc, char **argv)
         playDemo(1.0f / 60.0f);
 
     Keys keys;
+    uint32_t caughtShown = 0;
     bool mouseGrabbed = !demoOn;
     bool wonShown = false;
     rasm::View view = {.scene = scene, .camera = camera};
@@ -341,6 +352,8 @@ int main(int argc, char **argv)
             engine.resetCameraHistory(camera);
             sunHeight = NIGHT_SUN;
             wonShown = false;
+            caughtShown = 0;
+            darkness = 0.0f;
         }
         if (player.toggleMouse)
             mouseGrabbed = !mouseGrabbed;
@@ -350,6 +363,13 @@ int main(int argc, char **argv)
             playDemo(seconds);
         else
             play(getGameInput(keys, player, follow.yaw), mouseGrabbed ? -player.mouse * MOUSE_RADIANS : glm::vec2(0.0f), seconds);
+        darkness = std::clamp(darkness + (game.caught > 0.5f ? 2.0f : -2.0f) * seconds, 0.0f, 1.0f);
+        if (game.caughtCount != caughtShown)
+        {
+            caughtShown = game.caughtCount;
+            follow = startFollowCamera(game);
+            engine.resetCameraHistory(camera);
+        }
         if (game.won && !wonShown)
             std::printf("Won after %.1f seconds.\n", game.seconds);
         wonShown = game.won;
@@ -368,6 +388,7 @@ int main(int argc, char **argv)
             updateFlame(engine, scenery, game.level, i, game.lanterns[i].flame, engine.getAnimationTime());
         // A little deeper than the rules' gate, whose top ends level with the ground.
         engine.updateTransform(scenery.gate, {.position = glm::dvec3(0.0, static_cast<double>(-(GATE_HEIGHT + 0.05f) * game.gateOpen), 0.0)});
+        updateEffects(engine, looks, game, glm::smoothstep(NIGHT_SUN, MORNING_SUN, sunHeight), seconds);
         engine.setCameraTransform(camera, {.position = follow.getPosition(), .rotation = follow.getRotation()});
         setShadows(view, game, scenery, sun, effects);
         engine.render(&view, 1);
