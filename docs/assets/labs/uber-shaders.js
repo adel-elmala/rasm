@@ -8,6 +8,8 @@ RasmLab.register("permutations", function (lab) {
     const allOut = lab.readout("with 3 passes (depth only, shadow, color)");
     const uberOut = lab.readout("uber shader: shaders, and tests at run time");
     const note = lab.note();
+    const powerTask = lab.task("Make exactly 64 variants per pass.");
+    const threeTask = lab.task("Keep only three features, and make 12 variants per pass.");
 
     const FEATURES = [
         { lines: ["base color", "texture"], choices: 2 },
@@ -66,6 +68,8 @@ RasmLab.register("permutations", function (lab) {
         perPassOut.set(variants.toLocaleString("en-US"), variants > 1 ? "bad" : "ok");
         allOut.set((3 * variants).toLocaleString("en-US"), variants > 1 ? "bad" : "ok");
         uberOut.set(`1, ${tests}`, "ok");
+        powerTask.reach(variants === 64);
+        threeTask.reach(tests === 3 && variants === 12);
         if (tests === 0) note.set("No features: both ways need one shader.");
         else if (tests === FEATURES.length) note.set(`All ${tests} features: ${variants} variants per pass against one uber shader with ${tests} tests. One more on/off feature doubles the grid, and adds one test.`);
         else note.set(`${tests} features: ${variants} variants per pass against one uber shader with ${tests} ${tests === 1 ? "test" : "tests"}. Each feature you put back multiplies the grid, and adds one test.`);
@@ -85,6 +89,8 @@ RasmLab.register("wave-branch", function (lab) {
     const stepsOut = lab.readout("steps the wave spends");
     const idleOut = lab.readout("lane-steps spent switched off");
     const note = lab.note();
+    const wasteTask = lab.task("Waste as much as possible: 2,200 lane-steps switched off.");
+    const longTask = lab.task("Spend 300 steps, with no lane switched off.");
 
     lab.el(svg, "text", { x: 20, y: 18, class: "small", text: "click a lane to change the side it takes · time goes from left to right" });
     const chips = takes.map(function (side, k) {
@@ -134,9 +140,83 @@ RasmLab.register("wave-branch", function (lab) {
         lab.set(totalWhy, { text: divergent ? "both sides, for every lane" : "one side only" });
         splitOut.set(`${onA} / ${onB}`);
         stepsOut.set(String(steps), divergent ? "bad" : "ok");
-        idleOut.set(String(idle), divergent ? "bad" : "ok");
+        idleOut.set(idle.toLocaleString("en-US"), divergent ? "bad" : "ok");
+        wasteTask.reach(idle === 2200);
+        longTask.reach(steps === 300 && idle === 0);
         if (!divergent) note.set(`Uniform: every lane takes ${runs[0]}, so the wave runs only side ${runs[0]}: ${steps} steps. Only the test itself is extra.`, "ok");
         else if (onA === 1 || onB === 1) note.set(`Divergent: one lane disagrees, and that is enough. The wave runs A, then B: ${COST.A} + ${COST.B} = ${steps} steps.`, "bad");
         else note.set(`Divergent: the lanes disagree, so the wave runs A, then B: ${COST.A} + ${COST.B} = ${steps} steps. In each part, the other lanes wait.`, "bad");
+    });
+});
+
+// The registers a shader reserves, the waves that fit, and the waiting they hide. Each wave computes for 100 steps and
+// then waits for a texture; the unit runs one wave at a time. The heavy path is never taken: it only reserves.
+RasmLab.register("occupancy", function (lab) {
+    const svg = lab.svg(760, 250, "Top: a register file, filled by the waves that fit. Below: one row per wave over time, with its computing in green and its waiting empty. The last row is the unit: green while some wave computes, red while all of them wait.");
+    const heavy = lab.slider({ label: "Registers of the heavy path", min: 40, max: 168, step: 4, value: 64 });
+    const wait = lab.slider({ label: "Wait for a texture", min: 100, max: 900, step: 100, value: 400, format: function (v) { return `${v} steps`; } });
+    const inside = lab.toggle({ label: "The heavy path is in the shader", value: true });
+    const reservedOut = lab.readout("registers reserved per thread");
+    const wavesOut = lab.readout("waves in flight");
+    const busyOut = lab.readout("time the unit computes");
+    const note = lab.note();
+    const keepTask = lab.task("Keep the heavy path in the shader, with 64 registers or more, and let the unit compute 100 % of the time.");
+    const leanTask = lab.task("Take the heavy path out, and still find a case in which the unit has nothing to do for a part of the time.");
+
+    const FILE = 256;           // vector registers per lane of one SIMD (AMD GCN), and its maximum of 10 waves
+    const MAX_WAVES = 10;
+    const STANDARD = 40;
+    const WORK = 100;
+    const SPAN = 1200;          // steps shown
+    const X = 150;
+    const WIDTH = 512;
+    const ROW = 17;
+    const TOP = 92;
+    const BOTTOM = TOP + Math.floor(FILE / STANDARD) * ROW + 8;       // room for the most waves that fit here
+
+    lab.el(svg, "text", { x: X - 10, y: 44, class: "end small", text: "register file" });
+    lab.el(svg, "rect", { x: X, y: 28, width: WIDTH, height: 24, class: "ghost" });
+    lab.el(svg, "text", { x: X, y: 18, class: "small", text: "256 registers per lane, shared by the waves in flight" });
+    lab.el(svg, "text", { x: X, y: 80, class: "small", text: "green: the wave computes for 100 steps · empty: it waits for its texture" });
+    lab.el(svg, "text", { x: X - 10, y: BOTTOM + 14, class: "end title", text: "the unit" });
+    lab.el(svg, "line", { x1: X, y1: BOTTOM + 32, x2: X + WIDTH + 8, y2: BOTTOM + 32, class: "arrow", "marker-end": "url(#ah)" });
+    lab.el(svg, "text", { x: X + WIDTH + 16, y: BOTTOM + 36, class: "small", text: "time" });
+    const bars = lab.el(svg, "g");
+
+    lab.draw(function () {
+        const reserved = inside.value ? Math.max(STANDARD, heavy.value) : STANDARD;
+        const waves = Math.min(MAX_WAVES, Math.floor(FILE / reserved));
+        // Each wave comes back after its work and its wait, or when all the others have had their turn.
+        const period = Math.max(WORK + wait.value, waves * WORK);
+        const busy = waves * WORK / period;
+        const scale = WIDTH / SPAN;
+        lab.clear(bars);
+        for (let k = 0; k < waves; k++) {
+            const width = reserved / FILE * WIDTH;
+            const y = TOP + k * ROW;
+            lab.el(bars, "rect", { x: X + k * width, y: 28, width: width, height: 24, class: "gpu" });
+            lab.el(bars, "text", { x: X - 10, y: y + 11, class: "end small", text: `wave ${k + 1}` });
+            lab.el(bars, "rect", { x: X, y: y, width: WIDTH, height: 13, class: "ghost" });
+        }
+        lab.el(bars, "rect", { x: X, y: BOTTOM, width: WIDTH, height: 20, class: busy < 1 ? "bad" : "ghost" });
+        for (let start = 0; start < SPAN; start += period) {
+            for (let k = 0; k < waves; k++) {
+                const from = start + k * WORK;
+                const to = Math.min(from + WORK, SPAN);
+                if (from >= SPAN) break;
+                lab.el(bars, "rect", { x: X + from * scale, y: TOP + k * ROW, width: (to - from) * scale, height: 13, class: "gpu" });
+                lab.el(bars, "rect", { x: X + from * scale, y: BOTTOM, width: (to - from) * scale, height: 20, class: "gpu" });
+            }
+        }
+        const percent = Math.round(100 * busy);
+        reservedOut.set(String(reserved));
+        wavesOut.set(String(waves), "gpu");
+        busyOut.set(`${percent} %`, busy < 1 ? "bad" : "ok");
+        keepTask.reach(inside.value && heavy.value >= 64 && busy >= 1);
+        leanTask.reach(!inside.value && busy < 1);
+        const needed = Math.ceil((WORK + wait.value) / WORK);
+        const paid = inside.value && reserved > STANDARD;
+        if (busy >= 1) note.set(`${waves} waves are enough: while one waits, the others fill ${wait.value} steps. ${paid ? "Here the reserved registers cost nothing." : "The standard path needs 40 registers, and nothing else is reserved."}`, "ok");
+        else note.set(`To fill a wait of ${wait.value} steps, ${needed} waves are needed, and ${waves} fit. The same work takes ${(1 / busy).toFixed(2)} times as long. ${paid ? "No pixel takes the heavy path: its registers alone cost this." : "Even the standard path alone is not enough here."}`, "bad");
     });
 });

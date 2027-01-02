@@ -30,7 +30,12 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Uber shaders and shader permutations</h1>
-<p class="lead">Materials differ: one has a normal map, one does not; one is lit, one is unlit. A renderer can compile a separate shader for every combination, or write one big shader, an <b>uber shader</b>, that handles all of them with branches at run time. This page explains both ways, what a branch really costs on a GPU, and why GPU-driven renderers lean towards one shader. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">Materials differ: one has a normal map, one does not; one is lit, one is unlit. A renderer can compile a separate shader for every combination, or write one big shader, an <b>uber shader</b>, that handles all of them with branches at run time. This page explains both ways, what a branch really costs on a GPU, and why GPU-driven renderers prefer one shader. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> A scene has hundreds of different materials. Should each kind get its own shader, or should one shader handle them all?</p>
+  <p><b>Read first</b> <a href="pbr.html">PBR shading</a> shows what such a shader computes. <a href="gpu-driven.html">GPU-driven rendering</a> explains the draw lists of section 8.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -215,7 +220,7 @@ if (material.normalTexture != NO_TEXTURE)
 
 <h2 id="divergence"><span class="n">4</span>How a GPU runs a branch</h2>
 
-<p>A GPU does not run each pixel's shader on its own. It runs them in groups of 32 or 64 threads, called a <b>wave</b> (or warp). All threads of a wave share one instruction stream: at each step, they all run the same instruction, each on its own data. Each thread is a <b>lane</b> of the wave.</p>
+<p>A GPU does not run each pixel's shader on its own. It runs them in groups, most often of 32 or 64 threads, called a <b>wave</b> (or warp, or subgroup). All threads of a wave share one instruction stream: at each step, they all run the same instruction, each on its own data. Each thread is a <b>lane</b> of the wave.</p>
 
 <p>So what happens at an <var>if</var>? If all lanes agree, the wave simply runs the side they chose. If they disagree, the wave runs <b>both</b> sides, one after the other, and switches off the lanes that did not choose the side being run. This is called <b>divergence</b>.</p>
 
@@ -316,13 +321,13 @@ if (material.normalTexture != NO_TEXTURE)
   </div>
 </div>
 
-<p>A material branch is the good, middle case: all pixels of one draw share one material. Whether one wave can hold pixels of <b>two</b> draws depends on the GPU. When it can, the branch may diverge in that wave, at draw edges only. In Vulkan, the specification treats each draw of a multi-draw as its own group for this purpose, so a value that is the same for the whole draw still counts as uniform.</p>
+<p>A material branch is the good, middle case: all pixels of one draw share one material. Whether one wave can hold pixels of <b>two</b> draws depends on the GPU. When it can, the branch may diverge in that wave, at draw edges only. The Vulkan specification puts each draw of an indirect call into a group of its own, so a value that is the same for the whole draw counts as uniform there.</p>
 
 <h2 id="registers"><span class="n">5</span>The hidden cost: registers</h2>
 
 <p>Divergence is easy to see. A bigger cost of uber shaders is easy to miss. A GPU keeps many waves in flight on each compute unit at once. When one wave waits for memory, for example for a texture, the unit switches to another one. More waves in flight hide more waiting. The number of waves that fit is called <b>occupancy</b>.</p>
 
-<p>Waves share the unit's register file. A shader that needs more registers per thread leaves room for fewer waves. And the compiler must give the shader enough registers for its <b>worst path</b>, even if most materials never take it. One rare, heavy feature in an uber shader can lower the occupancy of every material.</p>
+<p>Waves share the unit's register file. On AMD's GCN, the example below, a compute unit has four parts that each run one instruction on many lanes, called <b>SIMDs</b>, and each has its own file. A shader that needs more registers per thread leaves room for fewer waves. And the compiler must give the shader enough registers for its <b>worst path</b>, even if most materials never take it. One rare, heavy feature in an uber shader can lower the occupancy of every material.</p>
 
 <div class="legend">
   <span><i class="gpu"></i>the registers of one wave</span>
@@ -379,7 +384,11 @@ if (material.normalTexture != NO_TEXTURE)
   <figcaption>More registers per thread, fewer waves in flight. Other GPUs have other numbers, but the same shape.</figcaption>
 </figure>
 
-<p>A branch that raises the count from 40 to 64 turns 6 waves into 4, for every pixel the shader runs, taken or not.</p>
+<p>A branch that raises the count from 40 to 64 turns 6 waves into 4, for every pixel the shader runs, taken or not. <span id="occupancy-lab">Does that make the frame slower?</span> Only when the waves that are left cannot fill the waiting. Try it. The standard path needs 40 registers, and no pixel takes the heavy one.</p>
+
+<figure class="lab" data-lab="occupancy" data-title="Registers nobody uses">
+  <figcaption>Take the heavy path out of the shader, and put it back. Then make the wait shorter: the same four waves are enough. Real GPUs overlap more kinds of work, but follow the same rule.</figcaption>
+</figure>
 
 <div class="callout">
   <strong>Keep the heavy path small</strong>
@@ -388,13 +397,7 @@ if (material.normalTexture != NO_TEXTURE)
 
 <h2 id="specialization"><span class="n">6</span>Way 3: specialization constants</h2>
 
-<p>Vulkan offers a middle way. A <b>specialization constant</b> is a constant in the compiled shader (SPIR-V) whose value is given only when a pipeline is created. The driver then compiles the pipeline with that value, and removes the branches it decides. Metal has the same idea as <b>function constants</b>.</p>
-
-<pre><code class="lang-text">// Slang
-[SpecializationConstant] const bool hasNormalMap = false;
-
-// GLSL
-layout(constant_id = 0) const bool HAS_NORMAL_MAP = false;</code></pre>
+<p>Vulkan offers a middle way. A <b>specialization constant</b> is a constant in the compiled shader (SPIR-V) whose value is given only when a pipeline is created. The driver then compiles the pipeline with that value, and removes the branches it decides. Metal has the same idea as <b>function constants</b>, and WebGPU as <b>pipeline-overridable constants</b>.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 190" role="img" aria-label="One source compiles once to one SPIR-V binary with a specialization constant. Creating a pipeline with the constant true gives pipeline A, with false gives pipeline B. The driver compiles each to machine code.">
@@ -419,6 +422,12 @@ layout(constant_id = 0) const bool HAS_NORMAL_MAP = false;</code></pre>
   <figcaption>The front-end compile happens once. Each value still needs its own pipeline, and its own driver compile.</figcaption>
 </figure>
 
+<pre><code class="lang-text">// Slang
+[SpecializationConstant] const bool hasNormalMap = false;
+
+// GLSL
+layout(constant_id = 0) const bool HAS_NORMAL_MAP = false;</code></pre>
+
 <div class="table-wrap">
 <table>
   <tr><th></th><th>Compile-time variants</th><th>Uber shader</th><th>Specialization constants</th></tr>
@@ -427,7 +436,7 @@ layout(constant_id = 0) const bool HAS_NORMAL_MAP = false;</code></pre>
   <tr><td>Code speed</td><td>best</td><td>branch tests, worst-case registers</td><td>best</td></tr>
   <tr><td>Draw-list splits</td><td>one per combination</td><td>none</td><td>one per combination</td></tr>
   <tr><td>Can change per draw for free</td><td>no</td><td>yes: it is data</td><td>no</td></tr>
-  <tr><td>Available on</td><td>every API</td><td>every API</td><td>Vulkan (and Metal's function constants); not in Direct3D 12</td></tr>
+  <tr><td>Available on</td><td>every API</td><td>every API</td><td>Vulkan, Metal and WebGPU; not in Direct3D 12</td></tr>
 </table>
 </div>
 
@@ -568,9 +577,138 @@ default:         return shadeStandard(material, input);
 </table>
 </div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h2 id="example"><span class="n">10</span>Worked example: a feature that nobody uses</h2>
 
-<p>RASM draws every scene object with one uber shader, <code>shaders/passes/rasm.slang</code>: one <code>vertMain</code>, one <code>fragMain</code>. Materials are rows in the material table, and <code>fragMain</code> branches on them at run time. Variants, each a <var>#define</var>, exist for what changes the pipeline or the shader's outputs, and not for each material feature, with one exception, <a href="#plain">plain materials</a>: the alpha mode, which changes fixed state (blending, depth writes) and whether the shader may discard, so <code>fragMain</code> is compiled once per mode (<a href="transparency.html#in-rasm">transparency</a>); alpha-to-coverage for cut-outs on a multisampled target (<a href="msaa.html#in-rasm">MSAA</a>); a second output for motion vectors (<a href="taa.html#in-rasm">TAA</a>); <a href="clipping-planes.html">clipping planes</a> and <a href="decals.html">decals</a>, only in the views that have them; and the debug views (<a href="debug-views.html">debug views</a>).</p>
+<p>An uber shader needs 40 registers for its standard path. Someone adds a heavy feature behind an <var>if</var>. Its path needs 64. No material in this scene switches it on, so the <var>if</var> is uniform and never taken. What does it cost?</p>
+
+<p>The GPU is the one of section 5: 256 registers per lane, at most 10 waves. Each wave computes for 100 steps, then waits 400 for a texture. These are the start values of <a href="#occupancy-lab">the lab in section 5</a>.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Without the feature</th><th>With it, never taken</th></tr>
+  <tr><td>Registers reserved</td><td>40</td><td>max(40, 64) = 64</td></tr>
+  <tr><td>Waves that fit</td><td>⌊256 / 40⌋ = 6</td><td>⌊256 / 64⌋ = 4</td></tr>
+  <tr><td>Waves needed to fill the wait</td><td>(100 + 400) / 100 = 5</td><td>5</td></tr>
+  <tr><td>Part of the time the unit computes</td><td>6 ≥ 5, so 100 %</td><td>4 / 5 = 80 %</td></tr>
+  <tr><td>Time for 1,000 waves of 100 steps</td><td>100,000 steps</td><td>100,000 / 0.8 = <b>125,000 steps</b></td></tr>
+</table>
+</div>
+
+<p>The feature never runs, and every pixel pays 25 % more time for it. Two changes show where that comes from:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="Bars of the time for the same work. Without the feature 100,000 steps. With 64 registers 125,000. With 84 registers 166,667. With 64 registers and a wait of only 200 steps, 100,000 again.">
+    <text x="250" y="27" class="end small">without the feature</text>
+    <rect x="260" y="12" width="200" height="22" class="gpu"/>
+    <text x="470" y="28" class="mono">100,000</text>
+    <text x="250" y="65" class="end small">64 registers, 4 waves</text>
+    <rect x="260" y="50" width="200" height="22" class="gpu"/>
+    <rect x="460" y="50" width="50" height="22" class="bad"/>
+    <text x="520" y="66" class="mono">125,000</text>
+    <text x="250" y="103" class="end small">84 registers, 3 waves</text>
+    <rect x="260" y="88" width="200" height="22" class="gpu"/>
+    <rect x="460" y="88" width="133.3" height="22" class="bad"/>
+    <text x="603" y="104" class="mono">166,667</text>
+    <text x="250" y="141" class="end small">64 registers, a wait of only 200</text>
+    <rect x="260" y="126" width="200" height="22" class="gpu"/>
+    <text x="470" y="142" class="mono">100,000</text>
+    <text x="260" y="166" class="small">green: the unit computes · red: every wave waits</text>
+  </svg>
+  <figcaption>More registers leave fewer waves: with 84, three waves fill 3 / 5 of the time. But with a wait of 200 steps, three waves are enough, four fit, and the feature costs nothing.</figcaption>
+</figure>
+
+<p>So nobody can tell the cost of a branch from its code alone. It has to be measured, in a scene that does not use the feature.</p>
+
+<h2 id="pitfalls"><span class="n">11</span>What goes wrong</h2>
+
+<div class="vgrid">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Frame times as bars. One is five times longer than the others, in the frame in which a new enemy appears.">
+      <path d="M24,106V90H36V106M42,106V90H54V106M60,106V90H72V106M78,106V90H90V106M114,106V90H126V106M132,106V90H144V106M150,106V90H162V106M168,106V90H180V106M186,106V90H198V106" class="box"/>
+      <rect x="96" y="24" width="12" height="82" class="bad"/>
+      <line x1="16" y1="106" x2="224" y2="106" class="surface"/>
+      <text x="116" y="36" class="small t-bad">a new material</text>
+      <text x="120" y="124" class="mid small">frame time</text>
+    </svg>
+    <h4>A stutter when something new appears</h4>
+    <p>The first draw with a new combination needs its pipeline, and the driver compiles it in the middle of a frame.</p>
+    <p class="cost"><b>Fix:</b> make the pipelines at load, or draw with an uber shader until they are ready.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ball drawn in a plain error color, among two normal balls.">
+      <circle cx="56" cy="62" r="28" class="solid"/>
+      <circle cx="120" cy="62" r="28" class="bad"/>
+      <circle cx="184" cy="62" r="28" class="solid"/>
+      <line x1="20" y1="91" x2="220" y2="91" class="surface"/>
+      <text x="120" y="67" class="mid small">error</text>
+      <text x="120" y="114" class="mid small">its variant was never compiled</text>
+    </svg>
+    <h4>An object in an error color, or missing</h4>
+    <p>The build compiled only the combinations it knew. A new asset uses another one.</p>
+    <p class="cost"><b>Fix:</b> collect the combinations from the content itself, and keep one shader that can draw them all.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two bars of frame time for the same scene. The second, after a feature was added, is longer, though the picture is the same.">
+      <text x="20" y="38" class="small">before</text>
+      <rect x="70" y="24" width="96" height="20" class="gpu"/>
+      <text x="20" y="74" class="small">after</text>
+      <rect x="70" y="60" width="96" height="20" class="gpu"/>
+      <rect x="166" y="60" width="24" height="20" class="bad"/>
+      <text x="120" y="108" class="mid small">the same picture, a longer frame</text>
+    </svg>
+    <h4>Everything gets a little slower</h4>
+    <p>A new branch raised the registers of the whole shader, also where it is never taken.</p>
+    <p class="cost"><b>Fix:</b> measure scenes that do not use it. Move a heavy path to a variant.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Where two objects with different textures meet, small square blocks of pixels on the edge show the texture of the wrong object.">
+      <rect x="20" y="16" width="100" height="84" class="mem"/>
+      <rect x="120" y="16" width="100" height="84" class="cpu"/>
+      <rect x="120" y="28" width="14" height="14" class="mem"/>
+      <rect x="120" y="58" width="14" height="14" class="mem"/>
+      <rect x="106" y="42" width="14" height="14" class="cpu"/>
+      <rect x="106" y="78" width="14" height="14" class="cpu"/>
+      <text x="120" y="118" class="mid small">blocks of the wrong texture</text>
+    </svg>
+    <h4>Blocks of the wrong texture</h4>
+    <p>One wave held pixels of two materials, but the shader said that the texture index is uniform. The GPU used one lane's index for all.</p>
+    <p class="cost"><b>Fix:</b> mark the index as non-uniform, or make sure that a wave never mixes materials.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A surface with a sharp texture. Along the edge of an if, a line of blocks is blurred or noisy.">
+      <rect x="20" y="16" width="200" height="84" class="paper"/>
+      <path d="M20,37H220M20,58H220M20,79H220M45,16V100M70,16V100M95,16V100M145,16V100M170,16V100M195,16V100" class="grid"/>
+      <path d="M112,16H128V30H112ZM112,44H128V58H112ZM112,72H128V86H112Z" class="bad"/>
+      <text x="120" y="118" class="mid small">dots where the branch changes</text>
+    </svg>
+    <h4>Dots along the edge of a branch</h4>
+    <p>A texture is sampled inside an <var>if</var> that differs between neighbouring pixels. The GPU finds the mip level from those neighbours, and they did not run the sample.</p>
+    <p class="cost"><b>Fix:</b> sample before the <var>if</var>, or compute the derivatives before it and pass them.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">12</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A game has 200 materials. All of them have a base color texture and a normal map, are opaque and lit, and differ only in their textures and colors. Do compile-time variants explode here?</summary>
+  <p>No. What counts is how many combinations of features the materials use, not how many materials there are. All 200 use the same one, so one variant per pass is enough. Different textures and colors are data in both designs. The problem starts when artists may combine features freely.</p>
+</details>
+
+<details class="quiz">
+  <summary>Two versions of a shader run exactly the same instructions for every pixel of a scene. One takes a quarter more time. What would you look at first?</summary>
+  <p>The registers they reserve. The instructions that run are the same, so the extra time is waiting. The slower version may hold a path that nobody takes, and that needs more registers. Then fewer waves fit, and they cannot fill the time in which the others wait for memory. If the shader waits for nothing, the registers would not matter, and the reason is somewhere else.</p>
+</details>
+
+<details class="quiz">
+  <summary>A deferred renderer switches on the shading model per pixel. Half of the screen is skin and half is cloth. When is this cheap, and when is it as slow as it can be?</summary>
+  <p>It depends on how the pixels are spread, not on how many there are. With skin on the left and cloth on the right, nearly every wave holds one model and runs one side. Only the waves on the border run both. In a fine mix, such as a checkerboard, every wave holds both, so every wave runs both sides. Some renderers sort the screen into tiles by model first, to get back to the cheap case.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
+
+<p>RASM draws every scene object with one uber shader, <code>shaders/passes/rasm.slang</code>: one <code>vertMain</code>, one <code>fragMain</code>. Materials are rows in the material table, and <code>fragMain</code> branches on them at run time. Variants, each a <var>#define</var>, exist for what changes the pipeline or the shader's outputs, and for a whole view. There is one exception, <a href="#plain">plain materials</a>.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 330" role="img" aria-label="The push constant leads to SceneData, which leads to the draw's DrawInfo, its InstanceData row and its MaterialData row. fragMain reads the MaterialData row through a pointer. If materialId is UNLIT, it calls shadeUnlit. Otherwise it fills a PBRInfo and calls shadePBR, which checks each of the five textures at run time with hasTexture, picks a UV set per texture, loops over the lights and handles back faces.">
@@ -610,7 +748,7 @@ default:         return shadeStandard(material, input);
     <text x="490" y="162" class="mid small">base color factor × texture × vertex color; reads only the base color part of the row</text>
     <rect x="240" y="186" width="500" height="132" rx="20" class="shader"/>
     <text x="490" y="208" class="mid mono">shadePBR</text>
-    <text x="256" y="232" class="small">fragMain first copies the whole material into a PBRInfo (P9)</text>
+    <text x="256" y="232" class="small">fragMain first copies the whole material into a PBRInfo </text>
     <text x="256" y="252" class="small">5 runtime texture checks, hasTexture: base color, metallic-roughness,</text>
     <text x="256" y="268" class="small">emissive, occlusion, normal (a missing one is INVALID_TEXTURE_INDEX)</text>
     <text x="256" y="288" class="small">selectUV per texture, then one branch for the texture transforms</text>
@@ -621,7 +759,7 @@ default:         return shadeStandard(material, input);
 
 <h3 id="plain">The one exception: plain materials</h3>
 
-<p>Most materials of most scenes use little of the uber shader: PBR, one set of UVs, no texture transform. They still paid for the rest, because its code was in the shader (<a href="#registers">section 5</a>). So RASM compiles <code>rasm.slang</code> once more, with <code>RASM_PLAIN</code>, and leaves that code out. Cut-out materials get the same, in the image and in the shadow maps.</p>
+<p>Most materials of most scenes use little of the uber shader: PBR, one set of UVs, no texture transform. They would still pay for the rest, because its code is in the shader (<a href="#registers">section 5</a>). So <code>rasm.slang</code> is also compiled with <code>RASM_PLAIN</code>, which leaves that code out. Cut-out materials get the same, in the image and in the shadow maps.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 214" role="img" aria-label="Two runs of the draw list. In the first, every material is plain, so the whole run takes the plain shader. In the second, one of six materials has a texture transform, so the whole run takes the complete shader.">
@@ -640,29 +778,26 @@ default:         return shadeStandard(material, input);
     <text x="490" y="154" class="mid small">+ UNLIT, VECTOR, UV sets,</text>
     <text x="490" y="169" class="mid small">texture transforms</text>
     <text x="596" y="150" class="small">Sponza: 1.66 ms</text>
-    <text x="20" y="200" class="small">Each box is a draw. The choice is made for a whole run, so there are never more runs, counts or indirect calls than before.</text>
+    <text x="20" y="200" class="small">Each box is a draw. The choice is made for a whole run, so it adds no runs, counts or indirect calls.</text>
   </svg>
   <figcaption>The frame times are Sponza's, with four shadow maps, at 1920 x 1080 on an M4 Pro. The two shaders draw the same picture.</figcaption>
 </figure>
 
-<p>Could a branch do the same? It was measured in Sponza, with test copies of the shader that left out a little more (also the local lights and two of the textures). Without the code, the GPU ran 31 % fewer instructions per pixel and kept more pixels in flight: occupancy went from 30 to 41 %. With the same code behind <b>one</b> flag that is off, only a fifth of the gain was left: the branch skips the work, but the registers stay reserved.</p>
+<p>A branch cannot do the same. A test in Sponza left out a little more code, also the local lights and two of the textures. The GPU then ran 31 % fewer instructions per pixel, and the pixels in flight went from 30 to 41 % of the maximum. With the same code behind <b>one</b> flag that is off, only a fifth of the gain is left.</p>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Variants</td><td><var>#define</var>s, specialization constants</td><td>For the alpha mode: <code>fragMain</code> with no define, with <code>RASM_ALPHA_MASK</code> and with <code>RASM_ALPHA_BLEND</code> (and <code>RASM_WEIGHTED</code> or <code>RASM_ADDITIVE</code> for the <a href="weighted-oit.html">unsorted blend methods</a>), which <code>Renderer::createScenePipeline</code> puts before the source. Then for the target and the view, not the material: <code>RASM_ALPHA_TO_COVERAGE</code> with <code>RASM_ALPHA_MASK</code> on a multisampled target, <code>RASM_MOTION_VECTORS</code> on a target with a <code>MOTION_FORMAT</code> color (<code>getMotionDefine</code>), <code>RASM_EXPORT_VIEW</code> for an <a href="tiled-export.html">export</a>, <code>RASM_CLIP</code> for a camera with <a href="clipping-planes.html">clipping planes</a>, <code>RASM_OCCLUSION</code> for a view with <a href="ambient-occlusion.html">ambient occlusion</a> or <a href="environment-shadows.html">environment shadows</a>, <code>RASM_FOG</code> for a scene with <a href="fog.html">fog</a>, <code>RASM_SOFT_SHADOWS</code> for a view with <a href="soft-shadows.html">soft shadows</a> (with the two before it in the same shader), <code>RASM_DEBUG_VIEW</code> for a debug view, made the first time one is chosen, and <code>RASM_DECALS</code> for the opaque and MASK runs of a view whose scene has decals (<a href="decals.html">Decals</a>): a runtime branch over the decal loop made every pixel of a scene without decals slower, by its registers, as the texture transforms did. <code>RASM_PLAIN</code> is for the runs of <a href="#plain">plain materials</a>, in a view without decals or a debug view. Everything else is a runtime branch. No specialization constants.</td></tr>
-  <tr><td>Texture transforms</td><td>a branch, or a variant</td><td>A runtime branch on <code>MATERIAL_TEXTURE_TRANSFORM</code> in the row's <code>flags</code>, <b>one</b> for all five textures. A branch per texture made the opaque draws of <code>05_city</code> about 6% slower, though no material there has a transform: the transform code raised the register count of the whole shader.</td></tr>
-  <tr><td>Texture features</td><td>runtime branches</td><td>Runtime. Each of the 5 textures is used only when its index is not <code>INVALID_TEXTURE_INDEX</code> (<code>hasTexture</code>). <code>selectUV</code> picks the UV set per texture at run time too.</td></tr>
-  <tr><td>Shading models</td><td>a type switch</td><td>Six: <code>MaterialId</code> <code>PBR</code>, <code>UNLIT</code>, <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> and <code>GLYPHS</code>, stored in <code>MaterialData</code>. <code>POINTS</code> draws in a pipeline of its own (<a href="point-clouds.html">Point clouds</a>), and <code>GLYPHS</code> in <code>rasm.slang</code> compiled with <code>RASM_GLYPHS</code>, whose vertex stage places each glyph (<a href="instanced-glyphs.html">Instanced glyphs</a>). The vertex stage tests <code>TERRAIN</code> (it lifts the vertex by the tile's heights, <a href="terrain.html">Terrain from height maps</a>) and <code>VECTOR</code> (it spreads the vertex by the style's width, <a href="vector-rendering.html">Vector lines, polygons and points</a>), uniform per draw. <code>fragMain</code> tests <code>VECTOR</code> and <code>UNLIT</code>, each with one <var>if</var>, and shades <code>TERRAIN</code> and <code>GLYPHS</code> as <code>PBR</code>. <code>getGfxMaterialId</code> maps the public <code>MaterialType</code> to it; glTF's <samp>KHR_materials_unlit</samp> gives <code>UNLIT</code>. The PBR model itself is in <a href="pbr.html">PBR shading</a>.</td></tr>
-  <tr><td>Uniformity</td><td>uniform per draw</td><td>Yes on Vulkan and D3D12: <code>instanceCount</code> is 1, so each draw has one material. On WebGPU and Metal the instances of a <a href="metal.html#draw-slots">draw slot</a> can have different materials, but the same textures. The texture index is used without a non-uniform marker, which relies on this. Only the mesh-shader pipelines mark it (<code>RASM_MESH_PIXELS</code>), because one wave may shade the meshlets of several draws.</td></tr>
-  <tr><td>Double-sided, mirrored</td><td>often a variant</td><td>Not variants. The cull mode is dynamic state, so double-sided and mirrored draws only change the run (see <a href="face-culling.html#in-rasm">face culling</a>). The shader works out the mirroring sign from the world matrix's determinant, per vertex.</td></tr>
-  <tr><td>Pipelines</td><td>as few as possible</td><td>One graphics pipeline per alpha mode for the scene draws, a second opaque and a second cut-out one for runs of <a href="#plain">plain materials</a>, and one each for the weighted and the additive draws, each made only once a scene has such draws; the alpha mode is part of the run, so it costs a run, not a draw. A view's set of them (<code>ShadedPipelines</code>) depends on its target: one set per sample count, and one for a target with motion vectors, so views of each kind can share a frame. An export's view and a view with clipping planes have sets of their own. The debug views have sets of their own. Among the others are the depth-only pipelines of shadow maps, the sky, the tone map, the UI, the stats overlay, the compute pipelines of animation, culling, Hi-Z, the blend sort, the light clusters, the MSAA resolve, TAA and bloom, and any pipeline an application makes with <code>Renderer::createPipeline</code>.</td></tr>
-  <tr><td>Alpha modes</td><td>a pipeline per blend mode</td><td>Yes: the opaque variant never discards and keeps the early depth test; the mask variant discards (compiled as a demote to a helper, so the texture samples after it keep their derivatives, <code>B33</code>); the blend variant has premultiplied blending and no depth write.</td></tr>
-  <tr><td>Shared shading code</td><td>a function</td><td>The variants share <code>fragMain</code> itself, not a function that takes the varyings: such a function made Slang read every varying up front, about 5% slower on the opaque draws of <code>05_city</code>.</td></tr>
-  <tr><td>Registers</td><td>read data when needed</td><td>The unlit path reads its part of the row through a pointer. The PBR path copies the whole material into <code>PBRInfo</code> first (<code>P9</code>), and reads each light through <code>lightsPtr</code> when it shades it.</td></tr>
-  <tr><td>Compile cost</td><td>cache pipelines</td><td>Made the first time a scene is drawn (<code>Renderer::prepareSceneView</code>), from shaders the shader workers compiled at startup (<a href="shader-warmup.html">Shader warm-up</a>). Each variant is compiled once and then read from the <a href="shader-caching.html">shader cache</a> on later starts; the driver's compile goes through the pipeline cache. A failed compile is retried every frame, so a shader fixed on disk is picked up while the application runs.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Variants for the material</td><td>Only its alpha mode, as it changes fixed state and whether the shader may discard: no define, <code>RASM_ALPHA_MASK</code> or <code>RASM_ALPHA_BLEND</code>, with <code>RASM_WEIGHTED</code> or <code>RASM_ADDITIVE</code> for the <a href="weighted-oit.html">unsorted blend methods</a> (<a href="transparency.html#in-rasm">Transparency</a>). Then <code>RASM_PLAIN</code>, and <code>RASM_GLYPHS</code> for <a href="instanced-glyphs.html">glyphs</a>.</td></tr>
+  <tr><td>Variants for the target and the view</td><td><code>RASM_ALPHA_TO_COVERAGE</code> (<a href="msaa.html#in-rasm">MSAA</a>), <code>RASM_MOTION_VECTORS</code> (<a href="taa.html#in-rasm">TAA</a>), <code>RASM_EXPORT_VIEW</code> (<a href="tiled-export.html">export</a>), <code>RASM_CLIP</code> (<a href="clipping-planes.html">clipping planes</a>), <code>RASM_DECALS</code> (<a href="decals.html">decals</a>), <code>RASM_OCCLUSION</code> (<a href="ambient-occlusion.html">ambient occlusion</a> or <a href="environment-shadows.html">environment shadows</a>), <code>RASM_FOG</code> (<a href="fog.html">fog</a>), <code>RASM_SOFT_SHADOWS</code> (<a href="soft-shadows.html">soft shadows</a>) and <code>RASM_DEBUG_VIEW</code> (<a href="debug-views.html">debug views</a>). A view without one of them does not pay its registers. There are no specialization constants.</td></tr>
+  <tr><td>Textures</td><td>Runtime branches. Each of the 5 is used only when its index is not <code>INVALID_TEXTURE_INDEX</code> (<code>hasTexture</code>), and <code>selectUV</code> picks its UV set. The texture transforms have <b>one</b> branch for all five, on <code>MATERIAL_TEXTURE_TRANSFORM</code>: a branch per texture makes the opaque draws of <code>05_city</code> about 6 % slower, though no material there has a transform.</td></tr>
+  <tr><td>Shading models</td><td>Six values of <code>MaterialId</code>: <code>PBR</code>, <code>UNLIT</code>, <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> and <code>GLYPHS</code>. The vertex stage tests <code>TERRAIN</code> (<a href="terrain.html">Terrain</a>) and <code>VECTOR</code> (<a href="vector-rendering.html">Vector lines</a>). <code>fragMain</code> tests <code>VECTOR</code> and <code>UNLIT</code>, and shades <code>TERRAIN</code> and <code>GLYPHS</code> as <code>PBR</code>. <code>POINTS</code> has pipelines of its own (<a href="point-clouds.html">Point clouds</a>).</td></tr>
+  <tr><td>Uniformity</td><td>On Vulkan and D3D12 <code>instanceCount</code> is 1, so each draw has one material. On WebGPU and Metal the instances of a <a href="metal.html#draw-slots">draw slot</a> can have different materials, but the same textures. So the texture index has no non-uniform marker. Only the mesh-shader pipelines mark it (<code>RASM_MESH_PIXELS</code>), because one wave may shade meshlets of several draws.</td></tr>
+  <tr><td>Double-sided, mirrored</td><td>Not variants. The cull mode is dynamic state, so such draws only change the run (<a href="face-culling.html#in-rasm">face culling</a>).</td></tr>
+  <tr><td>Pipelines</td><td>For a view's scene draws: one per alpha mode, one more for plain opaque and one for plain cut-out runs, and one each for weighted and additive draws, made only when a scene has such draws. Each kind of target and view has its own set (<code>ShadedPipelines</code>).</td></tr>
+  <tr><td>Compile cost</td><td>The shaders are compiled at startup on worker threads (<a href="shader-warmup.html">Shader warm-up</a>) and read from the <a href="shader-caching.html">shader cache</a> on later starts. The pipelines are made the first time a scene is drawn.</td></tr>
 </table>
 </div>
 
@@ -706,17 +841,17 @@ default:         return shadeStandard(material, input);
 </div>
 
 <div class="callout">
-  <strong>Not done yet</strong>
-  <ul>
-    <li><code>P9</code>: the PBR path copies the material into registers up front.</li>
-  </ul>
+  <strong>An open point</strong>
+  <p>The PBR path copies the whole material into <code>PBRInfo</code> first, against the advice of section 5. What that costs is not measured on its own (<code>P9</code>).</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Tomas Akenine-Möller and others, <i>Real-Time Rendering</i>, 4th edition: the chapters on shading basics (shader variants) and on graphics hardware.</li>
-  <li>The Vulkan specification, "Specialization Constants".</li>
-  <li>AMD's GCN architecture documents: waves, vector registers and occupancy.</li>
+  <li>Matt Pettineo, <a href="https://therealmjp.github.io/posts/shader-permutations-part1/">The Shader Permutation Problem, part 1</a> and <a href="https://therealmjp.github.io/posts/shader-permutations-part2/">part 2</a> (2021): how engines got so many shaders, and every way out.</li>
+  <li>AMD GPUOpen, <a href="https://gpuopen.com/learn/occupancy-explained/">Occupancy explained</a>: waves, registers, and when more waves help. One heavy branch decides for the whole shader, also when it is never taken.</li>
+  <li>AMD GPUOpen, <a href="https://gpuopen.com/learn/optimizing-gpu-occupancy-resource-usage-large-thread-groups/">Optimizing GPU occupancy and resource usage with large thread groups</a>: the register file and the 10 waves of GCN.</li>
+  <li>The Vulkan specification: <a href="https://docs.vulkan.org/spec/latest/chapters/pipelines.html#pipelines-specialization-constants">Specialization constants</a>, and <a href="https://docs.vulkan.org/spec/latest/chapters/shaders.html">Shaders</a> on which invocations form a group.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/metal/using-function-specialization-to-build-pipeline-variants">Using function specialization to build pipeline variants</a>: the same idea in Metal.</li>
 </ul>
 
 </main>

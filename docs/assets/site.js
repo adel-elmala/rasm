@@ -95,7 +95,7 @@ const SECTIONS = [
         pages: [
             { path: "guides/gpu-driven.html",            title: "GPU-driven rendering and indirect draws", blurb: "The GPU builds its own draw list." },
             { path: "guides/vertex-pulling.html",        title: "Vertex pulling and mega-buffers",     blurb: "The shader reads vertices by index from one big buffer." },
-            { path: "guides/uber-shaders.html",          title: "Uber shaders and shader permutations", blurb: "One shader with branches against many variants." },
+            { path: "guides/uber-shaders.html",          title: "Uber shaders and shader permutations", blurb: "One shader with branches against many variants.", bar: true },
             { path: "guides/pbr.html",                   title: "PBR shading",                         blurb: "The light math behind metal and roughness.", bar: true },
             { path: "guides/transparency.html",          title: "Transparency and alpha modes",        blurb: "Cut-outs, see-through surfaces, blend order and see-through shadows.", bar: true },
             { path: "guides/cutout-mips.html",           title: "Cut-outs at a distance",              blurb: "Why leaves and fences vanish far away, and the factor per mip that keeps as much of them drawn as near the camera.", bar: true },
