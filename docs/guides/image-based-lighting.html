@@ -22,6 +22,7 @@
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
     <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
     <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
   </defs>
 </svg>
@@ -32,7 +33,12 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Image-based lighting</h1>
-<p class="lead">A lamp lights a surface from one point. Outdoors, light comes from <b>every direction</b>: the whole sky, the clouds, the ground, the buildings. <b>Image-based lighting</b> (IBL) takes a photo of all that light, an <b>environment map</b>, and lights the scene with it. Shiny surfaces reflect the photo, rough ones show a blur of it, and every surface gets the soft light of the sky. This page shows how to store the photo, how to filter it once so that a pixel needs only three texture reads, and the math that makes that possible (the <b>split sum</b>). The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A lamp lights a surface from one point. Outdoors, light comes from <b>every direction</b>: the whole sky, the clouds, the ground, the buildings. <b>Image-based lighting</b> (IBL) takes a photo of all that light, an <b>environment map</b>, and lights the scene with it. Shiny surfaces reflect the photo, rough ones show a blur of it, and every surface gets the soft light of the sky. This page shows how to store the photo and how to filter it once, so that a pixel needs only three texture reads. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Outdoors, light comes from everywhere at once. How can one pixel add up a whole sky, and still be cheap to draw?</p>
+  <p><b>Read first</b> <a href="pbr.html">PBR shading</a> (the BRDF, roughness and Fresnel) and <a href="mipmaps-sampling.html">Mipmaps</a>. <a href="color-spaces.html">Color spaces</a> explains why the photo is stored in linear HDR values.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -47,7 +53,7 @@
 
 <h2 id="problem"><span class="n">1</span>The problem: light from everywhere</h2>
 
-<p>A point light is one arrow. To light a point outdoors, you would add up the light from every direction above the surface, each weighted by the BRDF (see <a href="pbr.html">PBR shading</a>). That is an integral, not a sum of a few lights.</p>
+<p>A point light is one arrow. To light a point outdoors, you would add up the light from every direction above the surface, each weighted by the surface's BRDF: the function that says how much of the light from one direction goes to the eye.</p>
 
 <div class="split">
   <div class="bad">
@@ -80,21 +86,62 @@
   </div>
 </div>
 
-<p>The integral has two parts, one per term of the BRDF. The rest of the page computes both ahead of time.</p>
+<p>For one pixel, every direction counts. Multiply the light from each direction by how much the surface sends from there to the eye, and add up the products:</p>
+
+<div class="legend">
+  <span><i class="light"></i>light</span>
+  <span><i class="hot"></i>the surface: BRDF times cosine</span>
+  <span><i class="gpu"></i>the product; its area is the pixel's light</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 262" role="img" aria-label="Six small plots over the direction, from minus 90 to 90 degrees. Top row, diffuse: the sky's light with a sharp peak at the sun, times a wide cosine, gives a product in which the whole sky counts. Bottom row, specular: the same light times a narrow lobe around the mirror direction gives a product that is zero away from it.">
+    <path d="M40.0,97.5L41.1,97.4L42.1,97.3L43.2,97.3L44.2,97.2L45.3,97.1L46.3,97.0L47.4,96.9L48.4,96.8L49.5,96.7L50.6,96.6L51.6,96.6L52.7,96.5L53.7,96.4L54.8,96.3L55.8,96.2L56.9,96.1L57.9,96.1L59.0,96.0L60.1,95.9L61.1,95.8L62.2,95.7L63.2,95.6L64.3,95.6L65.3,95.5L66.4,95.4L67.4,95.3L68.5,95.2L69.6,95.2L70.6,95.1L71.7,95.0L72.7,94.9L73.8,94.9L74.8,94.8L75.9,94.7L76.9,94.7L78.0,94.6L79.1,94.5L80.1,94.4L81.2,94.4L82.2,94.3L83.3,94.2L84.3,94.2L85.4,94.1L86.4,94.0L87.5,94.0L88.6,93.9L89.6,93.9L90.7,93.8L91.7,93.7L92.8,93.7L93.8,93.6L94.9,93.6L95.9,93.5L97.0,93.5L98.1,93.4L99.1,93.4L100.2,93.3L101.2,93.3L102.3,93.2L103.3,93.2L104.4,93.1L105.4,93.1L106.5,93.1L107.6,93.0L108.6,93.0L109.7,93.0L110.7,92.9L111.8,92.9L112.8,92.9L113.9,92.8L114.9,92.8L116.0,92.8L117.1,92.7L118.1,92.7L119.2,92.7L120.2,92.7L121.3,92.7L122.3,92.6L123.4,92.6L124.4,92.6L125.5,92.6L126.6,92.6L127.6,92.6L128.7,92.5L129.7,92.5L130.8,92.5L131.8,92.5L132.9,92.5L133.9,92.5L135.0,92.5L136.1,92.5L137.1,92.5L138.2,92.5L139.2,92.5L140.3,92.5L141.3,92.5L142.4,92.6L143.4,92.6L144.5,92.6L145.6,92.6L146.6,92.6L147.7,92.6L148.7,92.7L149.8,92.7L150.8,92.7L151.9,92.7L152.9,92.7L154.0,92.8L155.1,92.8L156.1,92.8L157.2,92.9L158.2,92.9L159.3,92.9L160.3,93.0L161.4,93.0L162.4,93.0L163.5,92.8L164.6,92.1L165.6,90.1L166.7,85.7L167.7,77.7L168.8,65.7L169.8,51.9L170.9,40.5L171.9,36.0L173.0,40.6L174.1,52.1L175.1,66.0L176.2,78.1L177.2,86.2L178.3,90.7L179.3,92.8L180.4,93.6L181.4,93.8L182.5,94.0L183.6,94.0L184.6,94.1L185.7,94.2L186.7,94.2L187.8,94.3L188.8,94.4L189.9,94.4L190.9,94.5L192.0,94.6L193.1,94.7L194.1,94.7L195.2,94.8L196.2,94.9L197.3,94.9L198.3,95.0L199.4,95.1L200.4,95.2L201.5,95.2L202.6,95.3L203.6,95.4L204.7,95.5L205.7,95.6L206.8,95.6L207.8,95.7L208.9,95.8L209.9,95.9L211.0,96.0L212.1,96.1L213.1,96.1L214.2,96.2L215.2,96.3L216.3,96.4L217.3,96.5L218.4,96.6L219.4,96.6L220.5,96.7L221.6,96.8L222.6,96.9L223.7,97.0L224.7,97.1L225.8,97.2L226.8,97.3L227.9,97.3L228.9,97.4L230.0,97.5L230.0,110L40.0,110Z" class="light"/>
+    <line x1="40" y1="110" x2="230" y2="110" class="arrow"/>
+    <path d="M300.0,110.0L301.1,108.7L302.1,107.4L303.2,106.1L304.2,104.8L305.3,103.6L306.3,102.3L307.4,101.0L308.4,99.7L309.5,98.4L310.6,97.2L311.6,95.9L312.7,94.6L313.7,93.4L314.8,92.1L315.8,90.8L316.9,89.6L317.9,88.4L319.0,87.1L320.1,85.9L321.1,84.7L322.2,83.5L323.2,82.3L324.3,81.1L325.3,79.9L326.4,78.7L327.4,77.6L328.5,76.4L329.6,75.3L330.6,74.1L331.7,73.0L332.7,71.9L333.8,70.8L334.8,69.7L335.9,68.6L336.9,67.6L338.0,66.5L339.1,65.5L340.1,64.4L341.2,63.4L342.2,62.4L343.3,61.5L344.3,60.5L345.4,59.5L346.4,58.6L347.5,57.7L348.6,56.8L349.6,55.9L350.7,55.0L351.7,54.2L352.8,53.3L353.8,52.5L354.9,51.7L355.9,50.9L357.0,50.1L358.1,49.4L359.1,48.7L360.2,47.9L361.2,47.2L362.3,46.6L363.3,45.9L364.4,45.3L365.4,44.7L366.5,44.1L367.6,43.5L368.6,42.9L369.7,42.4L370.7,41.9L371.8,41.4L372.8,40.9L373.9,40.5L374.9,40.0L376.0,39.6L377.1,39.2L378.1,38.9L379.2,38.5L380.2,38.2L381.3,37.9L382.3,37.6L383.4,37.4L384.4,37.1L385.5,36.9L386.6,36.7L387.6,36.6L388.7,36.4L389.7,36.3L390.8,36.2L391.8,36.1L392.9,36.0L393.9,36.0L395.0,36.0L396.1,36.0L397.1,36.0L398.2,36.1L399.2,36.2L400.3,36.3L401.3,36.4L402.4,36.6L403.4,36.7L404.5,36.9L405.6,37.1L406.6,37.4L407.7,37.6L408.7,37.9L409.8,38.2L410.8,38.5L411.9,38.9L412.9,39.2L414.0,39.6L415.1,40.0L416.1,40.5L417.2,40.9L418.2,41.4L419.3,41.9L420.3,42.4L421.4,42.9L422.4,43.5L423.5,44.1L424.6,44.7L425.6,45.3L426.7,45.9L427.7,46.6L428.8,47.2L429.8,47.9L430.9,48.7L431.9,49.4L433.0,50.1L434.1,50.9L435.1,51.7L436.2,52.5L437.2,53.3L438.3,54.2L439.3,55.0L440.4,55.9L441.4,56.8L442.5,57.7L443.6,58.6L444.6,59.5L445.7,60.5L446.7,61.5L447.8,62.4L448.8,63.4L449.9,64.4L450.9,65.5L452.0,66.5L453.1,67.6L454.1,68.6L455.2,69.7L456.2,70.8L457.3,71.9L458.3,73.0L459.4,74.1L460.4,75.3L461.5,76.4L462.6,77.6L463.6,78.7L464.7,79.9L465.7,81.1L466.8,82.3L467.8,83.5L468.9,84.7L469.9,85.9L471.0,87.1L472.1,88.4L473.1,89.6L474.2,90.8L475.2,92.1L476.3,93.4L477.3,94.6L478.4,95.9L479.4,97.2L480.5,98.4L481.6,99.7L482.6,101.0L483.7,102.3L484.7,103.6L485.8,104.8L486.8,106.1L487.9,107.4L488.9,108.7L490.0,110.0L490.0,110L300.0,110Z" class="hot"/>
+    <line x1="300" y1="110" x2="490" y2="110" class="arrow"/>
+    <path d="M560.0,110.0L561.1,109.7L562.1,109.5L563.2,109.2L564.2,108.9L565.3,108.6L566.3,108.3L567.4,108.1L568.4,107.8L569.5,107.5L570.6,107.2L571.6,106.9L572.7,106.6L573.7,106.3L574.8,106.0L575.8,105.6L576.9,105.3L577.9,105.0L579.0,104.7L580.1,104.4L581.1,104.1L582.2,103.8L583.2,103.4L584.3,103.1L585.3,102.8L586.4,102.5L587.4,102.1L588.5,101.8L589.6,101.5L590.6,101.2L591.7,100.9L592.7,100.5L593.8,100.2L594.8,99.9L595.9,99.6L596.9,99.3L598.0,98.9L599.1,98.6L600.1,98.3L601.2,98.0L602.2,97.7L603.3,97.4L604.3,97.1L605.4,96.8L606.4,96.5L607.5,96.2L608.6,95.9L609.6,95.6L610.7,95.3L611.7,95.0L612.8,94.7L613.8,94.5L614.9,94.2L615.9,93.9L617.0,93.7L618.1,93.4L619.1,93.2L620.2,92.9L621.2,92.7L622.3,92.5L623.3,92.2L624.4,92.0L625.4,91.8L626.5,91.6L627.6,91.4L628.6,91.2L629.7,91.0L630.7,90.8L631.8,90.6L632.8,90.5L633.9,90.3L634.9,90.1L636.0,90.0L637.1,89.9L638.1,89.7L639.2,89.6L640.2,89.5L641.3,89.4L642.3,89.3L643.4,89.2L644.4,89.1L645.5,89.0L646.6,88.9L647.6,88.9L648.7,88.8L649.7,88.8L650.8,88.7L651.8,88.7L652.9,88.7L653.9,88.7L655.0,88.7L656.1,88.7L657.1,88.7L658.2,88.7L659.2,88.7L660.3,88.8L661.3,88.8L662.4,88.9L663.4,88.9L664.5,89.0L665.6,89.1L666.6,89.2L667.7,89.3L668.7,89.4L669.8,89.5L670.8,89.6L671.9,89.7L672.9,89.9L674.0,90.0L675.1,90.1L676.1,90.3L677.2,90.5L678.2,90.6L679.3,90.8L680.3,91.0L681.4,91.2L682.4,91.3L683.5,91.2L684.6,90.7L685.6,88.8L686.7,84.3L687.7,76.2L688.8,64.2L689.8,50.5L690.9,39.6L691.9,36.0L693.0,41.4L694.1,53.6L695.1,67.7L696.2,79.7L697.2,87.8L698.3,92.2L699.3,94.4L700.4,95.3L701.4,95.8L702.5,96.2L703.6,96.5L704.6,96.8L705.7,97.1L706.7,97.4L707.8,97.7L708.8,98.0L709.9,98.3L710.9,98.6L712.0,98.9L713.1,99.3L714.1,99.6L715.2,99.9L716.2,100.2L717.3,100.5L718.3,100.9L719.4,101.2L720.4,101.5L721.5,101.8L722.6,102.1L723.6,102.5L724.7,102.8L725.7,103.1L726.8,103.4L727.8,103.8L728.9,104.1L729.9,104.4L731.0,104.7L732.1,105.0L733.1,105.3L734.2,105.6L735.2,106.0L736.3,106.3L737.3,106.6L738.4,106.9L739.4,107.2L740.5,107.5L741.6,107.8L742.6,108.1L743.7,108.3L744.7,108.6L745.8,108.9L746.8,109.2L747.9,109.5L748.9,109.7L750.0,110.0L750.0,110L560.0,110Z" class="gpu"/>
+    <line x1="560" y1="110" x2="750" y2="110" class="arrow"/>
+    <text x="265" y="82" class="mid title">×</text>
+    <text x="525" y="82" class="mid title">=</text>
+    <path d="M40.0,213.5L41.1,213.4L42.1,213.3L43.2,213.3L44.2,213.2L45.3,213.1L46.3,213.0L47.4,212.9L48.4,212.8L49.5,212.7L50.6,212.6L51.6,212.6L52.7,212.5L53.7,212.4L54.8,212.3L55.8,212.2L56.9,212.1L57.9,212.1L59.0,212.0L60.1,211.9L61.1,211.8L62.2,211.7L63.2,211.6L64.3,211.6L65.3,211.5L66.4,211.4L67.4,211.3L68.5,211.2L69.6,211.2L70.6,211.1L71.7,211.0L72.7,210.9L73.8,210.9L74.8,210.8L75.9,210.7L76.9,210.7L78.0,210.6L79.1,210.5L80.1,210.4L81.2,210.4L82.2,210.3L83.3,210.2L84.3,210.2L85.4,210.1L86.4,210.0L87.5,210.0L88.6,209.9L89.6,209.9L90.7,209.8L91.7,209.7L92.8,209.7L93.8,209.6L94.9,209.6L95.9,209.5L97.0,209.5L98.1,209.4L99.1,209.4L100.2,209.3L101.2,209.3L102.3,209.2L103.3,209.2L104.4,209.1L105.4,209.1L106.5,209.1L107.6,209.0L108.6,209.0L109.7,209.0L110.7,208.9L111.8,208.9L112.8,208.9L113.9,208.8L114.9,208.8L116.0,208.8L117.1,208.7L118.1,208.7L119.2,208.7L120.2,208.7L121.3,208.7L122.3,208.6L123.4,208.6L124.4,208.6L125.5,208.6L126.6,208.6L127.6,208.6L128.7,208.5L129.7,208.5L130.8,208.5L131.8,208.5L132.9,208.5L133.9,208.5L135.0,208.5L136.1,208.5L137.1,208.5L138.2,208.5L139.2,208.5L140.3,208.5L141.3,208.5L142.4,208.6L143.4,208.6L144.5,208.6L145.6,208.6L146.6,208.6L147.7,208.6L148.7,208.7L149.8,208.7L150.8,208.7L151.9,208.7L152.9,208.7L154.0,208.8L155.1,208.8L156.1,208.8L157.2,208.9L158.2,208.9L159.3,208.9L160.3,209.0L161.4,209.0L162.4,209.0L163.5,208.8L164.6,208.1L165.6,206.1L166.7,201.7L167.7,193.7L168.8,181.7L169.8,167.9L170.9,156.5L171.9,152.0L173.0,156.6L174.1,168.1L175.1,182.0L176.2,194.1L177.2,202.2L178.3,206.7L179.3,208.8L180.4,209.6L181.4,209.8L182.5,210.0L183.6,210.0L184.6,210.1L185.7,210.2L186.7,210.2L187.8,210.3L188.8,210.4L189.9,210.4L190.9,210.5L192.0,210.6L193.1,210.7L194.1,210.7L195.2,210.8L196.2,210.9L197.3,210.9L198.3,211.0L199.4,211.1L200.4,211.2L201.5,211.2L202.6,211.3L203.6,211.4L204.7,211.5L205.7,211.6L206.8,211.6L207.8,211.7L208.9,211.8L209.9,211.9L211.0,212.0L212.1,212.1L213.1,212.1L214.2,212.2L215.2,212.3L216.3,212.4L217.3,212.5L218.4,212.6L219.4,212.6L220.5,212.7L221.6,212.8L222.6,212.9L223.7,213.0L224.7,213.1L225.8,213.2L226.8,213.3L227.9,213.3L228.9,213.4L230.0,213.5L230.0,226L40.0,226Z" class="light"/>
+    <line x1="40" y1="226" x2="230" y2="226" class="arrow"/>
+    <path d="M300.0,226.0L301.1,226.0L302.1,226.0L303.2,226.0L304.2,226.0L305.3,226.0L306.3,226.0L307.4,226.0L308.4,226.0L309.5,226.0L310.6,226.0L311.6,226.0L312.7,226.0L313.7,226.0L314.8,226.0L315.8,226.0L316.9,226.0L317.9,226.0L319.0,226.0L320.1,226.0L321.1,226.0L322.2,226.0L323.2,225.9L324.3,225.9L325.3,225.9L326.4,225.9L327.4,225.9L328.5,225.9L329.6,225.9L330.6,225.9L331.7,225.9L332.7,225.9L333.8,225.9L334.8,225.9L335.9,225.9L336.9,225.9L338.0,225.9L339.1,225.9L340.1,225.9L341.2,225.9L342.2,225.9L343.3,225.9L344.3,225.9L345.4,225.8L346.4,225.8L347.5,225.8L348.6,225.8L349.6,225.8L350.7,225.8L351.7,225.8L352.8,225.8L353.8,225.8L354.9,225.8L355.9,225.8L357.0,225.7L358.1,225.7L359.1,225.7L360.2,225.7L361.2,225.7L362.3,225.7L363.3,225.6L364.4,225.6L365.4,225.6L366.5,225.6L367.6,225.6L368.6,225.6L369.7,225.5L370.7,225.5L371.8,225.5L372.8,225.4L373.9,225.4L374.9,225.4L376.0,225.4L377.1,225.3L378.1,225.3L379.2,225.2L380.2,225.2L381.3,225.2L382.3,225.1L383.4,225.0L384.4,225.0L385.5,224.9L386.6,224.9L387.6,224.8L388.7,224.7L389.7,224.6L390.8,224.6L391.8,224.5L392.9,224.4L393.9,224.3L395.0,224.1L396.1,224.0L397.1,223.9L398.2,223.7L399.2,223.6L400.3,223.4L401.3,223.2L402.4,223.0L403.4,222.8L404.5,222.5L405.6,222.3L406.6,222.0L407.7,221.6L408.7,221.3L409.8,220.9L410.8,220.5L411.9,220.0L412.9,219.5L414.0,218.9L415.1,218.3L416.1,217.6L417.2,216.8L418.2,215.9L419.3,215.0L420.3,213.9L421.4,212.8L422.4,211.5L423.5,210.0L424.6,208.4L425.6,206.7L426.7,204.8L427.7,202.6L428.8,200.3L429.8,197.7L430.9,194.9L431.9,191.9L433.0,188.6L434.1,185.2L435.1,181.5L436.2,177.7L437.2,173.8L438.3,169.9L439.3,166.1L440.4,162.5L441.4,159.2L442.5,156.4L443.6,154.2L444.6,152.7L445.7,152.0L446.7,152.2L447.8,153.3L448.8,155.2L449.9,157.9L450.9,161.3L452.0,165.2L453.1,169.6L454.1,174.1L455.2,178.7L456.2,183.3L457.3,187.7L458.3,192.0L459.4,195.9L460.4,199.5L461.5,202.8L462.6,205.8L463.6,208.4L464.7,210.7L465.7,212.8L466.8,214.6L467.8,216.2L468.9,217.6L469.9,218.8L471.0,219.9L472.1,220.8L473.1,221.5L474.2,222.2L475.2,222.8L476.3,223.3L477.3,223.7L478.4,224.1L479.4,224.4L480.5,224.7L481.6,225.0L482.6,225.2L483.7,225.3L484.7,225.5L485.8,225.6L486.8,225.7L487.9,225.8L488.9,225.9L490.0,226.0L490.0,226L300.0,226Z" class="hot"/>
+    <line x1="300" y1="226" x2="490" y2="226" class="arrow"/>
+    <path d="M560.0,226.0L561.1,226.0L562.1,226.0L563.2,226.0L564.2,226.0L565.3,226.0L566.3,226.0L567.4,226.0L568.4,226.0L569.5,226.0L570.6,226.0L571.6,226.0L572.7,226.0L573.7,226.0L574.8,226.0L575.8,226.0L576.9,226.0L577.9,226.0L579.0,226.0L580.1,226.0L581.1,226.0L582.2,226.0L583.2,226.0L584.3,226.0L585.3,226.0L586.4,226.0L587.4,226.0L588.5,226.0L589.6,226.0L590.6,226.0L591.7,226.0L592.7,226.0L593.8,226.0L594.8,226.0L595.9,226.0L596.9,226.0L598.0,226.0L599.1,225.9L600.1,225.9L601.2,225.9L602.2,225.9L603.3,225.9L604.3,225.9L605.4,225.9L606.4,225.9L607.5,225.9L608.6,225.9L609.6,225.9L610.7,225.9L611.7,225.9L612.8,225.9L613.8,225.9L614.9,225.9L615.9,225.9L617.0,225.9L618.1,225.9L619.1,225.9L620.2,225.9L621.2,225.8L622.3,225.8L623.3,225.8L624.4,225.8L625.4,225.8L626.5,225.8L627.6,225.8L628.6,225.8L629.7,225.8L630.7,225.8L631.8,225.7L632.8,225.7L633.9,225.7L634.9,225.7L636.0,225.7L637.1,225.7L638.1,225.6L639.2,225.6L640.2,225.6L641.3,225.6L642.3,225.6L643.4,225.5L644.4,225.5L645.5,225.5L646.6,225.4L647.6,225.4L648.7,225.4L649.7,225.3L650.8,225.3L651.8,225.2L652.9,225.2L653.9,225.1L655.0,225.1L656.1,225.0L657.1,224.9L658.2,224.9L659.2,224.8L660.3,224.7L661.3,224.6L662.4,224.5L663.4,224.4L664.5,224.3L665.6,224.1L666.6,224.0L667.7,223.8L668.7,223.7L669.8,223.5L670.8,223.3L671.9,223.0L672.9,222.8L674.0,222.5L675.1,222.2L676.1,221.9L677.2,221.5L678.2,221.1L679.3,220.6L680.3,220.1L681.4,219.6L682.4,218.9L683.5,218.1L684.6,217.0L685.6,215.0L686.7,211.3L687.7,204.5L688.8,193.5L689.8,179.1L690.9,164.3L691.9,154.0L693.0,152.0L694.1,158.6L695.1,170.2L696.2,182.1L697.2,190.6L698.3,195.2L699.3,196.6L700.4,196.2L701.4,195.2L702.5,194.2L703.6,193.3L704.6,192.8L705.7,192.6L706.7,192.8L707.8,193.4L708.8,194.4L709.9,195.8L710.9,197.4L712.0,199.3L713.1,201.3L714.1,203.4L715.2,205.5L716.2,207.6L717.3,209.6L718.3,211.5L719.4,213.2L720.4,214.8L721.5,216.2L722.6,217.5L723.6,218.7L724.7,219.7L725.7,220.6L726.8,221.3L727.8,222.0L728.9,222.6L729.9,223.1L731.0,223.5L732.1,223.9L733.1,224.2L734.2,224.5L735.2,224.8L736.3,225.0L737.3,225.1L738.4,225.3L739.4,225.4L740.5,225.5L741.6,225.6L742.6,225.7L743.7,225.8L744.7,225.8L745.8,225.9L746.8,225.9L747.9,225.9L748.9,226.0L750.0,226.0L750.0,226L560.0,226Z" class="gpu"/>
+    <line x1="560" y1="226" x2="750" y2="226" class="arrow"/>
+    <text x="265" y="198" class="mid title">×</text>
+    <text x="525" y="198" class="mid title">=</text>
+    <text x="135" y="22" class="mid title">light from each direction</text>
+    <text x="395" y="22" class="mid title">sent to the eye</text>
+    <text x="655" y="22" class="mid title">added up</text>
+    <text x="395" y="128" class="mid small">diffuse: the cosine, very wide</text>
+    <text x="395" y="244" class="mid small">specular: around the mirror direction</text>
+    <text x="135" y="128" class="mid small">the peak is the sun</text>
+    <text x="40" y="244" class="small">−90°</text>
+    <text x="135" y="244" class="mid small">0° (n)</text>
+    <text x="230" y="244" class="end small">90°</text>
+  </svg>
+  <figcaption>A cut through the hemisphere, with the eye at −50°, so the mirror direction is 50°. Each plot has its own height. Diffuse light takes a bit of everything. Specular light takes only what is near the mirror direction.</figcaption>
+</figure>
+
+<p>Written as a formula, the sum over all directions is an integral:</p>
 
 <div class="formula">
   <p class="eq">L<sub>out</sub>(v) = ∫ L<sub>in</sub>(l) · f(l, v) · (n·l) dl</p>
   <dl>
-    <dt>L<sub>in</sub>(l)</dt><dd>the light arriving from direction l: what the environment map stores</dd>
+    <dt>L<sub>in</sub>(l)</dt><dd>the light that arrives from direction l: what the environment map stores</dd>
     <dt>f(l, v)</dt><dd>the BRDF: a diffuse (Lambert) term plus a specular (GGX) term</dd>
     <dt>n·l</dt><dd>the cosine: light at a grazing angle spreads over more surface</dd>
     <dt>∫ … dl</dt><dd>over every direction of the hemisphere above the surface</dd>
   </dl>
 </div>
 
+<p>A sum over thousands of directions for each pixel is far too slow. The rest of the page computes its two parts, diffuse and specular, ahead of time.</p>
+
 <h2 id="maps"><span class="n">2</span>Storing light by direction</h2>
 
-<p>An environment map answers one question: <i>how much light comes from direction d?</i> It is an HDR image, since the sun can be a thousand times brighter than the sky. Two shapes are common.</p>
+<p>An environment map answers one question: <i>how much light comes from direction d?</i> It is an HDR image, which means that its values can go far above 1: seen directly, the sun is more than 100,000 times brighter than the blue sky. Two shapes are common.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="Left, an equirectangular image twice as wide as it is high: across, the turn around the vertical axis from 0 to 360 degrees; down, from straight up to straight down. Right, a cube map: six square faces, plus X, minus X, plus Y, minus Y, plus Z, minus Z, laid out as a cross with minus Z in the middle, marked as the face a direction hits.">
@@ -142,7 +189,7 @@
   <figcaption>Turn the direction around (azimuth) at 0° elevation: it walks through the four side faces, a quarter of the image each. Then raise it above 45°: it moves to the top face, where the panorama's rows get very narrow.</figcaption>
 </figure>
 
-<p>The four side faces share the image's width, so a face <b>a quarter of the panorama's width</b> wide keeps all its detail at the horizon: 512² faces for a 2048 × 1024 panorama. Each face has a full chain of <a href="mipmaps-sampling.html">mipmaps</a>; the filters below need them.</p>
+<p>The four side faces share the image's width, so the usual face is <b>a quarter of the panorama's width</b>: 512² for a 2048 × 1024 panorama. That keeps nearly all detail. Seen from the middle of the cube, a texel at the center of a face covers 0.22° and one near its edge 0.11°, and the panorama's texels cover 0.18°. Each face has a full chain of <a href="mipmaps-sampling.html">mipmaps</a>; the filters below need them.</p>
 
 <h2 id="split"><span class="n">3</span>Diffuse and specular: what each needs</h2>
 
@@ -196,11 +243,40 @@
 
 <p>The Lambert BRDF is a constant, albedo / π. So the diffuse integral is the albedo times the map's light averaged over the hemisphere around n, with the cosine weight. Each texel of the <b>irradiance map</b> stores that average for its direction taken as the normal.</p>
 
+<div class="legend">
+  <span><i class="light"></i>the map: a sky of 0.5 and a small sun of 60</span>
+  <span><i class="gpu"></i>its average for each normal</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="A plot over the direction, all the way around. The map is flat at 0.5, with one narrow spike where the sun is, which leaves the plot at the top. The irradiance is a smooth hill over the same directions: 0.95 facing the sun, 0.5 on the far side.">
+    <line x1="60" y1="190" x2="590" y2="190" class="arrow" marker-end="url(#ah)"/>
+    <line x1="60" y1="190" x2="60" y2="30" class="arrow" marker-end="url(#ah)"/>
+    <path d="M60,150H580M60,110H580M60,70H580" class="grid"/>
+    <text x="52" y="194" class="end small">0</text>
+    <text x="52" y="154" class="end small">0.5</text>
+    <text x="52" y="114" class="end small">1</text>
+    <text x="52" y="74" class="end small">1.5</text>
+    <path d="M60,150H312.8V40H327.2V150H580" class="arrow light"/>
+    <path d="M60.0,150.0L67.2,150.0L74.4,150.0L81.7,150.0L88.9,150.0L96.1,150.0L103.3,150.0L110.6,150.0L117.8,150.0L125.0,150.0L132.2,150.0L139.4,150.0L146.7,150.0L153.9,150.0L161.1,150.0L168.3,150.0L175.6,150.0L182.8,150.0L190.0,149.3L197.2,146.8L204.4,143.7L211.7,140.6L218.9,137.6L226.1,134.7L233.3,131.9L240.6,129.3L247.8,126.8L255.0,124.4L262.2,122.3L269.4,120.4L276.7,118.7L283.9,117.2L291.1,116.0L298.3,115.1L305.6,114.4L312.8,114.0L320.0,113.8L327.2,114.0L334.4,114.4L341.7,115.1L348.9,116.0L356.1,117.2L363.3,118.7L370.6,120.4L377.8,122.3L385.0,124.4L392.2,126.8L399.4,129.3L406.7,131.9L413.9,134.7L421.1,137.6L428.3,140.6L435.6,143.7L442.8,146.8L450.0,149.3L457.2,150.0L464.4,150.0L471.7,150.0L478.9,150.0L486.1,150.0L493.3,150.0L500.6,150.0L507.8,150.0L515.0,150.0L522.2,150.0L529.4,150.0L536.7,150.0L543.9,150.0L551.1,150.0L558.3,150.0L565.6,150.0L572.8,150.0L580.0,150.0" class="arrow gpu thick"/>
+    <text x="320" y="30" class="mid small t-light">the sun: 60, far above this plot</text>
+    <text x="408" y="112" class="small t-gpu">facing the sun: 0.95</text>
+    <text x="60" y="210" class="small">−180°</text>
+    <text x="320" y="210" class="mid small">toward the sun</text>
+    <text x="580" y="210" class="end small">180°</text>
+    <text x="320" y="228" class="mid small">direction l for the map, normal n for the average</text>
+    <text x="604" y="146" class="small">away from it:</text>
+    <text x="604" y="162" class="small">only the sky, 0.5</text>
+  </svg>
+  <figcaption>The sun is 10° wide here. Averaged over half of all directions, even this spike becomes a soft hill. Nothing in the result changes fast.</figcaption>
+</figure>
+
 <div class="formula">
   <p class="eq">diffuse(n) = albedo · E(n) / π</p>
   <p class="eq">E(n) / π = mean of L<sub>in</sub>(l), l drawn with pdf (n·l) / π</p>
   <dl>
-    <dt>E(n)</dt><dd>the irradiance: all the light arriving at a surface facing n</dd>
+    <dt>E(n)</dt><dd>the <b>irradiance</b>: all the light that arrives at a surface facing n, weighted by n·l</dd>
+    <dt>pdf</dt><dd>probability density: how often a random sample falls in each direction</dd>
     <dt>pdf (n·l) / π</dt><dd>cosine-weighted sampling: more directions near the normal, where n·l is large</dd>
   </dl>
 </div>
@@ -209,12 +285,44 @@
 
 <div class="callout">
   <strong>Spherical harmonics, the other common answer</strong>
-  <p>Irradiance is so smooth that 9 numbers per color (spherical harmonics of order 2) describe it within about 3%. That suits many small light probes. With a strong sun the 9 numbers ring and can go negative; a small cube does not.</p>
+  <p>Irradiance is so smooth that 9 numbers per color (spherical harmonics of order 2) describe it with an average error under 3%, and 9% at the worst point. That suits many small light probes. With a strong sun the 9 numbers swing too far on the other side and can go negative there. A small cube does not.</p>
 </div>
 
 <h2 id="specular"><span class="n">5</span>Specular: one roughness per mip</h2>
 
-<p>The specular integral depends on the direction, the roughness, Fresnel and the view angle. The <b>split sum</b> approximation (Karis 2013) splits it into two factors that can each be stored:</p>
+<p>Specular light comes from a lobe around the mirror direction r. The rougher the surface, the wider the lobe. Blur the same sky and sun with that lobe:</p>
+
+<div class="legend">
+  <span><i class="light"></i>the map: the same sky and sun</span>
+  <span><i class="mem"></i>the prefiltered map, one curve per roughness</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="The same plot for the prefiltered map, up to a value of 5. At roughness 0.4 the sun is a narrow peak of 5.3, at 0.6 a wider hill of 1.8, and at 1 a very wide hill of 0.95.">
+    <line x1="60" y1="190" x2="590" y2="190" class="arrow" marker-end="url(#ah)"/>
+    <line x1="60" y1="190" x2="60" y2="14" class="arrow" marker-end="url(#ah)"/>
+    <path d="M60,158H580M60,126H580M60,94H580M60,62H580M60,30H580" class="grid"/>
+    <text x="52" y="194" class="end small">0</text>
+    <text x="52" y="162" class="end small">1</text>
+    <text x="52" y="130" class="end small">2</text>
+    <text x="52" y="98" class="end small">3</text>
+    <text x="52" y="66" class="end small">4</text>
+    <text x="52" y="34" class="end small">5</text>
+    <path d="M60.0,174.0L61.4,174.0L62.9,174.0L64.3,174.0L65.8,174.0L67.2,174.0L68.7,174.0L70.1,174.0L71.6,174.0L73.0,174.0L74.4,174.0L75.9,174.0L77.3,174.0L78.8,174.0L80.2,174.0L81.7,174.0L83.1,174.0L84.6,174.0L86.0,174.0L87.4,174.0L88.9,174.0L90.3,174.0L91.8,174.0L93.2,174.0L94.7,174.0L96.1,174.0L97.6,174.0L99.0,174.0L100.4,174.0L101.9,174.0L103.3,174.0L104.8,174.0L106.2,174.0L107.7,174.0L109.1,174.0L110.6,174.0L112.0,174.0L113.4,174.0L114.9,174.0L116.3,174.0L117.8,174.0L119.2,174.0L120.7,174.0L122.1,174.0L123.6,174.0L125.0,174.0L126.4,174.0L127.9,174.0L129.3,174.0L130.8,174.0L132.2,174.0L133.7,174.0L135.1,174.0L136.6,174.0L138.0,174.0L139.4,174.0L140.9,174.0L142.3,174.0L143.8,174.0L145.2,174.0L146.7,174.0L148.1,174.0L149.6,174.0L151.0,174.0L152.4,174.0L153.9,174.0L155.3,174.0L156.8,174.0L158.2,174.0L159.7,174.0L161.1,174.0L162.6,174.0L164.0,174.0L165.4,174.0L166.9,174.0L168.3,174.0L169.8,174.0L171.2,174.0L172.7,174.0L174.1,174.0L175.6,174.0L177.0,174.0L178.4,174.0L179.9,174.0L181.3,174.0L182.8,174.0L184.2,174.0L185.7,174.0L187.1,174.0L188.6,174.0L190.0,174.0L191.4,174.0L192.9,174.0L194.3,174.0L195.8,174.0L197.2,174.0L198.7,173.9L200.1,173.9L201.6,173.9L203.0,173.9L204.4,173.9L205.9,173.9L207.3,173.9L208.8,173.8L210.2,173.8L211.7,173.8L213.1,173.8L214.6,173.8L216.0,173.7L217.4,173.7L218.9,173.7L220.3,173.7L221.8,173.6L223.2,173.6L224.7,173.6L226.1,173.5L227.6,173.5L229.0,173.4L230.4,173.4L231.9,173.3L233.3,173.2L234.8,173.2L236.2,173.1L237.7,173.0L239.1,172.9L240.6,172.8L242.0,172.7L243.4,172.6L244.9,172.5L246.3,172.4L247.8,172.2L249.2,172.1L250.7,171.9L252.1,171.7L253.6,171.5L255.0,171.3L256.4,171.0L257.9,170.7L259.3,170.4L260.8,170.1L262.2,169.7L263.7,169.3L265.1,168.8L266.6,168.3L268.0,167.7L269.4,167.0L270.9,166.3L272.3,165.5L273.8,164.6L275.2,163.6L276.7,162.4L278.1,161.2L279.6,159.7L281.0,158.1L282.4,156.3L283.9,154.3L285.3,152.1L286.8,149.5L288.2,146.7L289.7,143.5L291.1,139.9L292.6,135.9L294.0,131.5L295.4,126.6L296.9,121.2L298.3,115.3L299.8,108.9L301.2,102.0L302.7,94.7L304.1,86.9L305.6,78.9L307.0,70.6L308.4,62.4L309.9,54.4L311.3,46.7L312.8,39.7L314.2,33.6L315.7,28.5L317.1,24.8L318.6,22.5L320.0,21.7L321.4,22.5L322.9,24.8L324.3,28.5L325.8,33.6L327.2,39.7L328.7,46.7L330.1,54.4L331.6,62.4L333.0,70.6L334.4,78.9L335.9,86.9L337.3,94.7L338.8,102.0L340.2,108.9L341.7,115.3L343.1,121.2L344.6,126.6L346.0,131.5L347.4,135.9L348.9,139.9L350.3,143.5L351.8,146.7L353.2,149.5L354.7,152.1L356.1,154.3L357.6,156.3L359.0,158.1L360.4,159.7L361.9,161.2L363.3,162.4L364.8,163.6L366.2,164.6L367.7,165.5L369.1,166.3L370.6,167.0L372.0,167.7L373.4,168.3L374.9,168.8L376.3,169.3L377.8,169.7L379.2,170.1L380.7,170.4L382.1,170.7L383.6,171.0L385.0,171.3L386.4,171.5L387.9,171.7L389.3,171.9L390.8,172.1L392.2,172.2L393.7,172.4L395.1,172.5L396.6,172.6L398.0,172.7L399.4,172.8L400.9,172.9L402.3,173.0L403.8,173.1L405.2,173.2L406.7,173.2L408.1,173.3L409.6,173.4L411.0,173.4L412.4,173.5L413.9,173.5L415.3,173.6L416.8,173.6L418.2,173.6L419.7,173.7L421.1,173.7L422.6,173.7L424.0,173.7L425.4,173.8L426.9,173.8L428.3,173.8L429.8,173.8L431.2,173.8L432.7,173.9L434.1,173.9L435.6,173.9L437.0,173.9L438.4,173.9L439.9,173.9L441.3,173.9L442.8,174.0L444.2,174.0L445.7,174.0L447.1,174.0L448.6,174.0L450.0,174.0L451.4,174.0L452.9,174.0L454.3,174.0L455.8,174.0L457.2,174.0L458.7,174.0L460.1,174.0L461.6,174.0L463.0,174.0L464.4,174.0L465.9,174.0L467.3,174.0L468.8,174.0L470.2,174.0L471.7,174.0L473.1,174.0L474.6,174.0L476.0,174.0L477.4,174.0L478.9,174.0L480.3,174.0L481.8,174.0L483.2,174.0L484.7,174.0L486.1,174.0L487.6,174.0L489.0,174.0L490.4,174.0L491.9,174.0L493.3,174.0L494.8,174.0L496.2,174.0L497.7,174.0L499.1,174.0L500.6,174.0L502.0,174.0L503.4,174.0L504.9,174.0L506.3,174.0L507.8,174.0L509.2,174.0L510.7,174.0L512.1,174.0L513.6,174.0L515.0,174.0L516.4,174.0L517.9,174.0L519.3,174.0L520.8,174.0L522.2,174.0L523.7,174.0L525.1,174.0L526.6,174.0L528.0,174.0L529.4,174.0L530.9,174.0L532.3,174.0L533.8,174.0L535.2,174.0L536.7,174.0L538.1,174.0L539.6,174.0L541.0,174.0L542.4,174.0L543.9,174.0L545.3,174.0L546.8,174.0L548.2,174.0L549.7,174.0L551.1,174.0L552.6,174.0L554.0,174.0L555.4,174.0L556.9,174.0L558.3,174.0L559.8,174.0L561.2,174.0L562.7,174.0L564.1,174.0L565.6,174.0L567.0,174.0L568.4,174.0L569.9,174.0L571.3,174.0L572.8,174.0L574.2,174.0L575.7,174.0L577.1,174.0L578.6,174.0L580.0,174.0" class="arrow mem"/>
+    <path d="M60.0,174.0L65.8,174.0L71.6,174.0L77.3,174.0L83.1,174.0L88.9,174.0L94.7,174.0L100.4,174.0L106.2,174.0L112.0,174.0L117.8,174.0L123.6,174.0L129.3,174.0L135.1,174.0L140.9,174.0L146.7,174.0L152.4,174.0L158.2,174.0L164.0,174.0L169.8,174.0L175.6,174.0L181.3,174.0L187.1,174.0L192.9,173.9L198.7,173.7L204.4,173.5L210.2,173.2L216.0,172.8L221.8,172.3L227.6,171.7L233.3,171.0L239.1,170.0L244.9,168.9L250.7,167.5L256.4,165.7L262.2,163.5L268.0,160.9L273.8,157.9L279.6,154.3L285.3,150.3L291.1,146.0L296.9,141.7L302.7,137.6L308.4,134.3L314.2,132.1L320.0,131.3L325.8,132.1L331.6,134.3L337.3,137.6L343.1,141.7L348.9,146.0L354.7,150.3L360.4,154.3L366.2,157.9L372.0,160.9L377.8,163.5L383.6,165.7L389.3,167.5L395.1,168.9L400.9,170.0L406.7,171.0L412.4,171.7L418.2,172.3L424.0,172.8L429.8,173.2L435.6,173.5L441.3,173.7L447.1,173.9L452.9,174.0L458.7,174.0L464.4,174.0L470.2,174.0L476.0,174.0L481.8,174.0L487.6,174.0L493.3,174.0L499.1,174.0L504.9,174.0L510.7,174.0L516.4,174.0L522.2,174.0L528.0,174.0L533.8,174.0L539.6,174.0L545.3,174.0L551.1,174.0L556.9,174.0L562.7,174.0L568.4,174.0L574.2,174.0L580.0,174.0" class="arrow mem thick"/>
+    <path d="M60.0,174.0L65.8,174.0L71.6,174.0L77.3,174.0L83.1,174.0L88.9,174.0L94.7,174.0L100.4,174.0L106.2,174.0L112.0,174.0L117.8,174.0L123.6,174.0L129.3,174.0L135.1,174.0L140.9,174.0L146.7,174.0L152.4,174.0L158.2,174.0L164.0,174.0L169.8,174.0L175.6,174.0L181.3,174.0L187.1,173.9L192.9,173.4L198.7,172.5L204.4,171.5L210.2,170.5L216.0,169.5L221.8,168.6L227.6,167.7L233.3,166.8L239.1,165.9L244.9,165.1L250.7,164.3L256.4,163.6L262.2,162.9L268.0,162.3L273.8,161.7L279.6,161.2L285.3,160.8L291.1,160.4L296.9,160.1L302.7,159.9L308.4,159.7L314.2,159.6L320.0,159.5L325.8,159.6L331.6,159.7L337.3,159.9L343.1,160.1L348.9,160.4L354.7,160.8L360.4,161.2L366.2,161.7L372.0,162.3L377.8,162.9L383.6,163.6L389.3,164.3L395.1,165.1L400.9,165.9L406.7,166.8L412.4,167.7L418.2,168.6L424.0,169.5L429.8,170.5L435.6,171.5L441.3,172.5L447.1,173.4L452.9,173.9L458.7,174.0L464.4,174.0L470.2,174.0L476.0,174.0L481.8,174.0L487.6,174.0L493.3,174.0L499.1,174.0L504.9,174.0L510.7,174.0L516.4,174.0L522.2,174.0L528.0,174.0L533.8,174.0L539.6,174.0L545.3,174.0L551.1,174.0L556.9,174.0L562.7,174.0L568.4,174.0L574.2,174.0L580.0,174.0" class="arrow mem"/>
+    <text x="344" y="52" class="small t-mem">roughness 0.4: a peak of 5.3</text>
+    <text x="368" y="128" class="small t-mem">0.6: 1.8</text>
+    <text x="440" y="158" class="small t-mem halo">1: 0.95</text>
+    <text x="60" y="210" class="small">−180°</text>
+    <text x="320" y="210" class="mid small">toward the sun</text>
+    <text x="580" y="210" class="end small">180°</text>
+    <text x="320" y="228" class="mid small">mirror direction r</text>
+  </svg>
+  <figcaption>Each roughness spreads the sun's light over a wider angle, so its peak is lower. At 0.2 the peak would be 33. At 0 it is the map itself.</figcaption>
+</figure>
+
+<p>So the blurred light can be stored: one map per roughness. What is left, Fresnel and the view angle, goes into a small table. This is the <b>split sum</b> approximation (Karis 2013): two factors, each stored on its own.</p>
 
 <div class="formula">
   <p class="eq">specular ≈ prefiltered(r, roughness) · (f0 · A + B)</p>
@@ -222,17 +330,17 @@
   <dl>
     <dt>prefiltered</dt><dd>the map blurred by the GGX lobe of this roughness, assuming n = v = r: a cube per roughness</dd>
     <dt>A, B</dt><dd>the BRDF's own integral, with the light set to 1: a scale and a bias of f0, in a 2D table (<a href="#brdf">section 7</a>)</dd>
-    <dt>r</dt><dd>the mirror direction, reflect(−v, n)</dd>
+    <dt>r</dt><dd>the mirror direction: where a mirror would look, 2 (n·v) n − v</dd>
   </dl>
 </div>
 
 <p>A rougher surface has a wider lobe, so its blurred map has less detail and needs fewer texels. That fits a mip chain: <b>mip m holds roughness m / (mips − 1)</b>. A shader picks the mip from its roughness, and trilinear filtering blends between two.</p>
 
 <figure class="lab" data-lab="ggx-lobe" data-title="Roughness, lobe and mip">
-  <figcaption>Raise the roughness from 0: the lobe of reflected light widens and the mip moves down the chain. Then set 16 samples and a low roughness, and watch which source mip a sample reads.</figcaption>
+  <figcaption>Raise the roughness from 0: the lobe of reflected light widens and the mip moves down the chain. The last number belongs to <a href="#sampling">section 6</a>: take fewer samples, and each one reads a blurrier mip of the source.</figcaption>
 </figure>
 
-<p>Assuming n = v loses the stretched shape of the reflection at grazing angles, where real highlights get long. It is the price of a 3D table instead of a 5D one. Mip 0 is roughness 0, a mirror: it is a plain copy of the map.</p>
+<p>Assuming n = v loses the stretched shape of the reflection at grazing angles, where real highlights get long. That is the larger of the two errors. It is the price of a 3D table (a direction and a roughness) instead of a 5D one. Mip 0 is roughness 0, a mirror: it is a plain copy of the map.</p>
 
 <h2 id="sampling"><span class="n">6</span>Filtering by sampling</h2>
 
@@ -285,6 +393,12 @@
 
 <p>The second factor of the split sum is the specular BRDF integrated against a white environment. Fresnel (Schlick) is linear in f0, so the integral splits into a part times f0 and a part added to it. Both depend only on n·v and roughness: one 2D table, the same for every environment.</p>
 
+<figure class="lab" data-lab="brdf-lut" data-title="The split-sum table">
+  <figcaption>Drag the handle to the left edge at the top (grazing, smooth): the bias grows, and even plastic reflects most of the light. Then go to the bottom (rough): scale plus bias falls far below 1.</figcaption>
+</figure>
+
+<p>Each cell of the table is a sum over sampled half vectors:</p>
+
 <div class="formula">
   <p class="eq">A = mean of (1 − F<sub>c</sub>) · G      B = mean of F<sub>c</sub> · G</p>
   <p class="eq">G = V · 4 (n·l)(v·h) / (n·h)      F<sub>c</sub> = (1 − v·h)<sup>5</sup></p>
@@ -295,13 +409,20 @@
   </dl>
 </div>
 
-<figure class="lab" data-lab="brdf-lut" data-title="The split-sum table">
-  <figcaption>Drag the handle to the left edge at the top (grazing, smooth): the bias grows and even plastic reflects most of the light. Then go to the bottom (rough): scale plus bias falls below 1.</figcaption>
+
+<p>The table holds nothing about the light, so it is computed once and never again. 128² is plenty, and it needs two channels.</p>
+
+<h2 id="together"><span class="n">8</span>Three reads, one pixel</h2>
+
+<p>Now the three pictures come together. The sphere below stands under a small sky with one sun. For the marked point, each ring shows where the shader reads.</p>
+
+<p id="sphere-lab">The irradiance map is read at the normal n, the prefiltered map at the mirror direction r, and the table at (n·v, roughness).</p>
+
+<figure class="lab" data-lab="ibl-sphere" data-title="A sphere lit by a sky">
+  <figcaption>Set the roughness to 0: the sphere mirrors the sky, the horizon and the sun. Raise it, and the prefiltered map blurs while the irradiance map stays the same. Then choose gold: it only mirrors.</figcaption>
 </figure>
 
-<p>The table is computed once (per engine, not per environment), 128² is plenty, and it needs two channels.</p>
-
-<h2 id="sky"><span class="n">8</span>The sky behind the scene</h2>
+<h2 id="sky"><span class="n">9</span>The sky behind the scene</h2>
 
 <p>Where nothing is drawn, the environment itself should show. One triangle covers the screen at the <b>far plane</b>, and the depth test keeps it only where the depth is still the clear value. Each pixel turns its screen position into a view ray and reads the cube there, at mip 0.</p>
 
@@ -314,35 +435,155 @@
 
 <p>Drawing the sky last costs only the pixels it shows. Drawing it first and the scene over it costs the whole screen.</p>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="example"><span class="n">10</span>Worked example: the marked point by hand</h2>
 
-<dl class="pitfalls">
-  <div><dt>White sparkles on rough reflections</dt><dd>Fireflies from a small bright light: each sample read mip 0. Read the mip from the sample's pdf (<a href="#sampling">section 6</a>), or take far more samples.</dd></div>
-  <div><dt>The sun turns into infinity or black</dt><dd>A 16-bit float stores at most 65504. Clamp the photo's brightest texels when converting it, or one bad texel spreads over the whole blurred map.</dd></div>
-  <div><dt>Ground color in the sky straight up</dt><dd>The sampler repeats in v as well as in u, so bilinear filtering at the top row blends in the bottom row. Repeat only in u (the seam), or keep v half a texel inside the image.</dd></div>
-  <div><dt>Visible seams on the cube's edges</dt><dd>Faces sampled as six 2D textures. Sample the cube as a cube, so the GPU filters across faces.</dd></div>
-  <div><dt>Blocky or shimmering sky near the top and bottom</dt><dd>The panorama's rows near the poles are squeezed into few cube texels. Take several reads per cube texel, then build the mips by averaging.</dd></div>
-  <div><dt>Rough metal looks too bright or too dark compared to direct light</dt><dd>Roughness mapped to mips differently in the filter and in the shader, or the table read with α (roughness²) instead of roughness. Use the same rule in both places.</dd></div>
-  <div><dt>Objects glow in a dark corner</dt><dd>The environment light reaches every point, as no shadow map stops it. <a href="ambient-occlusion.html">Ambient occlusion</a>, <a href="environment-shadows.html">environment shadows</a> or probes are what block it.</dd></div>
-  <div><dt>The sky is mirrored left to right</dt><dd>atan2 arguments swapped, or the panorama read from inside out. Looking along −z, turning right must move right in the image.</dd></div>
-</dl>
+<p>These are the start values of <a href="#sphere-lab">the lab in section 8</a>. The surface is gray plastic: diffuse color 0.5, f0 0.04, roughness 0.5. The marked point has n·v = 0.5, so the eye sees it at 60° from its normal. The three reads give:</p>
 
-<h2 id="example"><span class="n">10</span>Worked example</h2>
-
-<p>A 2048 × 1024 panorama of a sunset, in 16-bit floats:</p>
-
-<div class="stats">
-  <div><b>512²</b><span>cube face</span><small>2048 / 4, a power of two</small></div>
-  <div><b>10</b><span>mips of the cube</span><small>512 down to 1</small></div>
-  <div><b>16 MiB</b><span>the cube with its mips</span><small>512² × 6 × 8 B × 4/3</small></div>
-  <div><b>256² × 6</b><span>prefiltered mips, roughness 0 … 1</span><small>about 4 MiB</small></div>
-  <div><b>32²</b><span>irradiance cube</span><small>48 KiB</small></div>
-  <div><b>0.056</b><span>reflectance of plastic at n·v 0.5, roughness 0.5</span><small>0.04 · 0.835 + 0.023</small></div>
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Rule</th><th>Red</th><th>Green</th><th>Blue</th></tr>
+  <tr><td>1. Irradiance, at n</td><td>read</td><td>0.731</td><td>0.764</td><td>0.901</td></tr>
+  <tr><td>2. Prefiltered, at r</td><td>read, mip 0.5 · 5 = 2.5</td><td>1.355</td><td>1.347</td><td>1.404</td></tr>
+  <tr><td>3. Table, at (0.5, 0.5)</td><td>read: A = 0.833, B = 0.022</td><td colspan="3">0.04 · 0.833 + 0.022 = 0.0556</td></tr>
+  <tr><td>Diffuse</td><td>read 1 · 0.5</td><td>0.365</td><td>0.382</td><td>0.450</td></tr>
+  <tr><td>Specular</td><td>read 2 · 0.0556</td><td>0.075</td><td>0.075</td><td>0.078</td></tr>
+  <tr><td><b>To the eye</b></td><td>diffuse + specular</td><td><b>0.441</b></td><td><b>0.457</b></td><td><b>0.529</b></td></tr>
+</table>
 </div>
 
-<p>At n·v = 0.1 and roughness 0.2, the same plastic reflects 0.04 · 0.456 + 0.470 = <b>0.489</b>: almost half the light, at a grazing angle. At roughness 1 and n·v = 0.5 it reflects 0.021: rough surfaces lose energy in this model.</p>
+<p>A mirror at this point would see (0.50, 0.60, 0.88), blue sky. The prefiltered read is brighter and less blue: the sun is 21° from r, and the lobe of roughness 0.5 reaches it.</p>
 
-<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+<p>Now change one value: the material is <b>gold</b>, with f0 = (1.00, 0.71, 0.29) and no diffuse light. The three reads stay the same. Only the table's result changes, for each channel on its own:</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>diffuse</span>
+  <span><i class="hot"></i>specular</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="Bars for red, green and blue. Gray plastic: 0.44, 0.46 and 0.53, mostly diffuse. Gold: 1.16, 0.83 and 0.37, all specular.">
+    <text x="60" y="22" class="title">gray plastic</text>
+    <text x="400" y="22" class="title">gold</text>
+    <text x="48" y="53" class="end">R</text>
+    <rect x="60" y="36" width="91.3" height="24" class="gpu"/>
+    <rect x="151.3" y="36" width="18.8" height="24" class="hot"/>
+    <text x="180.2" y="53" class="mono">0.44</text>
+    <text x="388" y="53" class="end">R</text>
+    <rect x="400" y="36" width="289.9" height="24" class="hot"/>
+    <text x="699.9" y="53" class="mono">1.16</text>
+    <text x="48" y="87" class="end">G</text>
+    <rect x="60" y="70" width="95.5" height="24" class="gpu"/>
+    <rect x="155.5" y="70" width="18.8" height="24" class="hot"/>
+    <text x="184.2" y="87" class="mono">0.46</text>
+    <text x="388" y="87" class="end">G</text>
+    <rect x="400" y="70" width="206.7" height="24" class="hot"/>
+    <text x="616.7" y="87" class="mono">0.83</text>
+    <text x="48" y="121" class="end">B</text>
+    <rect x="60" y="104" width="112.6" height="24" class="gpu"/>
+    <rect x="172.6" y="104" width="19.6" height="24" class="hot"/>
+    <text x="202.2" y="121" class="mono">0.53</text>
+    <text x="388" y="121" class="end">B</text>
+    <rect x="400" y="104" width="92.7" height="24" class="hot"/>
+    <text x="502.7" y="121" class="mono">0.37</text>
+  </svg>
+  <figcaption>Gold, red: 1.355 · (1.00 · 0.833 + 0.022) = 1.16. Blue: 1.404 · (0.29 · 0.833 + 0.022) = 0.37. The light is nearly white, and the metal gives it its color.</figcaption>
+</figure>
+
+<h2 id="pitfalls"><span class="n">11</span>What goes wrong</h2>
+
+<div class="vgrid">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A rough ball with small bright dots scattered over it.">
+      <circle cx="120" cy="62" r="50" class="solid"/>
+      <circle cx="98" cy="40" r="3" class="light"/><circle cx="112" cy="58" r="3" class="light"/><circle cx="134" cy="36" r="3" class="light"/><circle cx="146" cy="62" r="3" class="light"/><circle cx="124" cy="82" r="3" class="light"/><circle cx="92" cy="74" r="3" class="light"/><circle cx="118" cy="26" r="3" class="light"/>
+    </svg>
+    <h4>White sparkles on rough things</h4>
+    <p>Each sample of the filter read the sharpest mip. Some hit the sun, most missed it.</p>
+    <p class="cost"><b>Fix:</b> choose the mip from the sample's pdf (<a href="#sampling">section 6</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Left, a grid of texels with one marked infinity. Right, after the blur, every texel of the grid is marked as broken.">
+      <path d="M20,26H92V98H20ZM44,26V98M68,26V98M20,50H92M20,74H92" class="grid"/>
+      <rect x="44" y="50" width="24" height="24" class="bad"/>
+      <text x="56" y="67" class="mid">∞</text>
+      <line x1="102" y1="62" x2="136" y2="62" class="arrow" marker-end="url(#ah)"/>
+      <rect x="146" y="26" width="72" height="72" class="bad"/>
+      <path d="M170,26V98M194,26V98M146,50H218M146,74H218" class="grid"/>
+      <text x="56" y="118" class="mid small">the photo</text>
+      <text x="182" y="118" class="mid small">a blurred mip</text>
+    </svg>
+    <h4>Everything turns white or black</h4>
+    <p>A 16-bit float holds at most 65504. The sun's texel became infinity, and every average that touches it is infinity too.</p>
+    <p class="cost"><b>Fix:</b> clamp the photo to 65504 when it is converted.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The sky as a dome. At its very top there is a small spot with the color of the ground.">
+      <path d="M30,104 A90,84 0 0 1 210,104" class="cpu"/>
+      <line x1="16" y1="104" x2="224" y2="104" class="surface"/>
+      <ellipse cx="120" cy="25" rx="12" ry="5" class="mem"/>
+      <text x="120" y="58" class="mid small">ground color, straight up</text>
+    </svg>
+    <h4>A spot straight up in the sky</h4>
+    <p>The sampler repeats in v as it does in u, so the image's top row is blended with its bottom row.</p>
+    <p class="cost"><b>Fix:</b> repeat only in u, or keep v half a texel inside the image.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ball whose soft reflection is cut by sharp lines, where the faces of the cube meet.">
+      <circle cx="120" cy="62" r="50" class="solid"/>
+      <path d="M98,17 Q108,62 98,107M142,17 Q132,62 142,107M75,40 Q120,50 165,40" class="arrow bad"/>
+      <text x="184" y="44" class="small t-bad">seams</text>
+    </svg>
+    <h4>Lines in a soft reflection</h4>
+    <p>Each face was filtered or read as a 2D image, so blending stops at its edge. Small mips show it most.</p>
+    <p class="cost"><b>Fix:</b> read the map as a cube. The GPU then blends across edges.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ball with a wide, soft highlight from a lamp, and a sharp horizon line in the reflection of its surroundings.">
+      <circle cx="120" cy="62" r="50" class="solid"/>
+      <circle cx="104" cy="44" r="22" class="light o-50"/>
+      <path d="M70,66 Q120,82 170,66" class="arrow bad thick"/>
+      <text x="62" y="30" class="end small">lamp: soft</text>
+      <text x="178" y="72" class="small t-bad">sky: sharp</text>
+    </svg>
+    <h4>Lamp and sky disagree</h4>
+    <p>The lamp's highlight says "rough", the sky's reflection says "smooth". The filter and the shader map roughness to mips in different ways, or one uses α = roughness² for it.</p>
+    <p class="cost"><b>Fix:</b> one rule in both places: mip = roughness · (mips − 1).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A room with a roof and walls. A ball inside is lit brightly from above, through the roof.">
+      <path d="M50,106 V34 H190 V106" class="surface"/>
+      <line x1="50" y1="106" x2="190" y2="106" class="surface"/>
+      <circle cx="120" cy="86" r="18" class="light"/>
+      <line x1="100" y1="12" x2="110" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="140" y1="12" x2="130" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="124" class="mid small">a closed room</text>
+    </svg>
+    <h4>Things glow in dark rooms</h4>
+    <p>The map says what comes from far away. It does not know that a roof is in between.</p>
+    <p class="cost"><b>Fix:</b> <a href="ambient-occlusion.html">ambient occlusion</a> near things, <a href="environment-shadows.html">environment shadows</a> for roofs and walls.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">12</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>You want to turn the whole sky by 90° around the vertical axis. Which of the three pictures must be computed again?</summary>
+  <p>None. Turning the sky by 90° is the same as turning every lookup by −90°. So the shader turns n before it reads the irradiance map and r before it reads the prefiltered map. The table depends on n·v and the roughness only, and there is no light in it, so it does not change for any sky.</p>
+</details>
+
+<details class="quiz">
+  <summary>Someone saves the HDR photo as a normal 8-bit image, in which nothing is brighter than 1. A chrome ball still looks right. What looks wrong, and why?</summary>
+  <p>Everything that is not a mirror. On screen, the sun in the chrome ball is white in both cases, as the display cannot show more. But in an average, the sun's real value counts: a tiny disk thousands of times brighter than the sky can bring half of all the light. Cut it to 1, and that light is gone. Matte and rough surfaces get darker, bluer, and lose their bright side.</p>
+</details>
+
+<details class="quiz">
+  <summary>The prefiltered map for roughness 1 and the irradiance map look exactly the same. Is that a mistake in the filter?</summary>
+  <p>No. At roughness 1, α is 1, and the GGX distribution D has the same value, 1 / π, for every half vector. So the samples go in all directions alike, and only their weight n·l is left. An average weighted by n·l is the irradiance divided by π. A renderer could save the irradiance map and read the last mip instead. But that mip is very small, and the irradiance map can have the size it needs.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
 
 <p>An application loads an environment and gives it to a scene. The engine bakes it on the GPU in one frame, before that frame's passes, then every scene view that uses it reads three textures per pixel and draws the sky in its last draw pass.</p>
 
@@ -403,41 +644,36 @@ engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sunset, 
     <text x="20" y="300" class="small">All textures R16G16B16A16_SFLOAT. The cubes and the LUT are written by compute as storage images, then sampled.</text>
     <text x="20" y="318" class="small t-faint">The image is destroyed once the frame that baked it is done.</text>
   </svg>
-  <figcaption>The bake is about 1 ms on an RTX 3060 for this panorama, plus 0.14 ms for the LUT, once (the table below). A scene uses the environment from the frame that bakes it; until then it has the constant ambient.</figcaption>
+  <figcaption>LUT is short for lookup table: the BRDF table of section 7. A scene uses the environment from the frame that bakes it; until then it has the constant ambient.</figcaption>
 </figure>
 
-<h3>What the bake costs</h3>
+<h3>What it costs</h3>
 
-<p>GPU time of each step for <samp>venice_sunset_2k.hdr</samp> (a 512 cube), Release, RTX 3060:</p>
+<p>For a 2048 × 1024 panorama, such as <samp>venice_sunset_2k.hdr</samp>, in 16-bit floats (8 bytes per texel):</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Step</th><th>GPU time</th></tr>
-  <tr><td>Cube from the image</td><td>0.12 ms</td></tr>
-  <tr><td>Cube mips</td><td>0.07 ms</td></tr>
-  <tr><td>Specular mips 0 to 5</td><td>0.02, 0.44, 0.13, 0.07, 0.06, 0.05 ms</td></tr>
-  <tr><td>Irradiance</td><td>0.06 ms</td></tr>
-  <tr><td><b>Whole bake</b></td><td><b>about 1.0 ms</b>, in one frame</td></tr>
-  <tr><td>BRDF table</td><td>0.14 ms, once per renderer</td></tr>
-</table>
+<div class="stats">
+  <div><b>16 MiB</b><span>the cube with its 10 mips</span><small>512² · 6 · 8 B · 4/3</small></div>
+  <div><b>4 MiB</b><span>the specular cube, 6 mips</span><small>256² · 6 · 8 B · 4/3</small></div>
+  <div><b>48 KiB</b><span>the irradiance cube</span><small>32² · 6 · 8 B</small></div>
+  <div><b>1 ms</b><span>GPU time of the bake</span><small>once, RTX 3060, Release</small></div>
 </div>
 
-<p>So the bake runs in one frame and is not spread over several. A weak integrated GPU takes longer, once, when the environment loads. A long first frame you measure is more likely new video memory being cleared (<a href="gpu-memory.html#cleared">GPU memory</a>, P35) than the bake.</p>
+<p>Of that millisecond, 0.44 ms goes to specular mip 1, the largest one that takes samples. The BRDF table takes another 0.14 ms, once per renderer.</p>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Input</td><td>an equirectangular panorama or a cube</td><td>A Radiance <samp>.hdr</samp> panorama (<code>AssetLoader::loadEnvironment</code>), or no image at all: a sky computed from the sun's direction (<code>Renderer::createSky</code>, guide <a href="sky-atmosphere.html">A sky from physics</a>). The panorama is decoded with <code>stbi_loadf</code>, clamped to 65504 and packed to half floats on a worker (<code>decodeHdrEnvironment</code>). With <code>cookedRoot</code> the path loads rasm-cook's <samp>.ktx2</samp> of it instead: those half floats with zstd, read in less than half the time, the same pixels (<a href="asset-cooking.html#environments-in-rasm">Asset cooking</a>). The cubes are baked at load either way.</td></tr>
-  <tr><td>Cube size</td><td>a quarter of the width</td><td><code>getEnvironmentCubeSize</code>: a quarter of the width as a power of two, 64 to 1024 (<code>ENVIRONMENT_MIN_CUBE_SIZE</code>, <code>ENVIRONMENT_MAX_CUBE_SIZE</code>). 4 reads of the image per texel, v kept half a texel inside it (the sampler repeats, for u), then a 2x2 box per mip.</td></tr>
-  <tr><td>Irradiance</td><td>a small cube or 9 SH numbers</td><td>A cube of <code>IRRADIANCE_CUBE_SIZE</code> (32), 512 cosine samples per texel, filtered importance sampling.</td></tr>
-  <tr><td>Specular</td><td>one roughness per mip</td><td><code>SPECULAR_CUBE_SIZE</code> (256) with <code>SPECULAR_MIPS</code> (6): mip m is roughness m / 5, 256 GGX samples per texel, mip 0 a copy. The shader reads <code>roughness × 5</code>, with perceptual roughness.</td></tr>
-  <tr><td>BRDF table</td><td>2 channels, per engine</td><td><code>BRDF_LUT_SIZE</code> (128), 512 samples, in an RGBA16F texture (x and y used), baked in the engine's first frame.</td></tr>
-  <tr><td>Rotation, intensity</td><td>—</td><td><code>SceneEnvironment::rotation</code> turns every lookup around +Y in the shader, and <code>SceneEnvironment::orientation</code> (a quaternion) then places the environment in any frame, such as a globe's local east, up and south (<code>toEnvironment</code> in <code>shaders/lib/environment.slang</code>, <a href="large-world-precision.html">large worlds</a>), so turning needs no new bake; <code>intensity</code> scales the light and the sky.</td></tr>
-  <tr><td>Sky</td><td>—</td><td><code>Renderer::drawSky</code> draws the environment cube (mip 0) where depth is still 0, at the end of the frame's last opaque draw pass. In a target with motion (<a href="taa.html">TAA</a>) the ray takes out the jitter, and the sky writes the motion of the camera's turn only, since it is infinitely far. A <a href="debug-views.html">debug view</a> draws no sky.</td></tr>
-  <tr><td>Occlusion</td><td>AO, sky visibility, probes</td><td>The smaller of the material's occlusion texture and the view's <a href="ambient-occlusion.html">ambient occlusion</a> (off by default). With ambient occlusion or environment shadows on, the reflection gets its own share (<a href="specular-occlusion.html">specular occlusion</a>); without them, the texture darkens diffuse and specular alike. <a href="environment-shadows.html">Environment shadows</a> (off by default) find what hides the sky from farther away. A reflection still shows the sky and never the room, as there are no local reflection probes (<code>D23</code>).</td></tr>
-  <tr><td>Lifetime</td><td>—</td><td>Until <code>destroyEnvironment</code>: its scenes then have none, and its textures and slots go once the GPU is done with them.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Input</td><td>A Radiance <samp>.hdr</samp> panorama (<code>AssetLoader::loadEnvironment</code>), clamped to 65504 and packed to half floats on a worker, or rasm-cook's <samp>.ktx2</samp> of it (<a href="asset-cooking.html#environments-in-rasm">Asset cooking</a>). Or no image: a sky computed from the sun's direction (<code>Renderer::createSky</code>, <a href="sky-atmosphere.html">A sky from physics</a>).</td></tr>
+  <tr><td>Cube size</td><td><code>getEnvironmentCubeSize</code>: a quarter of the width as a power of two, 64 to 1024. 4 reads of the image per texel, with v kept half a texel inside it, then a 2 × 2 average per mip.</td></tr>
+  <tr><td>Irradiance</td><td>A cube of <code>IRRADIANCE_CUBE_SIZE</code> (32), 512 cosine samples per texel, each from the mip of its size.</td></tr>
+  <tr><td>Specular</td><td><code>SPECULAR_CUBE_SIZE</code> (256) with <code>SPECULAR_MIPS</code> (6): mip m holds roughness m / 5, with 256 GGX samples per texel. Mip 0 is a copy.</td></tr>
+  <tr><td>BRDF table</td><td><code>BRDF_LUT_SIZE</code> (128), 512 samples, baked in the first frame.</td></tr>
+  <tr><td>Turning the sky</td><td><code>SceneEnvironment::rotation</code> turns every lookup around +Y in the shader, and <code>SceneEnvironment::orientation</code> then places the environment in any frame, such as a globe's local east, up and south (<a href="large-world-precision.html">large worlds</a>). No new bake is needed. <code>intensity</code> scales the light and the sky.</td></tr>
+  <tr><td>Sky</td><td><code>Renderer::drawSky</code> draws the cube's mip 0 where depth is still 0, at the end of the last opaque draw pass. In a target with motion (<a href="taa.html">TAA</a>) the ray takes out the jitter, and the sky writes the motion of the camera's turn only, since it is infinitely far.</td></tr>
+  <tr><td>What hides the sky</td><td>The material's occlusion texture, and the view's <a href="ambient-occlusion.html">ambient occlusion</a> and <a href="environment-shadows.html">environment shadows</a> (both off by default). With one of these two on, the reflection gets its own share (<a href="specular-occlusion.html">specular occlusion</a>). There are no local reflection probes, so a metal in a room mirrors the sky and not the room (<code>D23</code>).</td></tr>
+  <tr><td>Lifetime</td><td>Until <code>destroyEnvironment</code>. Its scenes then have none, and its textures go once the GPU is done with them.</td></tr>
 </table>
 </div>
 
@@ -469,11 +705,11 @@ engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sunset, 
 
 <h3>Further reading</h3>
 <ul>
-  <li>Brian Karis, "Real Shading in Unreal Engine 4" (SIGGRAPH 2013 course): the split sum, the prefiltered mips and the BRDF table.</li>
-  <li>Mark Colbert, Jaroslav Křivánek, "GPU-Based Importance Sampling" (GPU Gems 3, chapter 20, 2007): filtered importance sampling.</li>
-  <li>Romain Guy, Mathias Agopian, "Physically Based Rendering in Filament" (2018): IBL, the DFG table, spherical harmonics.</li>
-  <li>Ravi Ramamoorthi, Pat Hanrahan, "An Efficient Representation for Irradiance Environment Maps" (SIGGRAPH 2001): irradiance in 9 numbers.</li>
-  <li>Sébastien Lagarde, Charles de Rousiers, "Moving Frostbite to Physically Based Rendering" (SIGGRAPH 2014 course): specular occlusion, light probes.</li>
+  <li>Brian Karis, <a href="https://blog.selfshadow.com/publications/s2013-shading-course/karis/s2013_pbs_epic_notes_v2.pdf">Real Shading in Unreal Engine 4</a> (SIGGRAPH 2013 course): the split sum, the prefiltered mips and the BRDF table.</li>
+  <li>Mark Colbert, Jaroslav Křivánek, <a href="https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-20-gpu-based-importance-sampling">GPU-Based Importance Sampling</a> (GPU Gems 3, chapter 20, 2007): filtered importance sampling, and why one mip is added.</li>
+  <li>Ravi Ramamoorthi, Pat Hanrahan, <a href="https://graphics.stanford.edu/papers/envmap/">An Efficient Representation for Irradiance Environment Maps</a> (SIGGRAPH 2001): irradiance in 9 numbers, and its error.</li>
+  <li>Romain Guy, Mathias Agopian, <a href="https://google.github.io/filament/Filament.md.html">Physically Based Rendering in Filament</a>: image-based lights, the DFG table, and the measured light of the sun and the sky.</li>
+  <li>Sébastien Lagarde, Charles de Rousiers, <a href="https://seblagarde.wordpress.com/wp-content/uploads/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf">Moving Frostbite to Physically Based Rendering</a> (SIGGRAPH 2014 course): distant light probes and local ones.</li>
 </ul>
 
 </main>
