@@ -489,15 +489,34 @@ namespace rasm
                                                           { return index < limit; });
         }
 
+        // Whether a sub-mesh with sharedWith draws an earlier one that has its geometry and no pose, and has no geometry, joints
+        // or weights itself.
+        bool sharesGeometry(size_t index, const GLTFRaw &raw)
+        {
+            const SubGLTFRaw &sub = raw.subGltfRaws[index];
+            if (sub.sharedWith < 0 || static_cast<size_t>(sub.sharedWith) >= index)
+                return false;
+            const SubGLTFRaw &owner = raw.subGltfRaws[sub.sharedWith];
+            if (owner.sharedWith != -1 || owner.jointCount > 0 || owner.objRaw.morphTargetCount > 0)
+                return false;
+            const ObjRaw &obj = sub.objRaw;
+            return obj.vertices.empty() && obj.indices.empty() && obj.lods.empty() && obj.meshlets.empty() && obj.lodMeshletCounts.empty() && obj.meshletData.empty() && obj.colors.empty() &&
+                   obj.skin.empty() && obj.morphs.empty() && obj.morphTargetCount == 0 && sub.jointCount == 0 && sub.jointSpheres.empty() && sub.firstWeight == -1;
+        }
+
         // Every index a shader, the pool or the animation reads, so a bad file fails here instead of reading past a range.
         const char *checkSubMesh(size_t index, const GLTFRaw &raw, const CookedModel &model)
         {
             const SubGLTFRaw &sub = raw.subGltfRaws[index];
-            const bool shares = sub.sharedWith != -1;
-            if (shares && (sub.sharedWith < 0 || static_cast<size_t>(sub.sharedWith) >= index || raw.subGltfRaws[sub.sharedWith].sharedWith != -1 || !sub.objRaw.vertices.empty() ||
-                           sub.jointCount > 0 || raw.subGltfRaws[sub.sharedWith].jointCount > 0 || raw.subGltfRaws[sub.sharedWith].objRaw.morphTargetCount > 0))
-                return "a shared sub-mesh";
-            const ObjRaw &obj = shares ? raw.subGltfRaws[sub.sharedWith].objRaw : sub.objRaw;
+            const ObjRaw &obj = sub.objRaw;
+            if (sub.materialIndex < -1 || sub.materialIndex >= static_cast<int32_t>(model.materials.size()))
+                return "a sub-mesh's material";
+            const AnimationRaw &animation = raw.animation;
+            if (sub.animatedNode < -1 || sub.animatedNode >= static_cast<int32_t>(animation.nodes.size()))
+                return "a sub-mesh's node";
+            // A shared sub-mesh has nothing of its own, and the one it draws was checked before it.
+            if (sub.sharedWith != -1)
+                return sharesGeometry(index, raw) ? nullptr : "a shared sub-mesh";
             const size_t vertexCount = obj.vertices.size();
             if (vertexCount == 0 || obj.indices.empty() || !indicesBelow(obj.indices, vertexCount))
                 return "a sub-mesh's indices";
@@ -509,8 +528,6 @@ namespace rasm
             if ((!obj.colors.empty() && obj.colors.size() != vertexCount) || (!obj.skin.empty() && obj.skin.size() != vertexCount) ||
                 obj.morphs.size() != vertexCount * obj.morphTargetCount)
                 return "a sub-mesh's streams";
-            if (sub.materialIndex < -1 || sub.materialIndex >= static_cast<int32_t>(model.materials.size()))
-                return "a sub-mesh's material";
 
             if (!obj.lodMeshletCounts.empty() || !obj.meshlets.empty())
             {
@@ -550,9 +567,6 @@ namespace rasm
                     return "the meshlet counts";
             }
 
-            const AnimationRaw &animation = raw.animation;
-            if (sub.animatedNode < -1 || sub.animatedNode >= static_cast<int32_t>(animation.nodes.size()))
-                return "a sub-mesh's node";
             if (static_cast<uint64_t>(sub.firstJoint) + sub.jointCount > animation.joints.size() || (sub.jointCount == 0 && !obj.skin.empty()) ||
                 sub.jointSpheres.size() != sub.jointCount)
                 return "a sub-mesh's joints";

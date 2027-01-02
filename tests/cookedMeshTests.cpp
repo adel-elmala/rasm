@@ -311,6 +311,18 @@ TEST_CASE("a cooked mesh whose indices point past its vertices is refused")
         source.subGltfRaws[2].sharedWith = with;
         CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
     }
+    // And it has nothing of its own, which the load would read.
+    source = {};
+    sourceModel = {};
+    makeModel(source, sourceModel);
+    SubGLTFRaw &shared = source.subGltfRaws[2];
+    shared.objRaw.lodMeshletCounts = {0xFFFFFFFF};
+    CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+    shared.objRaw.lodMeshletCounts.clear();
+    shared.objRaw.morphTargetCount = 0x80000000;
+    CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+    shared.objRaw.morphTargetCount = 0;
+    CHECK(readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
 }
 
 TEST_CASE("a section of a newer minor version is skipped")
