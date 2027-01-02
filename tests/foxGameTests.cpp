@@ -4,6 +4,7 @@
 #include "game.h"
 #include "level.h"
 #include "shades.h"
+#include "synth.h"
 
 #include "glm/glm.hpp"
 
@@ -380,4 +381,22 @@ TEST_CASE("fox game: a pillar is out of a shade's reach")
     CHECK(game.shades[0].state == ShadeState::CHASE);
     CHECK(game.caughtCount == 0);
     CHECK(game.fox.position.y == 1.0f);
+}
+
+TEST_CASE("fox game: its sounds fit, end in silence or repeat without a click")
+{
+    for (uint32_t i = 0; i < SOUND_COUNT; ++i)
+    {
+        CAPTURE(i);
+        const std::vector<float> sound = makeSound(static_cast<SoundId>(i));
+        REQUIRE(sound.size() > SAMPLE_RATE / 20);
+        float highest = 0.0f;
+        for (float sample : sound)
+            highest = std::max(highest, std::abs(sample));
+        CHECK(highest == doctest::Approx(0.9f));
+        if (isLoop(static_cast<SoundId>(i)))
+            CHECK(std::abs(sound.front() - sound.back()) <= 0.05f);
+        else
+            CHECK(sound.back() == 0.0f);
+    }
 }

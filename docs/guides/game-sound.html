@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound in a 3D Game · RASM</title>
+<meta name="description" content="How a game sounds: samples and mixing, the thread that must never be late, how loud and how far left a sound is, where the player's ears are, walls, loops without a click, and events against states. With three labs, one you can hear, pitfalls and a worked example. Then how examples/42_fox_game computes its sounds and plays them with miniaudio.">
+<meta name="rasm-sources" content="examples/42_fox_game/synth.cpp examples/42_fox_game/synth.h examples/42_fox_game/gameSounds.cpp examples/42_fox_game/gameSounds.h examples/42_fox_game/miniaudioImpl.cpp examples/42_fox_game/main.cpp examples/CMakeLists.txt tests/foxGameTests.cpp vcpkg.json CMakeLists.txt">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/game-sound.js"></script>
+</head>
+<body data-root="../" data-page="guides/game-sound.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Sound in a 3D game</h1>
+<p class="lead">Close your eyes, and you still know that something breathes behind the wall on your right, and that it has just seen you. Two loudspeakers told you so. This page shows how: with samples that are added up, a thread that is never late, and a little geometry for each ear.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a game turn what happens in its world into two rows of numbers for two loudspeakers?</p>
+  <p><b>Read first</b> Nothing. <a href="character-movement.html#camera">The ray through boxes</a> helps with the walls in section 5.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>A sound is a <b>row of numbers</b>, 48,000 for each second. To play two sounds at once, add them.</li>
+    <li>A <b>thread of its own</b> does the adding. If it is late once, you hear a gap.</li>
+    <li>Twice as far is <b>half as loud</b>. The angle decides how much each ear gets.</li>
+    <li>The ears are at the <b>character</b> and look where the <b>camera</b> looks.</li>
+    <li>What happens starts a sound <b>once</b>. What goes on is a <b>loop</b> whose volume follows the game.</li>
+  </ul>
+</div>
+
+<h2 id="samples"><span class="n">1</span>A sound is a row of numbers</h2>
+
+<p>A loudspeaker is a plate that moves forward and back. A sound says where the plate is, 48,000 times a second. Each of these numbers is a <b>sample</b>, between −1 and 1. This is one step of a paw on the ground:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="At the left the whole sound of a step: loud at once, then it dies away within 0.12 seconds. At the right a tiny piece of it, where single samples can be seen as dots.">
+    <path d="M24,75H380" class="grid"/><path d="M30.0,54.8V93.3M31.1,26.0V72.2M32.3,25.1V63.3M33.5,32.6V60.6M34.6,22.8V58.4M35.8,24.9V59.5M36.9,43.7V88.2M38.0,60.4V79.3M39.2,69.2V93.7M40.4,81.2V115.6M41.5,85.0V116.8M42.6,86.4V111.5M43.8,83.3V110.3M44.9,86.3V107.6M46.1,79.2V99.9M47.2,70.5V99.9M48.4,62.6V97.0M49.5,51.8V83.0M50.7,47.1V66.4M51.9,39.6V54.0M53.0,41.8V64.5M54.1,36.8V70.6M55.3,50.1V67.9M56.4,48.3V73.8M57.6,49.3V69.1M58.8,63.3V87.5M59.9,67.1V89.8M61.0,76.7V96.7M62.2,81.6V101.4M63.3,84.9V105.2M64.5,84.8V100.4M65.6,92.8V104.9M66.8,86.8V101.0M68.0,77.3V97.1M69.1,76.2V92.9M70.2,68.3V90.1M71.4,66.2V75.1M72.5,58.8V77.8M73.7,55.1V69.3M74.8,54.9V63.9M76.0,53.1V64.1M77.1,51.9V61.8M78.3,53.6V68.6M79.5,54.5V63.5M80.6,58.2V69.8M81.8,61.8V77.9M82.9,68.9V77.3M84.0,70.3V85.5M85.2,77.2V88.7M86.3,77.7V88.2M87.5,86.0V94.1M88.6,82.5V92.5M89.8,86.5V95.3M90.9,86.1V94.1M92.1,82.2V90.6M93.2,77.9V88.8M94.4,80.1V88.8M95.5,75.5V85.3M96.7,73.3V80.9M97.8,65.9V75.7M99.0,66.4V76.5M100.1,60.6V71.5M101.3,62.3V68.2M102.4,60.8V66.6M103.6,60.0V67.2M104.8,60.0V66.2M105.9,61.0V68.8M107.0,62.2V69.4M108.2,63.4V69.9M109.3,66.1V74.0M110.5,69.3V76.6M111.6,71.6V78.7M112.8,76.0V80.7M113.9,76.3V83.5M115.1,78.4V84.2M116.2,80.0V85.8M117.4,81.9V85.5M118.5,80.9V87.2M119.7,80.4V87.3M120.8,82.1V86.9M122.0,81.6V86.0M123.1,79.4V84.4M124.3,78.4V83.9M125.4,77.1V81.9M126.6,75.0V79.8M127.7,72.1V77.1M128.9,71.2V74.7M130.0,70.5V74.1M131.2,66.8V71.4M132.3,66.6V70.4M133.5,67.0V71.0M134.7,65.1V69.9M135.8,66.6V70.6M136.9,66.1V69.3M138.1,66.8V70.0M139.2,67.2V70.6M140.4,68.8V72.1M141.5,70.6V74.2M142.7,71.4V74.3M143.8,73.1V76.5M145.0,74.1V77.8M146.1,75.4V79.3M147.3,77.0V80.4M148.4,79.1V81.8M149.6,78.6V81.9M150.8,79.7V82.8M151.9,79.8V83.4M153.0,79.5V82.5M154.2,79.3V81.8M155.3,79.0V82.0M156.5,78.9V80.9M157.6,77.8V80.8M158.8,76.3V78.9M159.9,74.8V77.6M161.1,74.3V76.6M162.2,73.6V75.7M163.4,71.9V74.6M164.5,71.9V74.4M165.7,70.8V73.0M166.8,69.8V72.7M168.0,69.4V72.1M169.1,69.6V71.3M170.3,69.5V71.4M171.4,69.7V71.5M172.6,70.1V72.0M173.8,70.4V72.3M174.9,71.2V73.1M176.0,72.1V74.3M177.2,72.7V74.3M178.3,72.7V75.2M179.5,74.3V76.3M180.6,75.0V77.3M181.8,75.8V77.6M182.9,76.4V78.3M184.1,77.1V78.4M185.2,77.5V79.4M186.4,78.0V79.4M187.5,78.1V79.5M188.7,78.1V79.6M189.8,78.0V79.2M191.0,77.4V79.7M192.1,77.1V78.7M193.3,77.3V78.8M194.4,76.2V78.4M195.6,76.0V77.5M196.8,75.3V76.9M197.9,74.8V76.4M199.0,74.1V75.4M200.2,73.5V75.2M201.3,73.0V74.5M202.5,72.8V74.0M203.6,72.4V73.6M204.8,72.0V73.2M205.9,72.0V73.1M207.1,72.0V73.0M208.2,72.0V73.2M209.4,72.3V73.3M210.5,72.4V73.6M211.7,72.6V73.5M212.8,73.1V74.3M214.0,73.6V74.6M215.1,73.9V75.1M216.3,74.4V75.6M217.4,74.7V76.1M218.6,75.1V76.4M219.7,75.6V76.5M220.9,76.1V77.2M222.0,76.2V77.3M223.2,76.5V77.5M224.3,76.8V77.7M225.5,76.9V77.8M226.6,76.8V77.8M227.8,76.9V77.8M228.9,76.5V77.6M230.1,76.4V77.5M231.2,76.2V77.3M232.4,75.9V76.9M233.5,75.7V76.6M234.7,75.3V76.2M235.8,75.0V75.9M237.0,74.6V75.5M238.1,74.4V75.4M239.3,74.0V74.9M240.4,73.8V74.6M241.6,73.6V74.5M242.7,73.5V74.3M243.9,73.3V74.1M245.0,73.3V74.1M246.2,73.3V74.1M247.3,73.3V74.1M248.5,73.4V74.2M249.6,73.5V74.4M250.8,73.7V74.5M251.9,73.9V74.8M253.1,74.2V75.0M254.2,74.5V75.3M255.4,74.7V75.5M256.5,75.0V75.7M257.7,75.2V76.0M258.8,75.5V76.1M260.0,75.6V76.3M261.1,75.7V76.5M262.3,75.9V76.7M263.4,76.0V76.7M264.6,76.0V76.8M265.8,76.1V76.8M266.9,76.1V76.7M268.0,76.0V76.6M269.2,75.9V76.6M270.3,75.8V76.5M271.5,75.7V76.3M272.6,75.4V76.2M273.8,75.2V75.9M274.9,75.1V75.8M276.1,74.8V75.6M277.2,74.6V75.4M278.4,74.4V75.2M279.5,74.4V75.0M280.7,74.3V74.9M281.8,74.2V74.8M283.0,74.1V74.7M284.1,74.0V74.6M285.3,74.1V74.6M286.4,74.1V74.6M287.6,74.1V74.7M288.8,74.2V74.9M289.9,74.3V74.9M291.0,74.4V75.0M292.2,74.5V75.1M293.3,74.6V75.3M294.5,74.8V75.4M295.6,74.9V75.6M296.8,75.1V75.7M297.9,75.2V75.9M299.1,75.3V75.9M300.2,75.4V76.0M301.4,75.5V76.1M302.5,75.6V76.2M303.7,75.6V76.2M304.8,75.6V76.2M306.0,75.6V76.2M307.1,75.6V76.2M308.3,75.5V76.1M309.4,75.5V76.1M310.6,75.4V76.0M311.8,75.3V75.9M312.9,75.2V75.8M314.0,75.1V75.7M315.2,75.0V75.6M316.3,74.9V75.5M317.5,74.8V75.4M318.6,74.7V75.3M319.8,74.6V75.2M320.9,74.6V75.1M322.1,74.6V75.1M323.2,74.5V75.1M324.4,74.5V75.0M325.5,74.5V75.1M326.7,74.5V75.1M327.8,74.6V75.1M329.0,74.6V75.2M330.1,74.7V75.2M331.3,74.7V75.3M332.4,74.8V75.4M333.6,74.9V75.4M334.8,74.9V75.5M335.9,75.0V75.6M337.0,75.1V75.6M338.2,75.1V75.6M339.3,75.1V75.7M340.5,75.2V75.7M341.6,75.2V75.7M342.8,75.2V75.7M343.9,75.2V75.7M345.1,75.2V75.7M346.2,75.2V75.7M347.4,75.2V75.7M348.5,75.1V75.7M349.7,75.1V75.7M350.8,75.1V75.6M352.0,75.1V75.6M353.1,75.0V75.6M354.3,75.0V75.5M355.4,75.0V75.5M356.6,75.0V75.5M357.8,75.0V75.5M358.9,74.9V75.5M360.0,74.9V75.4M361.2,74.9V75.4M362.3,74.9V75.4M363.5,74.9V75.4M364.6,74.9V75.4M365.8,74.9V75.4M366.9,74.9V75.5M368.1,75.0V75.5M369.2,75.0V75.5M370.4,75.0V75.5M371.5,75.0V75.5M372.7,75.0V75.5M373.8,75.0V75.5" class="arrow cpu"/>
+    <rect x="42" y="12" width="6" height="126" class="arrow hot"/>
+    <path d="M48,12L424,12M48,138L424,138" class="arrow dashed"/>
+    <rect x="424" y="12" width="312" height="126" rx="6" class="arrow hot"/>
+    <path d="M430,75H730" class="grid"/><path d="M440,75V94.8" class="arrow cpu"/><circle cx="440" cy="94.8" r="3.5" class="cpu"/><path d="M458,75V94.9" class="arrow cpu"/><circle cx="458" cy="94.9" r="3.5" class="cpu"/><path d="M476,75V128.8" class="arrow cpu"/><circle cx="476" cy="128.8" r="3.5" class="cpu"/><path d="M494,75V105.1" class="arrow cpu"/><circle cx="494" cy="105.1" r="3.5" class="cpu"/><path d="M512,75V103.9" class="arrow cpu"/><circle cx="512" cy="103.9" r="3.5" class="cpu"/><path d="M530,75V119.3" class="arrow cpu"/><circle cx="530" cy="119.3" r="3.5" class="cpu"/><path d="M548,75V123.5" class="arrow cpu"/><circle cx="548" cy="123.5" r="3.5" class="cpu"/><path d="M566,75V132.0" class="arrow cpu"/><circle cx="566" cy="132.0" r="3.5" class="cpu"/><path d="M584,75V88.6" class="arrow cpu"/><circle cx="584" cy="88.6" r="3.5" class="cpu"/><path d="M602,75V126.2" class="arrow cpu"/><circle cx="602" cy="126.2" r="3.5" class="cpu"/><path d="M620,75V126.7" class="arrow cpu"/><circle cx="620" cy="126.7" r="3.5" class="cpu"/><path d="M638,75V120.5" class="arrow cpu"/><circle cx="638" cy="120.5" r="3.5" class="cpu"/><path d="M656,75V127.2" class="arrow cpu"/><circle cx="656" cy="127.2" r="3.5" class="cpu"/><path d="M674,75V111.0" class="arrow cpu"/><circle cx="674" cy="111.0" r="3.5" class="cpu"/><path d="M692,75V93.6" class="arrow cpu"/><circle cx="692" cy="93.6" r="3.5" class="cpu"/><path d="M710,75V103.6" class="arrow cpu"/><circle cx="710" cy="103.6" r="3.5" class="cpu"/>
+    <text x="205" y="160" class="mid small">a whole step: 0.12 seconds, 5,760 samples</text>
+    <text x="580" y="160" class="mid small">1.3 milliseconds of it, every fourth sample</text>
+  </svg>
+  <figcaption>The height is the sample. Fast changes sound high, slow changes sound low, and large ones are loud.</figcaption>
+</figure>
+
+<p>Two sounds at the same time need no second loudspeaker. The air adds them, and so does the program. That is all that a <b>mixer</b> does:</p>
+
+<div class="formula">
+  <p class="eq">out[i] = v₁ · a[i] + v₂ · b[i] + …</p>
+  <dl>
+    <dt>a, b</dt><dd>the samples of the sounds that play now</dd>
+    <dt>v</dt><dd>how loud each is, from 0 to 1</dd>
+    <dt>out</dt><dd>what the loudspeaker gets. It must stay between −1 and 1</dd>
+  </dl>
+</div>
+
+<h2 id="thread"><span class="n">2</span>The thread that is never late</h2>
+
+<p>The sound device plays from a small buffer. When the buffer is nearly empty, it asks for more, and it does not wait. A picture that comes late is a picture shown twice, and few people notice. A sound that comes late is a hole, and everybody hears it.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="Two rows over time. In the upper row are the game's frames, and one of them is three times as long as the others. In the lower row are the small, even blocks of the audio thread. They go on under the long frame. Arrows from the frames to the blocks carry volumes and positions.">
+    <text x="20" y="40" class="small">the game</text>
+    <rect x="110" y="20" width="90" height="34" rx="4" class="cpu"/><rect x="204" y="20" width="90" height="34" rx="4" class="cpu"/><rect x="298" y="20" width="270" height="34" rx="4" class="bad"/><rect x="572" y="20" width="90" height="34" rx="4" class="cpu"/>
+    <text x="155" y="42" class="mid small">frame</text><text x="249" y="42" class="mid small">frame</text><text x="433" y="42" class="mid small">a frame that loads something</text><text x="617" y="42" class="mid small">frame</text>
+    <text x="20" y="142" class="small">its sound</text>
+    <rect x="110" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="166" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="222" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="278" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="334" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="390" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="446" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="502" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="558" y="122" width="26" height="34" rx="4" class="gpu"/><rect x="614" y="122" width="26" height="34" rx="4" class="gpu"/>
+    <path d="M110,170H662" class="arrow gpu"/><text x="386" y="190" class="mid small t-ok">one block every 10 ms, also under the long frame</text>
+    <path d="M196,56V118" class="arrow" marker-end="url(#ah)"/><path d="M290,56V118" class="arrow" marker-end="url(#ah)"/><path d="M564,56V118" class="arrow" marker-end="url(#ah)"/><path d="M658,56V118" class="arrow" marker-end="url(#ah)"/>
+    <text x="427" y="92" class="mid small">volumes, positions, "play this now"</text>
+    <text x="386" y="216" class="mid small t-faint">time</text>
+  </svg>
+  <figcaption>The game only leaves messages: single numbers that the audio thread picks up when it makes its next block. It never waits for the game, for a file, for memory or for a long lock of the game's.</figcaption>
+</figure>
+
+<figure class="lab" data-lab="deadline" data-title="Who fills the buffer?">
+  <figcaption>First let the game's loop fill the buffer, and move the slider. Then give the job to a thread.</figcaption>
+</figure>
+
+<div class="callout">
+  <strong>A large buffer is no way out</strong>
+  <p>It hides the gaps, but everything is heard that much later. From about 100 ms on, a step no longer seems to belong to its paw.</p>
+</div>
+
+<h2 id="distance"><span class="n">3</span>How loud: the distance</h2>
+
+<p>Sound spreads out like the skin of a balloon. At twice the distance, the plate in your ear moves half as far:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 240" role="img" aria-label="A curve of the volume over the distance. It is 1 up to one and a half meters, one half at 3 meters and one quarter at 6 meters, and never reaches 0.">
+    <path d="M70,30V200H710" class="arrow"/><path d="M70,50H700M70,125H700" class="grid"/>
+    <text x="60" y="54" class="end small">1</text><text x="60" y="129" class="end small">1/2</text><text x="60" y="204" class="end small">0</text>
+    <rect x="70" y="50" width="77.5" height="150" class="ok o-25"/><text x="108" y="222" class="mid small">near</text>
+    <path d="M70.0,50.0L75.2,50.0L80.3,50.0L85.5,50.0L90.7,50.0L95.8,50.0L101.0,50.0L106.2,50.0L111.3,50.0L116.5,50.0L121.7,50.0L126.8,50.0L132.0,50.0L137.2,50.0L142.3,50.0L147.5,50.0L152.7,59.4L157.8,67.6L163.0,75.0L168.2,81.6L173.3,87.5L178.5,92.9L183.7,97.7L188.8,102.2L194.0,106.2L199.2,110.0L204.3,113.5L209.5,116.7L214.7,119.6L219.8,122.4L225.0,125.0L230.2,127.4L235.3,129.7L240.5,131.8L245.7,133.8L250.8,135.7L256.0,137.5L261.2,139.2L266.3,140.8L271.5,142.3L276.7,143.8L281.8,145.1L287.0,146.4L292.2,147.7L297.3,148.9L302.5,150.0L307.7,151.1L312.8,152.1L318.0,153.1L323.2,154.1L328.3,155.0L333.5,155.9L338.7,156.7L343.8,157.5L349.0,158.3L354.2,159.1L359.3,159.8L364.5,160.5L369.7,161.2L374.8,161.9L380.0,162.5L385.2,163.1L390.3,163.7L395.5,164.3L400.7,164.8L405.8,165.4L411.0,165.9L416.2,166.4L421.3,166.9L426.5,167.4L431.7,167.9L436.8,168.3L442.0,168.8L447.2,169.2L452.3,169.6L457.5,170.0L462.7,170.4L467.8,170.8L473.0,171.2L478.2,171.5L483.3,171.9L488.5,172.2L493.7,172.6L498.8,172.9L504.0,173.2L509.2,173.5L514.3,173.8L519.5,174.1L524.7,174.4L529.8,174.7L535.0,175.0L540.2,175.3L545.3,175.5L550.5,175.8L555.7,176.1L560.8,176.3L566.0,176.6L571.2,176.8L576.3,177.0L581.5,177.3L586.7,177.5L591.8,177.7L597.0,177.9L602.2,178.2L607.3,178.4L612.5,178.6L617.7,178.8L622.8,179.0L628.0,179.2L633.2,179.4L638.3,179.5L643.5,179.7L648.7,179.9L653.8,180.1L659.0,180.3L664.2,180.4L669.3,180.6L674.5,180.8L679.7,180.9L684.8,181.1L690.0,181.2" class="arrow hot thick"/><circle cx="147.5" cy="50.0" r="5" class="hot"/><text x="157.5" y="42.0" class="small">1 at 1.5 m</text><circle cx="225.0" cy="125.0" r="5" class="hot"/><text x="235.0" y="117.0" class="small">1/2 at 3 m</text><circle cx="380.0" cy="162.5" r="5" class="hot"/><text x="390.0" y="154.5" class="small">1/4 at 6 m</text><circle cx="690.0" cy="181.2" r="5" class="hot"/><text x="700.0" y="173.2" class="small"></text>
+    <text x="700" y="222" class="end small">distance, to 12 m</text>
+  </svg>
+  <figcaption>Nearer than the distance <i>near</i> nothing gets louder. Without this limit, a sound at your ear would be infinitely loud.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">g = near / max(d, near)</p>
+  <dl>
+    <dt>d</dt><dd>from the ears to the sound</dd>
+    <dt>near</dt><dd>how large the thing is, roughly: 1.5 m for an animal, 20 m for a waterfall. This is what you turn to let a sound carry further</dd>
+    <dt>g</dt><dd>the volume. People who work with sound say it in <b>decibels</b>, 20 · log₁₀ g: half is −6 dB, a quarter −12 dB</dd>
+  </dl>
+</div>
+
+<h2 id="ears"><span class="n">4</span>How far left: the ears</h2>
+
+<p>Give each loudspeaker a direction: straight to the left and straight to the right of where you look. A sound in this direction is for this loudspeaker. The dot product measures how well the two agree:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A head from above. Two arrows go out from it, straight to the left and straight to the right. A sound stands 30 degrees to the right of where the head looks, so it is closer to the right arrow. Two bars at the right show that the right loudspeaker gets 0.75 and the left one 0.25.">
+    <circle cx="200" cy="200" r="20" class="cpu"/><path d="M200,180V40" class="arrow dashed"/><text x="200" y="30" class="mid small">where you look</text>
+    <path d="M180,200H64" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="80" y="226" class="mid small">left speaker</text>
+    <path d="M220,200H336" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="320" y="226" class="mid small">right speaker</text>
+    <path d="M210,183L270,79" class="arrow hot" marker-end="url(#ah-hot)"/><circle cx="276" cy="68" r="11" class="shader"/><text x="292" y="56" class="small">the sound, 30° to the right</text>
+    <text x="450" y="130" class="small">left</text><rect x="500" y="114" width="220" height="22" rx="4" class="box"/><rect x="500" y="114" width="55" height="22" rx="4" class="gpu"/><text x="512" y="130" class="small">0.25</text>
+    <text x="450" y="170" class="small">right</text><rect x="500" y="154" width="220" height="22" rx="4" class="box"/><rect x="500" y="154" width="165" height="22" rx="4" class="gpu"/><text x="512" y="170" class="small">0.75</text>
+    <text x="610" y="204" class="mid small t-faint">of the volume that is left after the distance</text>
+  </svg>
+  <figcaption>A sound straight ahead gives both 0.5, and so does one straight behind. At the right side the right one gets 1 and the left one the least, 0.2.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">speaker = g · max((1 + s · p) / 2, 0.2)</p>
+  <dl>
+    <dt>s</dt><dd>the loudspeaker's direction, 1 long</dd>
+    <dt>p</dt><dd>the direction from the ears to the sound, 1 long. Their dot product goes from −1, opposite, to 1, the same</dd>
+    <dt>0.2</dt><dd>even the far ear hears something. A sound in only one ear feels wrong, above all in headphones</dd>
+  </dl>
+</div>
+
+<h3>Where are the ears?</h3>
+
+<p>In a game where you see your character from behind, there are two heads: the character's and the camera's. Take one thing from each:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The ears are at the camera, far behind the character. An enemy beside the character is far from them."><circle cx="120" cy="40" r="9" class="gpu"/><circle cx="146" cy="40" r="9" class="bad"/><rect x="108" y="98" width="24" height="16" rx="3" class="cpu"/><path d="M124,96L142,52" class="arrow bad dashed"/><text x="176" y="82" class="mid small t-bad">5 m</text></svg>
+    <h4>Both from the camera</h4>
+    <p>What touches the character is five meters away and quiet. So is every step it makes.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The ears are at the character and look where the character looks, to the left. An enemy at the right of the picture is behind them."><circle cx="120" cy="65" r="9" class="gpu"/><path d="M110,65H66" class="arrow gpu" marker-end="url(#ah-gpu)"/><circle cx="186" cy="65" r="9" class="bad"/><text x="186" y="92" class="mid small t-bad">behind?</text><rect x="108" y="102" width="24" height="16" rx="3" class="cpu"/><path d="M120,100V80" class="arrow cpu"/></svg>
+    <h4>Both from the character</h4>
+    <p>It turns to the left, and what you see at the right edge is suddenly behind you.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The ears are at the character, and their direction is the camera's. An enemy at the right of the picture is at the right."><circle cx="120" cy="65" r="9" class="gpu"/><path d="M120,55V18" class="arrow ok" marker-end="url(#ah-ok)"/><circle cx="186" cy="65" r="9" class="bad"/><text x="186" y="92" class="mid small t-ok">right</text><rect x="108" y="102" width="24" height="16" rx="3" class="cpu"/><path d="M120,100V80" class="arrow cpu dashed"/></svg>
+    <h4>Place and direction</h4>
+    <p>The place from the character, the direction from the camera. Near is loud, and the right side is on the right.</p>
+  </div>
+</div>
+
+<figure class="lab" data-lab="ears" data-title="Two ears and a shade">
+  <figcaption>Drag the shade around the fox. Press <b>Listen</b> to hear it, best with headphones.</figcaption>
+</figure>
+
+<h2 id="walls"><span class="n">5</span>A wall between</h2>
+
+<p>A wall does not make a sound only quieter. It keeps the high part back and lets the low part through: from the party next door you hear the bass. So the cheapest wall is two sounds:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="A shade at the left sends out two waves. The slow, low one goes through the wall to the ear at the right. The fast, high one ends at the wall.">
+    <circle cx="70" cy="105" r="20" class="shader"/><text x="70" y="146" class="mid small">a shade</text>
+    <rect x="380" y="20" width="30" height="170" class="solid"/>
+    <path d="M110.0,70.0L110.9,68.7L111.7,67.5L112.6,66.3L113.5,65.0L114.3,63.8L115.2,62.6L116.1,61.5L116.9,60.4L117.8,59.3L118.7,58.2L119.5,57.3L120.4,56.3L121.3,55.4L122.1,54.6L123.0,53.8L123.9,53.1L124.7,52.5L125.6,51.9L126.5,51.4L127.3,51.0L128.2,50.6L129.1,50.4L129.9,50.2L130.8,50.0L131.7,50.0L132.5,50.0L133.4,50.2L134.3,50.4L135.1,50.6L136.0,51.0L136.9,51.4L137.7,51.9L138.6,52.5L139.5,53.1L140.3,53.8L141.2,54.6L142.1,55.4L142.9,56.3L143.8,57.3L144.7,58.2L145.5,59.3L146.4,60.4L147.3,61.5L148.1,62.6L149.0,63.8L149.9,65.0L150.7,66.3L151.6,67.5L152.5,68.7L153.3,70.0L154.2,71.3L155.1,72.5L155.9,73.7L156.8,75.0L157.7,76.2L158.5,77.4L159.4,78.5L160.3,79.6L161.1,80.7L162.0,81.8L162.9,82.7L163.7,83.7L164.6,84.6L165.5,85.4L166.3,86.2L167.2,86.9L168.1,87.5L168.9,88.1L169.8,88.6L170.7,89.0L171.5,89.4L172.4,89.6L173.3,89.8L174.1,90.0L175.0,90.0L175.9,90.0L176.7,89.8L177.6,89.6L178.5,89.4L179.3,89.0L180.2,88.6L181.1,88.1L181.9,87.5L182.8,86.9L183.7,86.2L184.5,85.4L185.4,84.6L186.3,83.7L187.1,82.7L188.0,81.8L188.9,80.7L189.7,79.6L190.6,78.5L191.5,77.4L192.3,76.2L193.2,75.0L194.1,73.7L194.9,72.5L195.8,71.3L196.7,70.0L197.5,68.7L198.4,67.5L199.3,66.3L200.1,65.0L201.0,63.8L201.9,62.6L202.7,61.5L203.6,60.4L204.5,59.3L205.3,58.2L206.2,57.3L207.1,56.3L207.9,55.4L208.8,54.6L209.7,53.8L210.5,53.1L211.4,52.5L212.3,51.9L213.1,51.4L214.0,51.0L214.9,50.6L215.7,50.4L216.6,50.2L217.5,50.0L218.3,50.0L219.2,50.0L220.1,50.2L220.9,50.4L221.8,50.6L222.7,51.0L223.5,51.4L224.4,51.9L225.3,52.5L226.1,53.1L227.0,53.8L227.9,54.6L228.7,55.4L229.6,56.3L230.5,57.3L231.3,58.2L232.2,59.3L233.1,60.4L233.9,61.5L234.8,62.6L235.7,63.8L236.5,65.0L237.4,66.3L238.3,67.5L239.1,68.7L240.0,70.0L240.9,71.3L241.7,72.5L242.6,73.7L243.5,75.0L244.3,76.2L245.2,77.4L246.1,78.5L246.9,79.6L247.8,80.7L248.7,81.8L249.5,82.7L250.4,83.7L251.3,84.6L252.1,85.4L253.0,86.2L253.9,86.9L254.7,87.5L255.6,88.1L256.5,88.6L257.3,89.0L258.2,89.4L259.1,89.6L259.9,89.8L260.8,90.0L261.7,90.0L262.5,90.0L263.4,89.8L264.3,89.6L265.1,89.4L266.0,89.0L266.9,88.6L267.7,88.1L268.6,87.5L269.5,86.9L270.3,86.2L271.2,85.4L272.1,84.6L272.9,83.7L273.8,82.7L274.7,81.8L275.5,80.7L276.4,79.6L277.3,78.5L278.1,77.4L279.0,76.2L279.9,75.0L280.7,73.7L281.6,72.5L282.5,71.3L283.3,70.0L284.2,68.7L285.1,67.5L285.9,66.3L286.8,65.0L287.7,63.8L288.5,62.6L289.4,61.5L290.3,60.4L291.1,59.3L292.0,58.2L292.9,57.3L293.7,56.3L294.6,55.4L295.5,54.6L296.3,53.8L297.2,53.1L298.1,52.5L298.9,51.9L299.8,51.4L300.7,51.0L301.5,50.6L302.4,50.4L303.3,50.2L304.1,50.0L305.0,50.0L305.9,50.0L306.7,50.2L307.6,50.4L308.5,50.6L309.3,51.0L310.2,51.4L311.1,51.9L311.9,52.5L312.8,53.1L313.7,53.8L314.5,54.6L315.4,55.4L316.3,56.3L317.1,57.3L318.0,58.2L318.9,59.3L319.7,60.4L320.6,61.5L321.5,62.6L322.3,63.8L323.2,65.0L324.1,66.3L324.9,67.5L325.8,68.7L326.7,70.0L327.5,71.3L328.4,72.5L329.3,73.7L330.1,75.0L331.0,76.2L331.9,77.4L332.7,78.5L333.6,79.6L334.5,80.7L335.3,81.8L336.2,82.7L337.1,83.7L337.9,84.6L338.8,85.4L339.7,86.2L340.5,86.9L341.4,87.5L342.3,88.1L343.1,88.6L344.0,89.0L344.9,89.4L345.7,89.6L346.6,89.8L347.5,90.0L348.3,90.0L349.2,90.0L350.1,89.8L350.9,89.6L351.8,89.4L352.7,89.0L353.5,88.6L354.4,88.1L355.3,87.5L356.1,86.9L357.0,86.2L357.9,85.4L358.7,84.6L359.6,83.7L360.5,82.7L361.3,81.8L362.2,80.7L363.1,79.6L363.9,78.5L364.8,77.4L365.7,76.2L366.5,75.0L367.4,73.7L368.3,72.5L369.1,71.3L370.0,70.0" class="arrow gpu"/><path d="M420.0,70.0L420.8,68.9L421.6,67.9L422.4,66.8L423.2,65.8L424.0,64.7L424.8,63.7L425.6,62.8L426.4,61.8L427.2,60.9L428.0,60.0L428.8,59.2L429.6,58.4L430.4,57.6L431.2,56.9L432.0,56.2L432.8,55.6L433.6,55.1L434.4,54.6L435.2,54.2L436.0,53.8L436.8,53.5L437.6,53.3L438.4,53.1L439.2,53.0L440.0,53.0L440.8,53.0L441.6,53.1L442.4,53.3L443.2,53.5L444.0,53.8L444.8,54.2L445.6,54.6L446.4,55.1L447.2,55.6L448.0,56.2L448.8,56.9L449.6,57.6L450.4,58.4L451.2,59.2L452.0,60.0L452.8,60.9L453.6,61.8L454.4,62.8L455.2,63.7L456.0,64.7L456.8,65.8L457.6,66.8L458.4,67.9L459.2,68.9L460.0,70.0L460.8,71.1L461.6,72.1L462.4,73.2L463.2,74.2L464.0,75.3L464.8,76.3L465.6,77.2L466.4,78.2L467.2,79.1L468.0,80.0L468.8,80.8L469.6,81.6L470.4,82.4L471.2,83.1L472.0,83.8L472.8,84.4L473.6,84.9L474.4,85.4L475.2,85.8L476.0,86.2L476.8,86.5L477.6,86.7L478.4,86.9L479.2,87.0L480.0,87.0L480.8,87.0L481.6,86.9L482.4,86.7L483.2,86.5L484.0,86.2L484.8,85.8L485.6,85.4L486.4,84.9L487.2,84.4L488.0,83.8L488.8,83.1L489.6,82.4L490.4,81.6L491.2,80.8L492.0,80.0L492.8,79.1L493.6,78.2L494.4,77.2L495.2,76.3L496.0,75.3L496.8,74.2L497.6,73.2L498.4,72.1L499.2,71.1L500.0,70.0L500.8,68.9L501.6,67.9L502.4,66.8L503.2,65.8L504.0,64.7L504.8,63.7L505.6,62.8L506.4,61.8L507.2,60.9L508.0,60.0L508.8,59.2L509.6,58.4L510.4,57.6L511.2,56.9L512.0,56.2L512.8,55.6L513.6,55.1L514.4,54.6L515.2,54.2L516.0,53.8L516.8,53.5L517.6,53.3L518.4,53.1L519.2,53.0L520.0,53.0L520.8,53.0L521.6,53.1L522.4,53.3L523.2,53.5L524.0,53.8L524.8,54.2L525.6,54.6L526.4,55.1L527.2,55.6L528.0,56.2L528.8,56.9L529.6,57.6L530.4,58.4L531.2,59.2L532.0,60.0L532.8,60.9L533.6,61.8L534.4,62.8L535.2,63.7L536.0,64.7L536.8,65.8L537.6,66.8L538.4,67.9L539.2,68.9L540.0,70.0L540.8,71.1L541.6,72.1L542.4,73.2L543.2,74.2L544.0,75.3L544.8,76.3L545.6,77.2L546.4,78.2L547.2,79.1L548.0,80.0L548.8,80.8L549.6,81.6L550.4,82.4L551.2,83.1L552.0,83.8L552.8,84.4L553.6,84.9L554.4,85.4L555.2,85.8L556.0,86.2L556.8,86.5L557.6,86.7L558.4,86.9L559.2,87.0L560.0,87.0L560.8,87.0L561.6,86.9L562.4,86.7L563.2,86.5L564.0,86.2L564.8,85.8L565.6,85.4L566.4,84.9L567.2,84.4L568.0,83.8L568.8,83.1L569.6,82.4L570.4,81.6L571.2,80.8L572.0,80.0L572.8,79.1L573.6,78.2L574.4,77.2L575.2,76.3L576.0,75.3L576.8,74.2L577.6,73.2L578.4,72.1L579.2,71.1L580.0,70.0L580.8,68.9L581.6,67.9L582.4,66.8L583.2,65.8L584.0,64.7L584.8,63.7L585.6,62.8L586.4,61.8L587.2,60.9L588.0,60.0L588.8,59.2L589.6,58.4L590.4,57.6L591.2,56.9L592.0,56.2L592.8,55.6L593.6,55.1L594.4,54.6L595.2,54.2L596.0,53.8L596.8,53.5L597.6,53.3L598.4,53.1L599.2,53.0L600.0,53.0L600.8,53.0L601.6,53.1L602.4,53.3L603.2,53.5L604.0,53.8L604.8,54.2L605.6,54.6L606.4,55.1L607.2,55.6L608.0,56.2L608.8,56.9L609.6,57.6L610.4,58.4L611.2,59.2L612.0,60.0L612.8,60.9L613.6,61.8L614.4,62.8L615.2,63.7L616.0,64.7L616.8,65.8L617.6,66.8L618.4,67.9L619.2,68.9L620.0,70.0L620.8,71.1L621.6,72.1L622.4,73.2L623.2,74.2L624.0,75.3L624.8,76.3L625.6,77.2L626.4,78.2L627.2,79.1L628.0,80.0L628.8,80.8L629.6,81.6L630.4,82.4L631.2,83.1L632.0,83.8L632.8,84.4L633.6,84.9L634.4,85.4L635.2,85.8L636.0,86.2L636.8,86.5L637.6,86.7L638.4,86.9L639.2,87.0L640.0,87.0L640.8,87.0L641.6,86.9L642.4,86.7L643.2,86.5L644.0,86.2L644.8,85.8L645.6,85.4L646.4,84.9L647.2,84.4L648.0,83.8L648.8,83.1L649.6,82.4L650.4,81.6L651.2,80.8L652.0,80.0L652.8,79.1L653.6,78.2L654.4,77.2L655.2,76.3L656.0,75.3L656.8,74.2L657.6,73.2L658.4,72.1L659.2,71.1L660.0,70.0" class="arrow gpu"/>
+    <path d="M110.0,140.0L110.9,135.7L111.7,131.8L112.6,128.7L113.5,126.7L114.3,126.0L115.2,126.7L116.1,128.7L116.9,131.8L117.8,135.7L118.7,140.0L119.5,144.3L120.4,148.2L121.3,151.3L122.1,153.3L123.0,154.0L123.9,153.3L124.7,151.3L125.6,148.2L126.5,144.3L127.3,140.0L128.2,135.7L129.1,131.8L129.9,128.7L130.8,126.7L131.7,126.0L132.5,126.7L133.4,128.7L134.3,131.8L135.1,135.7L136.0,140.0L136.9,144.3L137.7,148.2L138.6,151.3L139.5,153.3L140.3,154.0L141.2,153.3L142.1,151.3L142.9,148.2L143.8,144.3L144.7,140.0L145.5,135.7L146.4,131.8L147.3,128.7L148.1,126.7L149.0,126.0L149.9,126.7L150.7,128.7L151.6,131.8L152.5,135.7L153.3,140.0L154.2,144.3L155.1,148.2L155.9,151.3L156.8,153.3L157.7,154.0L158.5,153.3L159.4,151.3L160.3,148.2L161.1,144.3L162.0,140.0L162.9,135.7L163.7,131.8L164.6,128.7L165.5,126.7L166.3,126.0L167.2,126.7L168.1,128.7L168.9,131.8L169.8,135.7L170.7,140.0L171.5,144.3L172.4,148.2L173.3,151.3L174.1,153.3L175.0,154.0L175.9,153.3L176.7,151.3L177.6,148.2L178.5,144.3L179.3,140.0L180.2,135.7L181.1,131.8L181.9,128.7L182.8,126.7L183.7,126.0L184.5,126.7L185.4,128.7L186.3,131.8L187.1,135.7L188.0,140.0L188.9,144.3L189.7,148.2L190.6,151.3L191.5,153.3L192.3,154.0L193.2,153.3L194.1,151.3L194.9,148.2L195.8,144.3L196.7,140.0L197.5,135.7L198.4,131.8L199.3,128.7L200.1,126.7L201.0,126.0L201.9,126.7L202.7,128.7L203.6,131.8L204.5,135.7L205.3,140.0L206.2,144.3L207.1,148.2L207.9,151.3L208.8,153.3L209.7,154.0L210.5,153.3L211.4,151.3L212.3,148.2L213.1,144.3L214.0,140.0L214.9,135.7L215.7,131.8L216.6,128.7L217.5,126.7L218.3,126.0L219.2,126.7L220.1,128.7L220.9,131.8L221.8,135.7L222.7,140.0L223.5,144.3L224.4,148.2L225.3,151.3L226.1,153.3L227.0,154.0L227.9,153.3L228.7,151.3L229.6,148.2L230.5,144.3L231.3,140.0L232.2,135.7L233.1,131.8L233.9,128.7L234.8,126.7L235.7,126.0L236.5,126.7L237.4,128.7L238.3,131.8L239.1,135.7L240.0,140.0L240.9,144.3L241.7,148.2L242.6,151.3L243.5,153.3L244.3,154.0L245.2,153.3L246.1,151.3L246.9,148.2L247.8,144.3L248.7,140.0L249.5,135.7L250.4,131.8L251.3,128.7L252.1,126.7L253.0,126.0L253.9,126.7L254.7,128.7L255.6,131.8L256.5,135.7L257.3,140.0L258.2,144.3L259.1,148.2L259.9,151.3L260.8,153.3L261.7,154.0L262.5,153.3L263.4,151.3L264.3,148.2L265.1,144.3L266.0,140.0L266.9,135.7L267.7,131.8L268.6,128.7L269.5,126.7L270.3,126.0L271.2,126.7L272.1,128.7L272.9,131.8L273.8,135.7L274.7,140.0L275.5,144.3L276.4,148.2L277.3,151.3L278.1,153.3L279.0,154.0L279.9,153.3L280.7,151.3L281.6,148.2L282.5,144.3L283.3,140.0L284.2,135.7L285.1,131.8L285.9,128.7L286.8,126.7L287.7,126.0L288.5,126.7L289.4,128.7L290.3,131.8L291.1,135.7L292.0,140.0L292.9,144.3L293.7,148.2L294.6,151.3L295.5,153.3L296.3,154.0L297.2,153.3L298.1,151.3L298.9,148.2L299.8,144.3L300.7,140.0L301.5,135.7L302.4,131.8L303.3,128.7L304.1,126.7L305.0,126.0L305.9,126.7L306.7,128.7L307.6,131.8L308.5,135.7L309.3,140.0L310.2,144.3L311.1,148.2L311.9,151.3L312.8,153.3L313.7,154.0L314.5,153.3L315.4,151.3L316.3,148.2L317.1,144.3L318.0,140.0L318.9,135.7L319.7,131.8L320.6,128.7L321.5,126.7L322.3,126.0L323.2,126.7L324.1,128.7L324.9,131.8L325.8,135.7L326.7,140.0L327.5,144.3L328.4,148.2L329.3,151.3L330.1,153.3L331.0,154.0L331.9,153.3L332.7,151.3L333.6,148.2L334.5,144.3L335.3,140.0L336.2,135.7L337.1,131.8L337.9,128.7L338.8,126.7L339.7,126.0L340.5,126.7L341.4,128.7L342.3,131.8L343.1,135.7L344.0,140.0L344.9,144.3L345.7,148.2L346.6,151.3L347.5,153.3L348.3,154.0L349.2,153.3L350.1,151.3L350.9,148.2L351.8,144.3L352.7,140.0L353.5,135.7L354.4,131.8L355.3,128.7L356.1,126.7L357.0,126.0L357.9,126.7L358.7,128.7L359.6,131.8L360.5,135.7L361.3,140.0L362.2,144.3L363.1,148.2L363.9,151.3L364.8,153.3L365.7,154.0L366.5,153.3L367.4,151.3L368.3,148.2L369.1,144.3L370.0,140.0" class="arrow hot"/>
+    <circle cx="700" cy="105" r="16" class="cpu"/><text x="700" y="140" class="mid small">your ear</text>
+    <text x="240" y="36" class="mid small">low: a hum</text><text x="240" y="180" class="mid small">high: a breath</text><text x="540" y="160" class="mid small t-faint">nothing arrives here</text>
+  </svg>
+  <figcaption>One ray from the sound to the ears tells whether the way is free. The hum always plays. The breath's volume goes to 0 when the ray hits a wall.</figcaption>
+</figure>
+
+<p>This is more than an effect. With closed eyes, the player knows whether the enemy can see them: when they hear it breathe, it can.</p>
+
+<div class="callout">
+  <strong>Let it fade</strong>
+  <p>The ray says yes or no, and it changes in one frame when you pass a column. The volume should take about a fifth of a second. Large games change a low-pass filter instead of a second sound, and ask how the sound gets around the corner.</p>
+</div>
+
+<h2 id="loops"><span class="n">6</span>A loop without a click</h2>
+
+<p>Wind never ends, but its samples do. At the end the player starts again at the first one. If the last and the first sample differ, the plate jumps, and a jump is a click. So cut the sound a little longer than it must be, and let what is left over fade into the start:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="A long bar: the sound, with a short rest at its end. An arrow carries the rest to the start of the bar, where it fades out while the start fades in.">
+    <rect x="40" y="90" width="560" height="44" rx="4" class="gpu"/><text x="330" y="117" class="mid small">the loop</text>
+    <rect x="604" y="90" width="110" height="44" rx="4" class="mem"/><text x="659" y="117" class="mid small">the rest</text>
+    <path d="M659,84C640,20 130,20 96,82" class="arrow mem" marker-end="url(#ah-mem)"/><text x="375" y="22" class="mid small">goes over the start</text>
+    <path d="M40,134L150,90" class="arrow ok thick"/><path d="M40,90L150,134" class="arrow mem thick"/>
+    <path d="M600,142v14H40v-14" class="arrow" marker-end="url(#ah)"/><text x="330" y="180" class="mid small">the end is followed by the rest's first sample, as it was before the cut</text>
+  </svg>
+  <figcaption>At the seam nothing changes any more: the loop's first sample <i>is</i> the one that came after its last.</figcaption>
+</figure>
+
+<p>One more surprise. Two straight fades, t and 1 − t, sum to 1, but the noise gets quieter in the middle: two different noises partly cancel each other. What must sum to 1 are the <b>squares</b>:</p>
+
+<div class="formula">
+  <p class="eq">start · sin(t · 90°) + rest · cos(t · 90°)</p>
+  <dl>
+    <dt>t</dt><dd>from 0 to 1 over the fade</dd>
+    <dt>why</dt><dd>sin² + cos² = 1, so the loudness stays. For two sounds that are the <i>same</i>, such as a tone and itself, the straight fade is right</dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="seam" data-title="Close the loop">
+  <figcaption>The end of the loop is at the left, its start at the right. Make the seam impossible to hear.</figcaption>
+</figure>
+
+<h2 id="events"><span class="n">7</span>It happens, or it goes on</h2>
+
+<p>Every sound of a game is one of two kinds. Ask which one it is before you write a line:</p>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 130" role="img" aria-label="A value jumps from no to yes. At the jump a sound starts once.">
+      <path d="M30,90H150V40H290" class="arrow cpu thick"/><text x="86" y="110" class="mid small">dark</text><text x="226" y="32" class="mid small">lit</text>
+      <circle cx="150" cy="65" r="9" class="hot"/><text x="166" y="76" class="small t-hot">play the chime</text>
+    </svg>
+    <h4>It happens: start it once</h4>
+    <p>A step, a chime, a shade that notices you. Compare this frame with the last one. The sound starts where something <b>changed</b>.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 130" role="img" aria-label="A value rises and falls slowly. The volume of a loop follows it.">
+      <path d="M30,95C90,95 110,35 170,35S240,80 290,80" class="arrow cpu thick"/><path d="M30,95C90,95 110,35 170,35S240,80 290,80V112H30Z" class="gpu o-25"/><text x="170" y="100" class="mid small">volume of the loop</text>
+    </svg>
+    <h4>It goes on: let it always play</h4>
+    <p>A flame, the wind, a hum. The loop starts with the game and never stops. Only its volume and its place <b>follow</b> the world, and 0 is silence.</p>
+  </div>
+</div>
+
+<p>A sound that starts while it still plays needs a second <b>voice</b>: its own place in the same samples. Four voices are enough for the steps of a fox. And no two steps are the same: change the pitch by up to 15 % and the volume by up to 20 %, or the steps sound like a machine.</p>
+
+<h2 id="example"><span class="n">8</span>Worked example: a shade at 6 m</h2>
+
+<p>These are the start values of the lab with the two ears. The shade hums 6 m from the fox, 30° to the right of where the camera looks. <i>Near</i> is 1.5 m.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Left</th><th>Right</th></tr>
+  <tr><td>volume after the distance: 1.5 / 6</td><td>0.25</td><td>0.25</td></tr>
+  <tr><td>angle between the speaker and the sound</td><td>120°</td><td>60°</td></tr>
+  <tr><td>dot product, its cosine</td><td>−0.5</td><td>0.5</td></tr>
+  <tr><td>(1 + dot) / 2</td><td>0.25</td><td>0.75</td></tr>
+  <tr><td><b>volume of the speaker</b></td><td><b>0.06</b></td><td><b>0.19</b></td></tr>
+  <tr><td>in decibels</td><td>−24 dB</td><td>−14.5 dB</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>9.5 dB</b><span>more on the right: three times the volume</span></div>
+  <div><b>800</b><span>samples for each speaker until the next frame</span><small>48,000 / 60</small></div>
+  <div><b>1,600</b><span>multiplications and additions for this one sound</span><small>a 60th of a second, two speakers</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A wave that would go higher than 1 is cut flat at the top and the bottom."><path d="M14,31H226M14,99H226" class="arrow dashed"/><path d="M20.0,65.0L21.7,55.9L23.3,47.1L25.0,38.7L26.7,31.0L28.3,31.0L30.0,31.0L31.7,31.0L33.3,31.0L35.0,31.0L36.7,31.0L38.3,31.0L40.0,31.0L41.7,31.0L43.3,31.0L45.0,31.0L46.7,31.0L48.3,38.7L50.0,47.1L51.7,55.9L53.3,65.0L55.0,74.1L56.7,82.9L58.3,91.3L60.0,99.0L61.7,99.0L63.3,99.0L65.0,99.0L66.7,99.0L68.3,99.0L70.0,99.0L71.7,99.0L73.3,99.0L75.0,99.0L76.7,99.0L78.3,99.0L80.0,99.0L81.7,91.3L83.3,82.9L85.0,74.1L86.7,65.0L88.3,55.9L90.0,47.1L91.7,38.7L93.3,31.0L95.0,31.0L96.7,31.0L98.3,31.0L100.0,31.0L101.7,31.0L103.3,31.0L105.0,31.0L106.7,31.0L108.3,31.0L110.0,31.0L111.7,31.0L113.3,31.0L115.0,38.7L116.7,47.1L118.3,55.9L120.0,65.0L121.7,74.1L123.3,82.9L125.0,91.3L126.7,99.0L128.3,99.0L130.0,99.0L131.7,99.0L133.3,99.0L135.0,99.0L136.7,99.0L138.3,99.0L140.0,99.0L141.7,99.0L143.3,99.0L145.0,99.0L146.7,99.0L148.3,91.3L150.0,82.9L151.7,74.1L153.3,65.0L155.0,55.9L156.7,47.1L158.3,38.7L160.0,31.0L161.7,31.0L163.3,31.0L165.0,31.0L166.7,31.0L168.3,31.0L170.0,31.0L171.7,31.0L173.3,31.0L175.0,31.0L176.7,31.0L178.3,31.0L180.0,31.0L181.7,38.7L183.3,47.1L185.0,55.9L186.7,65.0L188.3,74.1L190.0,82.9L191.7,91.3L193.3,99.0L195.0,99.0L196.7,99.0L198.3,99.0L200.0,99.0L201.7,99.0L203.3,99.0L205.0,99.0L206.7,99.0L208.3,99.0L210.0,99.0L211.7,99.0L213.3,99.0L215.0,91.3L216.7,82.9L218.3,74.1L220.0,65.0" class="arrow bad thick"/><text x="120" y="122" class="mid small t-bad">cut at 1 and at −1</text></svg>
+    <h4>It crackles when much happens</h4>
+    <p>The sum of all sounds is larger than 1. The peaks are cut off, and that sounds torn.</p>
+    <p class="cost"><b>Fix:</b> give every sound less. Write the mix to a file and look for the highest peak.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A wave whose height jumps in the middle."><path d="M16.0,62.0L16.3,61.2L16.6,60.5L16.9,59.8L17.3,59.0L17.6,58.3L17.9,57.6L18.2,56.9L18.5,56.2L18.8,55.6L19.1,54.9L19.4,54.4L19.8,53.8L20.1,53.3L20.4,52.8L20.7,52.3L21.0,51.9L21.3,51.5L21.6,51.1L22.0,50.8L22.3,50.6L22.6,50.4L22.9,50.2L23.2,50.1L23.5,50.0L23.8,50.0L24.1,50.0L24.5,50.1L24.8,50.2L25.1,50.4L25.4,50.6L25.7,50.8L26.0,51.1L26.3,51.5L26.7,51.9L27.0,52.3L27.3,52.8L27.6,53.3L27.9,53.8L28.2,54.4L28.5,54.9L28.8,55.6L29.2,56.2L29.5,56.9L29.8,57.6L30.1,58.3L30.4,59.0L30.7,59.8L31.0,60.5L31.4,61.2L31.7,62.0L32.0,62.8L32.3,63.5L32.6,64.2L32.9,65.0L33.2,65.7L33.5,66.4L33.9,67.1L34.2,67.8L34.5,68.4L34.8,69.1L35.1,69.6L35.4,70.2L35.7,70.7L36.1,71.2L36.4,71.7L36.7,72.1L37.0,72.5L37.3,72.9L37.6,73.2L37.9,73.4L38.2,73.6L38.6,73.8L38.9,73.9L39.2,74.0L39.5,74.0L39.8,74.0L40.1,73.9L40.4,73.8L40.8,73.6L41.1,73.4L41.4,73.2L41.7,72.9L42.0,72.5L42.3,72.1L42.6,71.7L42.9,71.2L43.3,70.7L43.6,70.2L43.9,69.6L44.2,69.1L44.5,68.4L44.8,67.8L45.1,67.1L45.5,66.4L45.8,65.7L46.1,65.0L46.4,64.2L46.7,63.5L47.0,62.8L47.3,62.0L47.6,61.2L48.0,60.5L48.3,59.8L48.6,59.0L48.9,58.3L49.2,57.6L49.5,56.9L49.8,56.2L50.2,55.6L50.5,54.9L50.8,54.4L51.1,53.8L51.4,53.3L51.7,52.8L52.0,52.3L52.3,51.9L52.7,51.5L53.0,51.1L53.3,50.8L53.6,50.6L53.9,50.4L54.2,50.2L54.5,50.1L54.9,50.0L55.2,50.0L55.5,50.0L55.8,50.1L56.1,50.2L56.4,50.4L56.7,50.6L57.0,50.8L57.4,51.1L57.7,51.5L58.0,51.9L58.3,52.3L58.6,52.8L58.9,53.3L59.2,53.8L59.6,54.4L59.9,54.9L60.2,55.6L60.5,56.2L60.8,56.9L61.1,57.6L61.4,58.3L61.7,59.0L62.1,59.8L62.4,60.5L62.7,61.2L63.0,62.0L63.3,62.8L63.6,63.5L63.9,64.2L64.3,65.0L64.6,65.7L64.9,66.4L65.2,67.1L65.5,67.8L65.8,68.4L66.1,69.1L66.4,69.6L66.8,70.2L67.1,70.7L67.4,71.2L67.7,71.7L68.0,72.1L68.3,72.5L68.6,72.9L69.0,73.2L69.3,73.4L69.6,73.6L69.9,73.8L70.2,73.9L70.5,74.0L70.8,74.0L71.1,74.0L71.5,73.9L71.8,73.8L72.1,73.6L72.4,73.4L72.7,73.2L73.0,72.9L73.3,72.5L73.7,72.1L74.0,71.7L74.3,71.2L74.6,70.7L74.9,70.2L75.2,69.6L75.5,69.1L75.8,68.4L76.2,67.8L76.5,67.1L76.8,66.4L77.1,65.7L77.4,65.0L77.7,64.2L78.0,63.5L78.4,62.8L78.7,62.0L79.0,61.2L79.3,60.5L79.6,59.8L79.9,59.0L80.2,58.3L80.5,57.6L80.9,56.9L81.2,56.2L81.5,55.6L81.8,54.9L82.1,54.4L82.4,53.8L82.7,53.3L83.1,52.8L83.4,52.3L83.7,51.9L84.0,51.5L84.3,51.1L84.6,50.8L84.9,50.6L85.2,50.4L85.6,50.2L85.9,50.1L86.2,50.0L86.5,50.0L86.8,50.0L87.1,50.1L87.4,50.2L87.8,50.4L88.1,50.6L88.4,50.8L88.7,51.1L89.0,51.5L89.3,51.9L89.6,52.3L89.9,52.8L90.3,53.3L90.6,53.8L90.9,54.4L91.2,54.9L91.5,55.6L91.8,56.2L92.1,56.9L92.5,57.6L92.8,58.3L93.1,59.0L93.4,59.8L93.7,60.5L94.0,61.2L94.3,62.0L94.6,62.8L95.0,63.5L95.3,64.2L95.6,65.0L95.9,65.7L96.2,66.4L96.5,67.1L96.8,67.8L97.2,68.4L97.5,69.1L97.8,69.6L98.1,70.2L98.4,70.7L98.7,71.2L99.0,71.7L99.3,72.1L99.7,72.5L100.0,72.9L100.3,73.2L100.6,73.4L100.9,73.6L101.2,73.8L101.5,73.9L101.9,74.0L102.2,74.0L102.5,74.0L102.8,73.9L103.1,73.8L103.4,73.6L103.7,73.4L104.0,73.2L104.4,72.9L104.7,72.5L105.0,72.1L105.3,71.7L105.6,71.2L105.9,70.7L106.2,70.2L106.6,69.6L106.9,69.1L107.2,68.4L107.5,67.8L107.8,67.1L108.1,66.4L108.4,65.7L108.7,65.0L109.1,64.2L109.4,63.5L109.7,62.8L110.0,62.0" class="arrow"/><path d="M110,62V30" class="arrow bad thick"/><path d="M112.0,62.0L112.4,59.2L112.7,56.5L113.1,53.8L113.5,51.1L113.9,48.5L114.2,45.9L114.6,43.4L115.0,41.0L115.4,38.7L115.7,36.5L116.1,34.4L116.5,32.5L116.9,30.7L117.2,29.1L117.6,27.6L118.0,26.2L118.3,25.1L118.7,24.1L119.1,23.3L119.5,22.7L119.8,22.3L120.2,22.1L120.6,22.0L121.0,22.2L121.3,22.5L121.7,23.0L122.1,23.7L122.5,24.6L122.8,25.7L123.2,26.9L123.6,28.4L123.9,29.9L124.3,31.7L124.7,33.5L125.1,35.5L125.4,37.7L125.8,39.9L126.2,42.3L126.6,44.7L126.9,47.3L127.3,49.9L127.7,52.5L128.1,55.2L128.4,58.0L128.8,60.7L129.2,63.5L129.5,66.3L129.9,69.0L130.3,71.7L130.7,74.4L131.0,77.0L131.4,79.5L131.8,81.9L132.2,84.3L132.5,86.5L132.9,88.6L133.3,90.6L133.7,92.5L134.0,94.2L134.4,95.8L134.8,97.2L135.1,98.4L135.5,99.5L135.9,100.3L136.3,101.0L136.6,101.5L137.0,101.9L137.4,102.0L137.8,101.9L138.1,101.7L138.5,101.2L138.9,100.6L139.3,99.8L139.6,98.8L140.0,97.6L140.4,96.3L140.7,94.8L141.1,93.1L141.5,91.3L141.9,89.4L142.2,87.3L142.6,85.1L143.0,82.8L143.4,80.4L143.7,77.9L144.1,75.3L144.5,72.7L144.9,70.0L145.2,67.3L145.6,64.5L146.0,61.7L146.3,59.0L146.7,56.2L147.1,53.5L147.5,50.8L147.8,48.2L148.2,45.7L148.6,43.2L149.0,40.8L149.3,38.5L149.7,36.3L150.1,34.3L150.5,32.3L150.8,30.5L151.2,28.9L151.6,27.4L151.9,26.1L152.3,25.0L152.7,24.0L153.1,23.3L153.4,22.7L153.8,22.3L154.2,22.0L154.6,22.0L154.9,22.2L155.3,22.5L155.7,23.1L156.1,23.8L156.4,24.7L156.8,25.8L157.2,27.1L157.5,28.5L157.9,30.1L158.3,31.8L158.7,33.7L159.0,35.7L159.4,37.9L159.8,40.1L160.2,42.5L160.5,45.0L160.9,47.5L161.3,50.1L161.7,52.8L162.0,55.5L162.4,58.2L162.8,61.0L163.1,63.8L163.5,66.5L163.9,69.2L164.3,71.9L164.6,74.6L165.0,77.2L165.4,79.7L165.8,82.1L166.1,84.5L166.5,86.7L166.9,88.8L167.3,90.8L167.6,92.7L168.0,94.4L168.4,95.9L168.7,97.3L169.1,98.5L169.5,99.5L169.9,100.4L170.2,101.1L170.6,101.6L171.0,101.9L171.4,102.0L171.7,101.9L172.1,101.7L172.5,101.2L172.9,100.5L173.2,99.7L173.6,98.7L174.0,97.5L174.3,96.2L174.7,94.7L175.1,93.0L175.5,91.2L175.8,89.2L176.2,87.1L176.6,84.9L177.0,82.6L177.3,80.2L177.7,77.7L178.1,75.1L178.5,72.4L178.8,69.7L179.2,67.0L179.6,64.3L179.9,61.5L180.3,58.7L180.7,56.0L181.1,53.3L181.4,50.6L181.8,48.0L182.2,45.4L182.6,43.0L182.9,40.6L183.3,38.3L183.7,36.1L184.1,34.1L184.4,32.2L184.8,30.4L185.2,28.8L185.5,27.3L185.9,26.0L186.3,24.9L186.7,24.0L187.0,23.2L187.4,22.6L187.8,22.2L188.2,22.0L188.5,22.0L188.9,22.2L189.3,22.6L189.7,23.1L190.0,23.9L190.4,24.8L190.8,25.9L191.1,27.2L191.5,28.6L191.9,30.2L192.3,32.0L192.6,33.9L193.0,35.9L193.4,38.1L193.8,40.4L194.1,42.7L194.5,45.2L194.9,47.7L195.3,50.4L195.6,53.0L196.0,55.7L196.4,58.5L196.7,61.2L197.1,64.0L197.5,66.8L197.9,69.5L198.2,72.2L198.6,74.8L199.0,77.4L199.4,79.9L199.7,82.4L200.1,84.7L200.5,86.9L200.9,89.0L201.2,91.0L201.6,92.8L202.0,94.5L202.3,96.0L202.7,97.4L203.1,98.6L203.5,99.6L203.8,100.5L204.2,101.1L204.6,101.6L205.0,101.9L205.3,102.0L205.7,101.9L206.1,101.6L206.5,101.1L206.8,100.5L207.2,99.6L207.6,98.6L207.9,97.4L208.3,96.0L208.7,94.5L209.1,92.8L209.4,91.0L209.8,89.0L210.2,86.9L210.6,84.7L210.9,82.4L211.3,79.9L211.7,77.4L212.1,74.8L212.4,72.2L212.8,69.5L213.2,66.8L213.5,64.0L213.9,61.2L214.3,58.5L214.7,55.7L215.0,53.0L215.4,50.4L215.8,47.7L216.2,45.2L216.5,42.7L216.9,40.4L217.3,38.1L217.7,35.9L218.0,33.9L218.4,32.0L218.8,30.2L219.1,28.6L219.5,27.2L219.9,25.9L220.3,24.8L220.6,23.9L221.0,23.1L221.4,22.6L221.8,22.2L222.1,22.0L222.5,22.0L222.9,22.2L223.3,22.6L223.6,23.2L224.0,24.0" class="arrow"/><text x="120" y="122" class="mid small t-bad">click</text></svg>
+    <h4>It ticks when a volume changes</h4>
+    <p>A new volume in the middle of a wave is a jump, as at the seam of a loop.</p>
+    <p class="cost"><b>Fix:</b> never set a volume, fade to it. One frame, 17 ms, is enough.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two threads write to the same number."><rect x="20" y="30" width="70" height="34" rx="5" class="cpu"/><text x="55" y="51" class="mid small">game</text><rect x="150" y="30" width="70" height="34" rx="5" class="gpu"/><text x="185" y="51" class="mid small">sound</text><rect x="92" y="84" width="56" height="24" rx="4" class="bad"/><text x="120" y="100" class="mid small">gain</text><path d="M62,66L96,84" class="arrow bad" marker-end="url(#ah-bad)"/><path d="M178,66L144,84" class="arrow bad" marker-end="url(#ah-bad)"/></svg>
+    <h4>Rare noises that nobody can repeat</h4>
+    <p>The game changes what the audio thread is reading.</p>
+    <p class="cost"><b>Fix:</b> use only what the library allows from other threads, and run the thread sanitizer.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Ten equal marks in a row, like the teeth of a saw."><rect x="26" y="40" width="7" height="44" class="bad"/><rect x="46" y="40" width="7" height="44" class="bad"/><rect x="66" y="40" width="7" height="44" class="bad"/><rect x="86" y="40" width="7" height="44" class="bad"/><rect x="106" y="40" width="7" height="44" class="bad"/><rect x="126" y="40" width="7" height="44" class="bad"/><rect x="146" y="40" width="7" height="44" class="bad"/><rect x="166" y="40" width="7" height="44" class="bad"/><rect x="186" y="40" width="7" height="44" class="bad"/><rect x="206" y="40" width="7" height="44" class="bad"/><text x="120" y="112" class="mid small t-bad">tak tak tak tak</text></svg>
+    <h4>Steps like a sewing machine</h4>
+    <p>The same samples, equally loud, again and again. The ear hears it at once.</p>
+    <p class="cost"><b>Fix:</b> another pitch and volume for each. Start them when the paw comes down, not by a clock.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A sound starts again in every frame, so only its first moment is heard."><path d="M24,84V44L50,84" class="arrow bad"/><path d="M57,84V44L83,84" class="arrow bad"/><path d="M90,84V44L116,84" class="arrow bad"/><path d="M123,84V44L149,84" class="arrow bad"/><path d="M156,84V44L182,84" class="arrow bad"/><path d="M189,84V44L215,84" class="arrow bad"/><text x="120" y="112" class="mid small t-bad">rrrrrrr</text></svg>
+    <h4>A buzz in place of a chime</h4>
+    <p>"The lantern is lit" is true in every frame, so the sound starts in every frame.</p>
+    <p class="cost"><b>Fix:</b> ask for the change: lit now, and not lit before.</p>
+  </div>
+</div>
+
+<h2 id="quiz"><span class="n">10</span>Check yourself</h2>
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>An enemy must be heard from twice as far away, but it must not be louder when it stands next to you. What do you change?</summary>
+  <p><i>near</i>, from 1.5 to 3 m. At 12 m the volume is then 3 / 12 and not 1.5 / 12. Nearer than 1.5 m both give 1, and from 3 m on it is twice as loud as before. A larger volume v would make it louder at every distance, also the nearest.</p>
+</details>
+<details class="quiz">
+  <summary>Someone stands exactly behind you, 6 m away, and someone else exactly in front of you, 6 m away. What is different in your ears with the formula of section 4?</summary>
+  <p>Nothing. Both are 90° from each loudspeaker, so the dot products are 0, and each ear gets 0.25 · 0.5 = 0.125 of both. Volumes alone cannot tell front from back. Two things help: turn the head, and a sound in front moves to the other side than one behind; or, in headphones, use filters for the shape of the ear (HRTF), which change how the sound is colored and not only how loud it is.</p>
+</details>
+<details class="quiz">
+  <summary>The game stops for 200 ms to load a level part. The music goes on without a gap, but the sound of a falling stone comes late. Why not both?</summary>
+  <p>The music was already playing, and the audio thread needs nobody to go on with it. That the stone hit the ground is a message from the game, and the game was busy. The audio thread can only play what it has been told.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>The engine has no sound, and it needs none: nothing in a sound depends on how a picture is drawn. The game of <samp>examples/42_fox_game</samp> brings its own library, <a href="https://miniaud.io">miniaudio</a>, a single header. Only this example is linked with it. And it has no sound files: <code>makeSound</code> computes all twelve sounds when the game starts, in less than a tenth of a second.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="The game's rules and the camera lead to GameSounds, which leads to miniaudio's thread, which leads to the loudspeaker or to a WAV file. The samples of synth.cpp lead to miniaudio too. The engine stands apart.">
+    <rect x="20" y="20" width="170" height="74" rx="8" class="cpu"/><text x="105" y="44" class="mid mono">Game</text><text x="105" y="62" class="mid small">rules, no engine</text><text x="105" y="80" class="mid small">this frame and the last</text>
+    <rect x="20" y="110" width="170" height="46" rx="8" class="cpu"/><text x="105" y="130" class="mid mono">FollowCamera</text><text x="105" y="147" class="mid small">where the ears look</text>
+    <rect x="260" y="50" width="180" height="76" rx="8" class="cpu"/><text x="350" y="76" class="mid mono">GameSounds</text><text x="350" y="95" class="mid small">once a frame:</text><text x="350" y="112" class="mid small">volumes, places, starts</text>
+    <path d="M192,57L256,76" class="arrow cpu" marker-end="url(#ah-cpu)"/><path d="M192,132L256,106" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="510" y="50" width="130" height="76" rx="8" class="gpu"/><text x="575" y="76" class="mid title">miniaudio</text><text x="575" y="95" class="mid small">its own thread:</text><text x="575" y="112" class="mid small">32 voices, 2 ears</text>
+    <path d="M442,88H506" class="arrow" marker-end="url(#ah)"/><path d="M642,76H690" class="arrow gpu" marker-end="url(#ah-gpu)"/><text x="716" y="80" class="mid small">device</text><path d="M642,104H690" class="arrow gpu dashed" marker-end="url(#ah-gpu)"/><text x="716" y="108" class="mid small">WAV</text>
+    <rect x="260" y="176" width="180" height="50" rx="8" class="mem"/><text x="350" y="197" class="mid mono">makeSound</text><text x="350" y="215" class="mid small">12 sounds, once at the start</text>
+    <path d="M442,200H575V130" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="20" y="176" width="170" height="50" rx="8" class="box"/><text x="105" y="197" class="mid mono">Engine</text><text x="105" y="215" class="mid small">draws, hears nothing</text>
+  </svg>
+  <figcaption>The audio thread reads the samples and never changes them, so all voices share them.</figcaption>
+</figure>
+
+<p>With <samp>--wav demo.wav</samp> the same mixer writes a file in place of playing. It follows the game's time and not the clock's, so a headless run gives the same file each time. This is the sound of the whole demo:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="The loudness of the demo over 38 seconds, the left ear above and the right ear below the middle. Peaks are marked: five lanterns, two shades that notice the fox, the gate and the morning.">
+    <path d="M20,90L20.0,81.3L22.6,80.4L25.1,79.5L27.7,80.0L30.3,79.5L32.9,80.2L35.4,80.4L38.0,80.7L40.6,80.5L43.1,80.0L45.7,76.5L48.3,78.1L50.9,78.2L53.4,79.1L56.0,79.7L58.6,79.9L61.1,78.8L63.7,79.5L66.3,80.0L68.9,80.7L71.4,79.9L74.0,81.4L76.6,81.6L79.1,81.8L81.7,84.7L84.3,84.7L86.9,83.4L89.4,85.5L92.0,83.5L94.6,82.9L97.1,85.2L99.7,85.1L102.3,82.4L104.9,84.9L107.4,83.3L110.0,83.3L112.6,83.8L115.1,82.1L117.7,80.1L120.3,81.5L122.9,81.5L125.4,82.7L128.0,84.2L130.6,84.0L133.1,83.2L135.7,83.2L138.3,83.9L140.9,80.4L143.4,81.7L146.0,79.8L148.6,78.6L151.1,79.5L153.7,79.1L156.3,78.0L158.9,77.4L161.4,77.8L164.0,67.9L166.6,66.4L169.1,70.5L171.7,74.6L174.3,74.8L176.9,75.0L179.4,81.7L182.0,80.8L184.6,82.9L187.1,82.1L189.7,80.2L192.3,79.7L194.9,80.5L197.4,78.2L200.0,81.5L202.6,79.9L205.1,80.8L207.7,82.9L210.3,83.9L212.9,82.5L215.4,81.7L218.0,82.7L220.6,80.7L223.1,80.9L225.7,82.2L228.3,83.2L230.9,84.8L233.4,83.8L236.0,83.7L238.6,82.5L241.1,79.7L243.7,80.2L246.3,78.9L248.9,78.0L251.4,77.8L254.0,78.5L256.6,77.5L259.1,80.7L261.7,81.2L264.3,80.2L266.9,79.8L269.4,80.6L272.0,77.8L274.6,81.0L277.1,80.4L279.7,80.0L282.3,80.6L284.9,81.0L287.4,79.8L290.0,80.0L292.6,71.3L295.1,79.6L297.7,80.4L300.3,80.7L302.9,75.0L305.4,77.6L308.0,84.2L310.6,85.1L313.1,85.7L315.7,75.3L318.3,84.2L320.9,84.4L323.4,84.0L326.0,83.9L328.6,77.1L331.1,79.7L333.7,84.4L336.3,84.6L338.9,84.7L341.4,83.5L344.0,75.7L346.6,76.6L349.1,67.2L351.7,76.7L354.3,80.0L356.9,82.4L359.4,82.6L362.0,84.2L364.6,84.5L367.1,83.3L369.7,82.8L372.3,79.0L374.9,73.3L377.4,79.4L380.0,79.1L382.6,79.3L385.1,79.2L387.7,78.8L390.3,79.0L392.9,79.2L395.4,78.7L398.0,79.3L400.6,79.4L403.1,80.2L405.7,80.6L408.3,83.1L410.9,81.4L413.4,83.4L416.0,82.8L418.6,82.1L421.1,81.3L423.7,81.2L426.3,78.6L428.9,79.6L431.4,81.5L434.0,82.3L436.6,81.9L439.1,82.7L441.7,81.8L444.3,81.9L446.9,83.2L449.4,84.3L452.0,83.6L454.6,84.0L457.1,83.2L459.7,82.9L462.3,84.2L464.9,84.2L467.4,82.2L470.0,83.4L472.6,82.3L475.1,72.2L477.7,50.1L480.3,61.0L482.9,70.7L485.4,75.6L488.0,77.4L490.6,80.3L493.1,81.5L495.7,81.4L498.3,80.6L500.9,71.8L503.4,76.2L506.0,80.0L508.6,78.9L511.1,80.2L513.7,80.9L516.3,79.6L518.9,80.1L521.4,80.1L524.0,79.5L526.6,78.7L529.1,79.7L531.7,79.8L534.3,81.5L536.9,83.6L539.4,83.7L542.0,84.2L544.6,84.2L547.1,83.4L549.7,81.2L552.3,80.6L554.9,80.7L557.4,81.8L560.0,83.0L562.6,84.0L565.1,83.2L567.7,83.3L570.3,80.7L572.9,78.9L575.4,79.4L578.0,60.7L580.6,67.7L583.1,79.6L585.7,81.8L588.3,82.0L590.9,81.0L593.4,83.6L596.0,81.9L598.6,80.4L601.1,80.4L603.7,79.8L606.3,78.3L608.9,79.3L611.4,78.8L614.0,77.1L616.6,74.7L619.1,76.3L621.7,74.1L624.3,73.0L626.9,71.7L629.4,70.9L632.0,68.4L634.6,65.7L637.1,60.8L639.7,59.1L642.3,63.8L644.9,66.3L647.4,63.6L650.0,72.7L652.6,76.0L655.1,83.4L657.7,83.5L660.3,84.7L662.9,83.5L665.4,84.4L668.0,85.6L670.6,85.6L673.1,83.3L675.7,85.5L678.3,84.6L680.9,71.4L683.4,62.2L686.0,57.1L688.6,53.6L691.1,49.9L693.7,48.8L696.3,48.0L698.9,50.9L701.4,56.7L704.0,61.9L706.6,64.5L709.1,68.6L711.7,71.6L714.3,74.1L716.9,75.6L719.4,77.2L722.0,79.2L724.6,80.5L727.1,81.3L729.7,81.6L732.3,82.0L734.9,83.1L737.4,83.2L740,90Z" class="cpu"/><path d="M20,94L20.0,102.5L22.6,103.3L25.1,104.2L27.7,103.9L30.3,104.3L32.9,103.5L35.4,103.0L38.0,102.8L40.6,102.8L43.1,102.6L45.7,120.3L48.3,131.5L50.9,128.6L53.4,117.2L56.0,110.6L58.6,108.0L61.1,107.0L63.7,105.8L66.3,105.1L68.9,104.8L71.4,105.1L74.0,103.2L76.6,103.0L79.1,102.7L81.7,99.6L84.3,99.2L86.9,100.5L89.4,99.1L92.0,101.2L94.6,102.2L97.1,100.7L99.7,100.7L102.3,102.7L104.9,100.0L107.4,101.3L110.0,101.2L112.6,101.4L115.1,104.0L117.7,106.1L120.3,105.1L122.9,105.1L125.4,103.3L128.0,102.1L130.6,102.0L133.1,102.3L135.7,103.8L138.3,104.3L140.9,113.6L143.4,119.1L146.0,122.2L148.6,122.7L151.1,116.1L153.7,109.8L156.3,110.1L158.9,113.3L161.4,113.1L164.0,120.3L166.6,124.7L169.1,121.3L171.7,113.8L174.3,110.2L176.9,105.6L179.4,103.0L182.0,103.8L184.6,101.9L187.1,100.7L189.7,103.3L192.3,101.4L194.9,100.6L197.4,102.7L200.0,101.2L202.6,101.8L205.1,101.8L207.7,101.1L210.3,99.4L212.9,100.7L215.4,100.2L218.0,97.9L220.6,98.8L223.1,98.6L225.7,97.5L228.3,97.8L230.9,97.8L233.4,99.6L236.0,100.1L238.6,100.2L241.1,101.7L243.7,101.7L246.3,102.0L248.9,103.9L251.4,105.2L254.0,104.0L256.6,105.4L259.1,102.9L261.7,102.7L264.3,103.1L266.9,103.0L269.4,102.2L272.0,104.1L274.6,101.5L277.1,102.5L279.7,102.7L282.3,103.2L284.9,102.8L287.4,104.1L290.0,103.9L292.6,112.0L295.1,103.9L297.7,103.0L300.3,102.2L302.9,108.4L305.4,105.8L308.0,99.7L310.6,98.7L313.1,97.8L315.7,109.4L318.3,99.0L320.9,97.0L323.4,96.9L326.0,97.3L328.6,107.1L331.1,105.8L333.7,99.2L336.3,98.9L338.9,99.0L341.4,99.7L344.0,108.3L346.6,107.5L349.1,116.7L351.7,125.5L354.3,123.3L356.9,113.5L359.4,107.8L362.0,103.7L364.6,101.6L367.1,102.6L369.7,102.8L372.3,107.1L374.9,110.0L377.4,104.9L380.0,105.2L382.6,104.6L385.1,104.9L387.7,105.4L390.3,105.0L392.9,104.8L395.4,104.3L398.0,103.6L400.6,103.1L403.1,102.5L405.7,101.9L408.3,100.2L410.9,102.2L413.4,100.9L416.0,101.8L418.6,103.4L421.1,110.4L423.7,118.7L426.3,127.2L428.9,125.2L431.4,117.6L434.0,111.7L436.6,113.3L439.1,115.2L441.7,113.7L444.3,109.6L446.9,104.0L449.4,99.8L452.0,101.2L454.6,100.6L457.1,101.9L459.7,101.8L462.3,99.6L464.9,99.1L467.4,101.7L470.0,100.8L472.6,102.8L475.1,104.5L477.7,107.5L480.3,105.2L482.9,104.5L485.4,104.5L488.0,104.1L490.6,102.2L493.1,101.1L495.7,101.2L498.3,101.1L500.9,110.1L503.4,104.4L506.0,102.0L508.6,103.3L511.1,103.0L513.7,102.8L516.3,103.8L518.9,102.9L521.4,102.4L524.0,103.2L526.6,102.6L529.1,101.3L531.7,101.1L534.3,101.9L536.9,98.7L539.4,99.6L542.0,98.9L544.6,96.9L547.1,96.9L549.7,99.3L552.3,98.6L554.9,99.3L557.4,99.6L560.0,98.3L562.6,98.3L565.1,100.3L567.7,99.8L570.3,100.5L572.9,101.9L575.4,100.1L578.0,107.9L580.6,111.2L583.1,110.3L585.7,106.7L588.3,104.5L590.9,103.1L593.4,101.3L596.0,101.5L598.6,103.3L601.1,103.9L603.7,103.9L606.3,104.6L608.9,103.5L611.4,103.2L614.0,105.2L616.6,105.2L619.1,102.9L621.7,105.1L624.3,103.0L626.9,102.4L629.4,104.1L632.0,103.0L634.6,101.6L637.1,105.0L639.7,106.4L642.3,106.9L644.9,107.2L647.4,110.5L650.0,108.6L652.6,107.0L655.1,100.8L657.7,101.2L660.3,99.4L662.9,101.2L665.4,99.7L668.0,98.5L670.6,98.5L673.1,100.9L675.7,98.6L678.3,99.5L680.9,112.7L683.4,121.8L686.0,127.0L688.6,130.4L691.1,134.1L693.7,135.2L696.3,136.0L698.9,133.1L701.4,127.3L704.0,122.1L706.6,119.6L709.1,115.4L711.7,112.4L714.3,109.9L716.9,108.4L719.4,106.8L722.0,104.8L724.6,103.6L727.1,102.8L729.7,102.4L732.3,102.0L734.9,100.9L737.4,100.8L740,94Z" class="gpu"/>
+    <text x="12" y="40" class="small">left</text><text x="12" y="156" class="small">right</text>
+    <path d="M46.5,26V160" class="arrow dashed"/><text x="46.5" y="18" class="mid small title">L</text><path d="M139.0,26V160" class="arrow dashed"/><text x="139.0" y="18" class="mid small title">S</text><path d="M164.9,26V160" class="arrow dashed"/><text x="164.9" y="18" class="mid small title">L</text><path d="M349.1,26V160" class="arrow dashed"/><text x="349.1" y="18" class="mid small title">L</text><path d="M420.2,26V160" class="arrow dashed"/><text x="420.2" y="18" class="mid small title">S</text><path d="M477.2,26V160" class="arrow dashed"/><text x="477.2" y="18" class="mid small title">L</text><path d="M578.4,26V160" class="arrow dashed"/><text x="578.4" y="18" class="mid small title">L</text><path d="M616.3,26V160" class="arrow dashed"/><text x="616.3" y="18" class="mid small title">G</text><path d="M682.2,26V160" class="arrow dashed"/><text x="682.2" y="18" class="mid small title">M</text>
+    <text x="20" y="182" class="small t-faint">0 s</text><text x="740" y="182" class="end small t-faint">38 s</text>
+  </svg>
+  <figcaption>Loudness in each ear. The marks are lanterns (L), a shade that notices the fox (S), the gate (G) and the morning (M). No sample of the file reaches 1.</figcaption>
+</figure>
+
+<h3>What the game chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>The fox's game</th></tr>
+  <tr><td>Samples</td><td>48,000 a second (<code>SAMPLE_RATE</code>), one channel for each sound and two for the mix</td></tr>
+  <tr><td>Distance</td><td>miniaudio's inverse model, <i>near</i> is 1.5 m (<code>NEAR_DISTANCE</code>)</td></tr>
+  <tr><td>Ears</td><td>at the fox's head, and they look where the camera looks (<code>FollowCamera::getForward</code>)</td></tr>
+  <tr><td>A shade's voice</td><td>two loops, <code>SHADE_HUM</code> and <code>SHADE_BREATH</code>. In a chase both are louder and 35 % higher.</td></tr>
+  <tr><td>Walls</td><td>one <code>castRay</code> a frame for each shade, and the breath follows it in 0.2 s</td></tr>
+  <tr><td>Steps</td><td>start with each new <a href="enemy-behavior.html#in-rasm">paw print</a>, which the animation's events make. Four voices.</td></tr>
+  <tr><td>Lanterns</td><td>each new light is the next note of a scale</td></tr>
+  <tr><td>Volumes</td><td>fades of 1/60 s (<code>ma_sound_set_fade_in_pcm_frames</code>)</td></tr>
+</table>
+</div>
+
+<p>A call of <code>GameSounds::update</code> takes the game's thread about 0.02 ms (Apple M4 Pro, Release).</p>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The sounds, computed</td><td><code>makeSound</code> in <code>examples/42_fox_game/synth.cpp</code>; the seam of a loop is <code>closeLoop</code></td></tr>
+  <tr><td>Voices, volumes, ears, walls</td><td><code>GameSounds::update</code> in <code>examples/42_fox_game/gameSounds.cpp</code></td></tr>
+  <tr><td>The library itself</td><td><code>examples/42_fox_game/miniaudioImpl.cpp</code>, and its switches in <code>examples/CMakeLists.txt</code></td></tr>
+  <tr><td>Where it comes from</td><td>the feature <code>examples</code> in <code>vcpkg.json</code>, which <code>RASM_BUILD_EXAMPLES</code> turns on</td></tr>
+  <tr><td>The tests</td><td><code>tests/foxGameTests.cpp</code>: every sound fits between −1 and 1, and ends in silence or repeats without a jump</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>RASM's libraries never link an audio library. An application brings the one it likes.</li>
+    <li>A volume of a voice is set with a fade. <code>ma_sound_set_volume</code> with miniaudio's own smoothing writes what the audio thread reads.</li>
+    <li>miniaudio's switches change its structs. They are compile definitions of the whole example, never a <code>#define</code> in one file.</li>
+    <li>A headless run opens no audio device. Without a device the game plays on in silence.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li><a href="http://www.rossbencina.com/code/real-time-audio-programming-101-time-waits-for-nothing">Ross Bencina, "Real-time audio programming 101: time waits for nothing"</a>: what the audio thread must not do, and why.</li>
+  <li><a href="https://miniaud.io/docs/manual/index.html">miniaudio, Programming Manual</a>: the engine, sounds, listeners and the node graph.</li>
+  <li><a href="https://www.openal.org/documentation/openal-1.1-specification.pdf">OpenAL 1.1 Specification</a>, section 3.4: the distance models that most libraries use.</li>
+  <li><a href="https://gameprogrammingpatterns.com/event-queue.html">Robert Nystrom, "Event Queue", in <i>Game Programming Patterns</i></a>: messages to a sound system, built step by step.</li>
+  <li><a href="character-movement.html">A character and its camera</a>, <a href="enemy-behavior.html">Enemies that see, chase and give up</a>: the rest of the game.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

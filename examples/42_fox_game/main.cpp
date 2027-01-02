@@ -6,19 +6,23 @@
 //   Space         jump
 //   mouse         turn the camera; Tab lets go of the mouse and takes it again
 //   R             start over
+//   M             sound off and on
 //   Escape        quit
 //
 // Options:
 //   --demo        the game plays itself, which it always does under --headless
 //   --skip S      start S seconds into the demo
+//   --wav FILE    write the sound to a WAV file instead of playing it; without it a --headless run is silent
 //   --plain       without the effects: no ambient occlusion, environment shadows, soft shadows, fog, bloom or TAA
 //
 // Each part has one job: level.cpp is the place, game.cpp the rules and shades.cpp the enemies (no engine in these:
 // tests/foxGameTests.cpp plays the game on the CPU), followCamera.cpp the camera, scenery.cpp what the place looks like,
-// effects.cpp smoke, sparks, dust and paw prints, and this file joins them.
+// effects.cpp smoke, sparks, dust and paw prints, synth.cpp makes the sounds and gameSounds.cpp plays them, through
+// miniaudio, a library that only this example uses. This file joins them.
 #include "effects.h"
 #include "followCamera.h"
 #include "game.h"
+#include "gameSounds.h"
 #include "level.h"
 #include "scenery.h"
 
@@ -39,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 
 namespace
 {
@@ -80,6 +85,7 @@ namespace
         bool jump = false;
         bool restart = false;
         bool toggleMouse = false;
+        bool toggleSound = false;
         glm::vec2 mouse = glm::vec2(0.0f);
     };
 }
@@ -158,6 +164,9 @@ namespace
                 break;
             case rasm::Key::TAB:
                 input.toggleMouse = input.toggleMouse || (event.down && !event.repeat);
+                break;
+            case rasm::Key::M:
+                input.toggleSound = input.toggleSound || (event.down && !event.repeat);
                 break;
             default:
                 break;
@@ -242,7 +251,7 @@ namespace
         else if (lit > 0 || demo)
             ImGui::Text("Lanterns %u of %u", lit, LANTERN_COUNT);
         else
-            ImGui::TextUnformatted("Light the five lanterns.   WASD run   Shift walk   Space jump   Mouse look");
+            ImGui::TextUnformatted("Light the five lanterns.   WASD run   Shift walk   Space jump   Mouse look   M sound");
         ImGui::End();
     }
 #endif
@@ -254,12 +263,15 @@ int main(int argc, char **argv)
     bool demoOn = args.headless;
     bool effects = true;
     float skip = 0.0f;
+    const char *wavPath = nullptr;
     for (int i = 1; i < argc; ++i)
     {
         demoOn = demoOn || std::strcmp(argv[i], "--demo") == 0;
         effects = effects && std::strcmp(argv[i], "--plain") != 0;
         if (std::strcmp(argv[i], "--skip") == 0 && i + 1 < argc)
             skip = static_cast<float>(std::atof(argv[i + 1]));
+        if (std::strcmp(argv[i], "--wav") == 0 && i + 1 < argc)
+            wavPath = argv[i + 1];
     }
     rasm::EngineConfig config = {.appName = "example_42",
                                  .windowWidth = 1280,
@@ -332,6 +344,10 @@ int main(int argc, char **argv)
     for (float time = 0.0f; demoOn && time < skip; time += 1.0f / 60.0f)
         playDemo(1.0f / 60.0f);
 
+    std::optional<GameSounds> sounds;
+    if (!args.headless || wavPath != nullptr)
+        sounds.emplace(game, wavPath);
+
     Keys keys;
     uint32_t caughtShown = 0;
     bool mouseGrabbed = !demoOn;
@@ -358,6 +374,8 @@ int main(int argc, char **argv)
         if (player.toggleMouse)
             mouseGrabbed = !mouseGrabbed;
         engine.setMouseGrab(mouseGrabbed);
+        if (player.toggleSound && sounds)
+            sounds->toggleMute();
 
         if (demoOn)
             playDemo(seconds);
@@ -388,10 +406,14 @@ int main(int argc, char **argv)
             updateFlame(engine, scenery, game.level, i, game.lanterns[i].flame, engine.getAnimationTime());
         // A little deeper than the rules' gate, whose top ends level with the ground.
         engine.updateTransform(scenery.gate, {.position = glm::dvec3(0.0, static_cast<double>(-(GATE_HEIGHT + 0.05f) * game.gateOpen), 0.0)});
-        updateEffects(engine, looks, game, glm::smoothstep(NIGHT_SUN, MORNING_SUN, sunHeight), seconds);
+        const float day = glm::smoothstep(NIGHT_SUN, MORNING_SUN, sunHeight);
+        updateEffects(engine, looks, game, day, seconds);
+        if (sounds)
+            sounds->update(game, follow, looks.printCount, day, seconds);
         engine.setCameraTransform(camera, {.position = follow.getPosition(), .rotation = follow.getRotation()});
         setShadows(view, game, scenery, sun, effects);
         engine.render(&view, 1);
     }
-    return exampleExit(args);
+    const int result = exampleExit(args);
+    return wavPath != nullptr && !sounds->isFileWhole() ? 1 : result;
 }

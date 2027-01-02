@@ -777,7 +777,7 @@
     <li>A barrier's sync and access must fit each other, and the queue. <samp>NO_ACCESS</samp> is a bit of its own, not 0.</li>
     <li>Check every <samp>HRESULT</samp>, and give a failure that may mean a lost device to <code>checkDeviceRemoved</code>.</li>
     <li>A missing feature is a question to the device, such as <code>hasMeshShaders</code>, and the renderer has a second path. Never test for the backend.</li>
-    <li>Test with <code>enableValidation</code>, on a GPU and on WARP. It turns on the debug layer and the GPU-based validation, and their messages start with <samp>[D3D12 validation]</samp>.</li>
+    <li>Test with <code>enableValidation</code>, on a GPU and on WARP. It turns on the debug layer and the GPU-based validation, and their messages start with <samp>[D3D12 validation]</samp>. Where the GPU-based part is too slow, as for a heavy frame on WARP, the environment variable <code>RASM_D3D12_GPU_VALIDATION</code> at 0 leaves it out.</li>
   </ul>
 </div>
 
