@@ -29,11 +29,6 @@ float fromDepthBits(uint bits)
     return asfloat((bits & 0x80000000) != 0 ? bits & 0x7FFFFFFF : ~bits);
 }
 
-bool isOrthographic(GpuPtr<SceneData> scene)
-{
-    return (*scene).projection[3][3] != 0.0;
-}
-
 // The depths the weights span: the CPU's steady range (weightedBlend.cpp), or this frame's from the cull until the CPU
 // has one.
 float2 getWeightedDepths(GpuPtr<SceneData> scene)

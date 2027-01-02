@@ -180,6 +180,15 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
     float3x3 modelMat3          = (float3x3)modelMat;
     float handedness            = determinant(modelMat3) < 0.0 ? -1.0 : 1.0;
     output.worldTangent         = float4(mul(modelMat3, vert.tangent.xyz), vert.tangent.w * handedness);
+    // An orthographic zoom makes a pixel small and leaves the camera where it is, so next to the camera's distance a step
+    // on the surface is lost in a float's rounding. The object's own depth leaves its position here, which keeps the plane.
+    if (normalLength2 < 1e-12 && isOrthographic(pc.scene))
+    {
+        float3 origin           = mul(modelMat, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float3 backward         = viewMat[2].xyz;
+        // The brackets matter: the vertex's own small offset is added to a small sum.
+        output.worldTangent     = float4(mul(modelMat3, vert.pos) + (origin - backward * dot(backward, origin)), FLAT_POSITION);
+    }
 #if defined(RASM_GLYPHS)
     output.color                = gGlyph.color;
 #else
@@ -476,7 +485,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
 #endif
 #if defined(RASM_DEBUG_VIEW)
     // A debug view (Engine::setDebugView) shows a value of the fragment instead of its shading; cut-outs still cut.
-    return TO_OUTPUT(getDebugColor(pc.scene, model, input.worldPosition, getSurfaceNormal(input.worldNormal, input.worldPosition, isBackFace(input.handedness, isFrontFace)),
+    return TO_OUTPUT(getDebugColor(pc.scene, model, input.worldPosition, getSurfaceNormal(input.worldNormal, input.worldTangent, input.worldPosition, isBackFace(input.handedness, isFrontFace)),
                                    input.worldTangent, input.uv0, input.uv1, input.uv2, input.clipPosition.xy, isBackFace(input.handedness, isFrontFace), input.lod, input.meshlet));
 #else
 #if !defined(RASM_PLAIN)
@@ -613,7 +622,7 @@ PickOutput pickMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)
     if (((*model).flags & MATERIAL_WEIGHTED) != 0 && getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a) < getPickMinAlpha())
         discard;
 #endif
-    float3 normal = normalize(getSurfaceNormal(input.worldNormal, input.worldPosition, backFace));
+    float3 normal = normalize(getSurfaceNormal(input.worldNormal, input.worldTangent, input.worldPosition, backFace));
     if (backFace)
         normal = -normal;
     PickOutput output;

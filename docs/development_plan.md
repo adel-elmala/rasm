@@ -223,7 +223,7 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
 - [ ] Feature edges, and drawings with hidden lines removed or dashed.
 - [x] Assemblies of many repeated parts: one copy of a glTF mesh that many nodes use (`P17`) (done 2027-01-02).
 - [ ] Prints: an export with the view's shadows (`D58`).
-- [ ] Flat normals that stay clean in a deep orthographic zoom (`D88`): CAD exports often have no normals.
+- [x] Flat normals that stay clean in a deep orthographic zoom (`D88`): CAD exports often have no normals (done 2027-01-02).
 - [ ] A CAD example on a real assembly, in orthographic views with dimensions, sections and a part list.
 
 RASM draws triangles and does not read STEP or other CAD formats: the application converts them.

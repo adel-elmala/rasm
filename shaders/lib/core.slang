@@ -696,16 +696,32 @@ float2 applyTextureTransform(TextureTransform transform, float2 uv)
     return float2(dot(transform.matrix.xy, uv), dot(transform.matrix.zw, uv)) + transform.offset;
 }
 
+// The tangent's w of a vertex without a normal in an orthographic view: xyz is then a position, for getSurfaceNormal. So
+// large that a triangle with only one such corner has no tangent anywhere, as its tangent would be part position.
+static const float FLAT_POSITION = 1e6;
+
+bool hasFlatPosition(float4 tangent)
+{
+    return abs(tangent.w) > 1.5;
+}
+
 // A mesh's tangent frame follows its own UVs. A normal map sampled through a transform needs the frame of the transformed
 // ones: its x points where the new u grows, its y where the new v falls (cross(N, T) * w, as glTF has it). Interpolation
 // shortens the normal, and with it the bitangent, so the tangent is scaled alike; the result's length is free, since
 // getNormalFromMap normalizes it. w = 0 (no tangents) stays 0: that frame comes from the sampled UVs.
 float4 transformTangent(TextureTransform transform, float3 normal, float4 tangent)
 {
+    if (hasFlatPosition(tangent))
+        return tangent;
     float4 m = transform.matrix;
     float side = m.x * m.w - m.y * m.z < 0.0 ? -1.0 : 1.0;
     float3 bitangent = cross(normal, tangent.xyz) * tangent.w;
     return float4((tangent.xyz * (m.w * length(normal)) + bitangent * m.z) * side, tangent.w * side);
+}
+
+bool isOrthographic(GpuPtr<SceneData> scene)
+{
+    return (*scene).projection[3][3] != 0.0;
 }
 
 // The UV set one texture asked for, through its KHR_texture_transform. The flag is the same for the whole draw, so the

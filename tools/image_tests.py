@@ -88,6 +88,7 @@ PR_SUITE = [
     "render_graph", "compute",                                  # examples 01 and 04's graphs
     "helmet_ibl", "materials", "many_lights", "local_shadows", "soft_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
     "no_light", "flat_normals",                                 # a mesh without normals
+    "deep_zoom", "deep_zoom_flat",                              # the same in a deep orthographic zoom (D88)
     "texture_settings",                                         # sampler wrap modes, a turned normal map
     "occlusion_ortho",                                          # ambient occlusion
     "bloom_firefly",                                            # bloom

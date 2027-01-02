@@ -13,10 +13,13 @@
 // The front side's normal. Vertices without one have 0 (a glTF primitive without NORMAL, an OBJ file without vn): the
 // triangle is then flat, as glTF asks, and its normal is its plane's, taken from the position on screen, so it follows a
 // morph target or a skin. On screen y goes down, so cross(ddy, ddx) of a point that is seen faces the camera.
-float3 getSurfaceNormal(float3 normal, float3 position, bool backFace)
+// In an orthographic view such a mesh has a position of smaller numbers in the tangent's place (FLAT_POSITION).
+float3 getSurfaceNormal(float3 normal, float4 tangent, float3 position, bool backFace)
 {
     if (dot(normal, normal) > 1e-12)
         return normal;
+    if (hasFlatPosition(tangent))
+        position    = tangent.xyz;
     float3 plane    = cross(ddy(position), ddx(position));
     float length2   = dot(plane, plane);
     plane           = length2 > 0.0 ? plane * rsqrt(length2) : float3(0.0, 0.0, 1.0);
@@ -35,7 +38,7 @@ float3 getNormalFromMap(BindlessTexture texture, float2 uv, float3 position, flo
         tangentNormal.z = sqrt(saturate(1.0 - dot(tangentNormal.xy, tangentNormal.xy)));
     tangentNormal.xy *= scale;
 
-    if (abs(tangent.w) > 0.5)
+    if (abs(tangent.w) > 0.5 && !hasFlatPosition(tangent))
     {
         // Re-orthogonalize: interpolation leaves T slightly off the surface. The glTF spec defines
         // the bitangent as cross(N, T) * w.
@@ -79,7 +82,7 @@ struct PBRInfo
 {
     float3      vPosition;           // world position
     float3      vNormal;             // world normal, 0 when the mesh has none (getSurfaceNormal)
-    float4      vTangent;            // world tangent, w = bitangent sign (0 when the mesh has no tangents)
+    float4      vTangent;            // world tangent, w = bitangent sign (0 when the mesh has no tangents; FLAT_POSITION: xyz is a position)
     float3      cameraPosition;      // world camera position
     bool        backFace;            // the fragment is on the back of a double-sided surface
     float2      baseColorUV;         // UV coordinates for the base color texture
@@ -193,7 +196,7 @@ float4 shadePBR(PBRInfo pbrInfo)
     // 2. Setup vectors
     // Here and not in fragMain: read early, the normal and the position take registers all the way (05_city +2.8 % of its
     // GPU frame on an M4 Pro, against 0.9 % here).
-    float3 surfaceNormal = getSurfaceNormal(pbrInfo.vNormal, pbrInfo.vPosition, pbrInfo.backFace);
+    float3 surfaceNormal = getSurfaceNormal(pbrInfo.vNormal, pbrInfo.vTangent, pbrInfo.vPosition, pbrInfo.backFace);
     float3 n = surfaceNormal;
     uint normalIdx = pbrInfo.material.normal.normalTextureIndex;
     if (hasTexture(normalIdx))
