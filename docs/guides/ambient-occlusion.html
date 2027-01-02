@@ -527,7 +527,7 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
   <tr><td>Radius</td><td><code>AmbientOcclusion::radius</code>, 0.5 world units by default, at most 96 half-size pixels. The fade starts at 40 % of it. Below 1.5 pixels nothing is searched: far surfaces are open.</td></tr>
   <tr><td>Strength</td><td><code>AmbientOcclusion::strength</code>, 0 to 1. At 0 the passes do nothing.</td></tr>
   <tr><td>Plane</td><td>A point counts whole from 1/16 (3.6°) above the surface's plane, and less below.</td></tr>
-  <tr><td>Which light</td><td>The environment's light, or the constant ambient light without an environment. The smaller of it and the material's occlusion texture counts for the diffuse part. The reflection gets a share of its own: <a href="specular-occlusion.html">specular occlusion</a>.</td></tr>
+  <tr><td>Which light</td><td>The environment's light, or the constant ambient light without an environment. The smallest of it, the material's occlusion texture and the <a href="environment-shadows.html">environment shadows</a> counts for the diffuse part. The reflection gets a share of its own: <a href="specular-occlusion.html">specular occlusion</a>.</td></tr>
   <tr><td>Not covered</td><td>See-through materials, points, lines, labels and glyphs: they hide nothing and get nothing. Views with <a href="clipping-planes.html">clip planes</a>, <a href="debug-views.html">debug views</a> and <a href="tiled-export.html">exports</a> have no occlusion.</td></tr>
   <tr><td>Occlusion culling</td><td>The depth holds what the early cull kept. An object that comes into view hides no light in its first frame.</td></tr>
 </table>
@@ -538,12 +538,12 @@ engine.setCameraAmbientOcclusion(camera, rasm::AmbientOcclusion{.radius = 0.5f})
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>API</td><td><code>EngineConfig::ambientOcclusion</code>, <code>View::ambientOcclusion</code>, <code>AmbientOcclusion</code> in <code>include/rasm/camera.h</code>, <code>Renderer::setCameraAmbientOcclusion</code>, the last parameter of <code>Renderer::addScenePasses</code></td></tr>
+  <tr><td>API</td><td><code>EngineConfig::ambientOcclusion</code>, <code>View::ambientOcclusion</code>, <code>AmbientOcclusion</code> in <code>include/rasm/camera.h</code>, <code>Renderer::setCameraAmbientOcclusion</code>, the <code>ambientOcclusion</code> parameter of <code>Renderer::addScenePasses</code></td></tr>
   <tr><td>Passes</td><td><code>Renderer::addAmbientOcclusionPasses</code>, <code>Renderer::createOcclusionTargets</code>, <code>Renderer::prepareAmbientOcclusion</code> in <code>src/renderer/ambientOcclusion.cpp</code></td></tr>
   <tr><td>Depth</td><td><code>Renderer::drawSceneView</code> with the depth-only pipelines of the <a href="shadow-mapping.html">shadow maps</a>, alpha test and meshlets included</td></tr>
   <tr><td>Shaders</td><td><code>occlusionMain</code> and <code>blurMain</code> in <code>shaders/passes/ambientOcclusion.slang</code>; <code>getScreenOcclusion</code> in <code>shaders/lib/ambientOcclusion.slang</code>, called by <code>shadePBR</code></td></tr>
   <tr><td>Parameters</td><td><code>SceneData::occlusionTexture</code>, <code>occlusionRadius</code>, <code>occlusionStrength</code>, <code>occlusionPixelsPerUnit</code>, <code>occlusionDepthTexture</code></td></tr>
-  <tr><td>Shader variant</td><td><code>RASM_OCCLUSION</code>: a view without occlusion draws with shaders that do not read it, and pays nothing</td></tr>
+  <tr><td>Shader variant</td><td><code>RASM_OCCLUSION</code>, shared with <a href="environment-shadows.html">environment shadows</a>: a view without both draws with shaders that do not read them, and pays nothing. The variant for <a href="soft-shadows.html">soft shadows</a> holds both and asks for them while it runs</td></tr>
   <tr><td>Example</td><td><code>examples/08_ibl/main.cpp</code>, and <samp>--ao on</samp> in the examples that draw with <code>render</code></td></tr>
 </table>
 </div>

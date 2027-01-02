@@ -282,7 +282,7 @@ jobs:
       # pinned by SHA-256 (test only, never shipped): the image tests against the lavapipe goldens with D3D12 tolerances,
       # with the debug layer and GPU-based validation, shaders from the DXIL pack above, half in each of two jobs
       # (--shard), dealt by the time each test took (TEST_SECONDS). A pull request runs --suite pr, one or two tests per feature and path (tools/image_tests.py, PR_SUITE);
-      # a push to main, a manual run and the weekly one run all 103, about half an hour in one job. One process per job:
+      # a push to main, a manual run and the weekly one run them all. One process per job:
       # WARP already draws on every hardware thread (four processes took 28 minutes against 31 for one), and WARP
       # processes that starve each other made its validation report a new shadow map's layout at a test's first frames (B47).
       # A share takes 11 to 18 minutes on a pull request and up to about an hour on main. WARP can also hang (B68): the

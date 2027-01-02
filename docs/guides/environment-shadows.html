@@ -530,7 +530,7 @@ engine.setCameraEnvironmentShadows(camera, shadows);</code></pre>
   <tr><td>The map's view</td><td><code>Renderer::addEnvironmentMapView</code>: a depth-only scene view, culled together with the shaded one; <code>fitShadowBox</code> places it, as for a <a href="shadow-mapping.html">cascade</a></td></tr>
   <tr><td>Shaders</td><td><code>cellsMain</code> in <code>shaders/passes/environmentShadow.slang</code>; <code>getEnvironmentShadow</code> in <code>shaders/lib/environmentShadow.slang</code>, called by <code>shadePBR</code></td></tr>
   <tr><td>Parameters</td><td><code>SceneData::environmentGridPtr</code>, which points to an <code>EnvironmentGrid</code></td></tr>
-  <tr><td>Shader variant</td><td><code>RASM_OCCLUSION</code>, the one of ambient occlusion: a view without both pays nothing</td></tr>
+  <tr><td>Shader variant</td><td><code>RASM_OCCLUSION</code>, the one of ambient occlusion: a view without both pays nothing. The variant for <a href="soft-shadows.html">soft shadows</a> holds both and asks for them while it runs</td></tr>
   <tr><td>Try it</td><td><samp>--environment-shadows on</samp> in the examples that draw with <code>render</code>, and in <code>examples/08_ibl/main.cpp</code></td></tr>
 </table>
 </div>

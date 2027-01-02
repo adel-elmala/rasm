@@ -91,16 +91,17 @@ RasmLab.register("webgpu-uniform-ring", function (lab) {
 // Section 11: the storage pools (WebGPUBindings::allocate, createPool). Buffers take 256-byte-aligned ranges of the first
 // pool with room; a new pool k holds at least 128 MiB << k and the request, at most the adapter's largest storage
 // binding. Pool 0 never hands out its first 256 bytes, so a reference of 0 is null. The buffers are the
-// geometry pool's at RendererConfig's defaults, in the order GeometryPool::create makes them; the streams that only some
-// meshes have (colors, skins, morph targets, points) are made later, with the first mesh that needs one.
+// geometry pool's at RendererConfig's defaults, in the order GeometryPool::create makes them: each stream starts at
+// FIRST_STREAM_BYTES (2 MiB) and grows with the meshes. The streams that only some meshes have (colors, skins, morph
+// targets, points) are made later, with the first mesh that needs one.
 RasmLab.register("webgpu-pools", function (lab) {
     const MIB = 1024 * 1024;
     const ALIGN = 256;
     const POOLS = 6;
     const FIRST_POOL = 128 * MIB;
     const BUFFERS = [
-        { name: "vertices", bytes: 128 * MIB }, { name: "positions", bytes: 24 * MIB }, { name: "indices", bytes: 64 * MIB },
-        { name: "meshlets", bytes: 6 * MIB }, { name: "mesh table", bytes: 16384 * 200 }, { name: "your buffer", bytes: 0 }
+        { name: "vertices", bytes: 2 * MIB }, { name: "positions", bytes: 2 * MIB }, { name: "indices", bytes: 2 * MIB },
+        { name: "meshlets", bytes: 2 * MIB }, { name: "mesh table", bytes: 16384 * 200 }, { name: "your buffer", bytes: 0 }
     ];
     const svg = lab.svg(760, 176, "The storage pools as bars, each as long as its size, with the buffers placed in them; under them each buffer's GPU reference, its pool's slot and its offset.");
     const bars = lab.el(svg, "g", {});
@@ -116,7 +117,7 @@ RasmLab.register("webgpu-pools", function (lab) {
     const bytesOut = lab.readout("pool memory");
     const refOut = lab.readout("your buffer's reference");
     const note = lab.note();
-    const taskPool = lab.task("On D3D12, make your buffer so large that it needs a third pool.");
+    const taskPool = lab.task("On D3D12, make your buffer so large that it needs a second pool.");
     const taskFit = lab.task("On lavapipe, find the largest buffer that still fits.");
 
     lab.draw(function () {
@@ -169,11 +170,12 @@ RasmLab.register("webgpu-pools", function (lab) {
         bytesOut.set(`${Math.round(total / MIB)} MiB`);
         const mine = placed.find(function (b) { return b.name === "your buffer"; });
         refOut.set(mine ? `pool ${mine.slot}, + ${Number((mine.offset / MIB).toFixed(1))} MiB` : "-", mine ? "ok" : "");
+        const ownBytes = placed.filter(function (b) { return b !== mine; }).reduce(function (s, b) { return s + b.size; }, 0);
         if (failed)
             note.set(`Refused: ${failed}.`, "bad");
         else
-            note.set(`A buffer takes the first pool with room. The vertices, exactly 128 MiB, do not fit in pool 0, because its first ${ALIGN} bytes are never used.`, "ok");
-        taskPool.reach(adapter.value === "2048" && !!mine && mine.slot === 2);
+            note.set(`A buffer takes the first pool with room. The renderer's own buffers take about ${Math.round(ownBytes / MIB)} MiB of pool 0${mine && mine.slot > 0 ? ", so yours does not fit there and gets a new pool" : ""}.`, "ok");
+        taskPool.reach(adapter.value === "2048" && !!mine && mine.slot === 1);
         taskFit.reach(adapter.value === "128" && !!mine && mine.size === largest);
     });
 });

@@ -799,12 +799,12 @@
   <tr><td>Command buffers, one per batch and queue</td><td><code>Renderer::batchCommandBuffers</code></td><td>the passes</td></tr>
   <tr><td>GPU tables: instances, materials, lights, decals, animated entities, attachments, particle emitters</td><td><code>GpuTable::buffers</code></td><td><code>syncGpuScene</code>, through <code>GpuTable::upload</code></td></tr>
   <tr><td>Lists per scene: draws, lights, decals</td><td><code>buffers</code> in <code>SceneDrawList</code>, <code>SceneLightList</code>, <code>SceneDecalList</code></td><td><code>syncGpuScene</code></td></tr>
-  <tr><td>Scene data, one part per scene view, and the parameters of the animation and particle passes</td><td><code>GpuScene::sceneData</code>; <code>frames</code> in <code>GpuAnimation</code> and <code>GpuParticles</code></td><td>the CPU, straight into host-visible memory; scene data in <code>prepareSceneView</code>, at the start of the view's <code>Cull</code> pass</td></tr>
+  <tr><td>Scene data, one part per scene view, and the parameters of the animation and particle passes and of the environment shadows</td><td><code>GpuScene::sceneData</code>; <code>frames</code> in <code>GpuAnimation</code> and <code>GpuParticles</code>; <code>data</code> in <code>EnvironmentShadowGrid</code></td><td>the CPU, straight into host-visible memory; scene data in <code>prepareSceneView</code>, at the start of the view's <code>Cull</code> pass</td></tr>
   <tr><td>What a view's passes make for its draws: visible draws, Hi-Z, light clusters, sorted, point, glyph and particle draws, label depth tests</td><td><code>SceneView</code> (<code>visibleDraws</code>, <code>hiz</code>, <code>sortBuffers</code>, <code>pointRaster</code>, <code>glyphCull</code>, <code>particleDraws</code>, <code>labelProbes</code>), <code>ViewClusters::buffers</code></td><td>the view's passes; for the labels, <code>prepareSceneView</code></td></tr>
   <tr><td>Animation: transforms, joint matrices, morph weights, skinned vertices</td><td><code>transforms</code>, <code>joints</code>, <code>weights</code>, <code>skinnedVertices</code> in <code>GpuAnimation</code></td><td>the <code>Animate</code> and <code>Skin</code> passes; motion vectors read the other slot's vertices, the frame before's (<a href="skinning.html#in-rasm">skinning</a>)</td></tr>
   <tr><td>Particles</td><td><code>pools</code> in <code>GpuParticles</code></td><td>the particle simulation, from the other slot's pool</td></tr>
   <tr><td>Attachments of a render target with <code>history</code></td><td><code>RenderTarget::attachments</code></td><td>passes that draw into it; the next frame reads the copy</td></tr>
-  <tr><td>Results the CPU reads: counters, GPU timers, picks, exports</td><td><code>GpuScene::cullStatsRead</code>, <code>FrameStatsSlot::timestamps</code>, <code>Picks::slots</code>, <code>ExportJob::outputs</code></td><td>the GPU; read after the slot's next wait</td></tr>
+  <tr><td>Results the CPU reads: counters, GPU timers, picks, exports, the brightness for auto exposure</td><td><code>GpuScene::cullStatsRead</code>, <code>FrameStatsSlot::timestamps</code>, <code>Picks::slots</code>, <code>ExportJob::outputs</code>, <code>ExposureMeter::read</code></td><td>the GPU; read after the slot's next wait</td></tr>
   <tr><td>2D drawing: the stats overlay, Dear ImGui, the Inspect pass</td><td><code>StatsOverlaySlot</code>, <code>UiSlot</code>, <code>Inspector::params</code></td><td><code>updateStatsOverlay</code>, <code>buildUi</code>, <code>recordInspect</code></td></tr>
 </table>
 </div>
@@ -824,7 +824,7 @@
       <line x1="148" y1="90" x2="181" y2="54" class="arrow" marker-end="url(#ah)"/>
     </svg>
     <h4>What a view remembers</h4>
-    <p><code>SceneView::visibility</code> holds what the last frame saw, and the next frame must read it. Only the GPU uses it, in frame order, behind a barrier (<a href="occlusion-culling.html#in-rasm">occlusion culling</a>). <code>meshletVisibility</code> and <code>labelFades</code> are the same kind.</p>
+    <p><code>SceneView::visibility</code> holds what the last frame saw, and the next frame must read it. Only the GPU uses it, in frame order, behind a barrier (<a href="occlusion-culling.html#in-rasm">occlusion culling</a>). <code>meshletVisibility</code>, <code>labelFades</code> and the cells of the <a href="environment-shadows.html">environment shadows</a> are the same kind.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two frames in queue order. Each draws the same render target and then reads it.">

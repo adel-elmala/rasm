@@ -873,7 +873,7 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Depth</td><td>Reversed-Z, <code>D32_SFLOAT</code>: cleared to 0, and lit means depth ≥ stored.</td></tr>
   <tr><td>Acne</td><td><code>offsetLookup</code> moves the lookup 1 to 3 texels along the normal (more where the light grazes) and 1 texel toward the light. There is no rasterizer depth bias.</td></tr>
-  <tr><td>Soft edges</td><td>The 3x3 PCF with bilinear weights of section 6, read as four 2x2 <code>Gather</code>s. No comparison sampler.</td></tr>
+  <tr><td>Soft edges</td><td>The 3x3 PCF with bilinear weights of section 6, read as four 2x2 <code>Gather</code>s. No comparison sampler. A light with a <code>ShadowDesc::lightSize</code> gets the wider filter of <a href="soft-shadows.html">soft shadows</a>.</td></tr>
   <tr><td>The light's box</td><td><code>fitShadowCascade</code> fits it to a slice of the camera's view every frame, in whole texels (<a href="cascaded-shadows.html">Cascaded shadow maps</a>).</td></tr>
   <tr><td>What casts</td><td>The main view's mesh draws, but no vector features, point clouds, glyphs or additive surfaces, with an empty <code>fragMain</code>, so animated meshes cast the shadow of this frame's pose. Cut-out and see-through draws use <code>vertMask</code> and <code>fragMask</code> (<a href="transparency.html#shadows">transparency</a>).</td></tr>
 </table>
@@ -900,7 +900,7 @@ texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = �
     <li>The offsets take the texel size from the point's clip w, which is 1 in a cascade's orthographic box and the depth from the light in a perspective map, so one formula serves both.</li>
     <li>The cascades' views and the shaded view must fit the cascades with the same inputs (camera, the shaded view's aspect ratio, light, <code>SceneShadow</code>), or the maps are read with other matrices than they were drawn with. <code>addScenePasses</code> only takes a shadow that <code>addShadowPasses</code> made for the same scene and camera in the same graph, read by one view of that camera.</li>
     <li>The test direction follows reversed-Z. Changing the depth convention changes it too (<a href="projection-depth.html">Projection and reversed-Z depth</a>).</li>
-    <li>The scene passes must declare <code>readDepth</code> on every cascade, or they get no barrier and read one while it is still an attachment.</li>
+    <li>The scene passes must declare <code>readDepth</code> on the shadow's map (<code>SceneShadow::map</code>, one texture for all cascades), or they get no barrier and read it while it is still an attachment.</li>
     <li>Each <code>gfx::ShadowMap::texture</code> holds the bindless index of this frame slot's depth texture of the map: <code>prepareSceneView</code> looks them up every frame.</li>
   </ul>
 </div>

@@ -384,9 +384,9 @@
     <rect x="530" y="140" width="220" height="52" rx="6" class="shader"/><text x="640" y="162" class="mid small">Tone Map</text><text x="640" y="180" class="mid small">fragDebug or fragDebugHeat</text>
     <path d="M240,166 H256" class="arrow" marker-end="url(#ah)"/><path d="M410,166 H426" class="arrow" marker-end="url(#ah)"/><path d="M510,166 H526" class="arrow" marker-end="url(#ah)"/>
     <text x="10" y="226" class="small">SceneData::debugView says which view; PushConstants::argument's lowest bit says the pass (0 early, 1 late).</text>
-    <text x="10" y="246" class="small">Shadow maps and every other pass run unchanged.</text>
+    <text x="10" y="246" class="small">Shadow maps are drawn as always. Ambient occlusion, environment shadows and auto exposure do nothing.</text>
   </svg>
-  <figcaption>The graph is the same with and without a debug view: only the pipelines each pass binds change. That is why switching a view needs no new graph.</figcaption>
+  <figcaption>The graph is the same with and without a debug view: the passes bind other pipelines, and those a debug view does not need do nothing or are left out of the frame. That is why switching a view needs no new graph.</figcaption>
 </figure>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>

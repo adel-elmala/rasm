@@ -549,9 +549,9 @@
   <tr><td><code>destroyMaterial</code></td><td>nothing</td><td>entities and sub-meshes take the entity's or the default material</td></tr>
   <tr><td><code>destroyTexture</code></td><td>the image and its bindless slot</td><td>materials and decals with it lose it</td></tr>
   <tr><td><code>destroyLight</code></td><td>nothing</td><td>its scenes build their light lists again</td></tr>
-  <tr><td><code>destroyEnvironment</code></td><td>its image, its three cubes and their slots</td><td>scenes with it have none</td></tr>
-  <tr><td><code>destroyScene</code></td><td>its draw list and light list buffers</td><td>refused while a render graph draws it; its decals and particle emitters go with it</td></tr>
-  <tr><td><code>destroyCamera</code></td><td>nothing</td><td>refused while a render graph draws from it</td></tr>
+  <tr><td><code>destroyEnvironment</code></td><td>its image, or a <a href="sky-atmosphere.html">sky</a>'s tables, its three cubes and their slots</td><td>scenes with it have none</td></tr>
+  <tr><td><code>destroyScene</code></td><td>its draw list and light list buffers, its <a href="environment-shadows.html">environment shadow</a> grids</td><td>refused while a render graph draws it; its decals and particle emitters go with it</td></tr>
+  <tr><td><code>destroyCamera</code></td><td>its <a href="auto-exposure.html">auto exposure</a> buffers, its environment shadow grids</td><td>refused while a render graph draws from it</td></tr>
 </table>
 </div>
 
@@ -573,7 +573,7 @@
   <strong>Keep these true</strong>
   <ul>
     <li>Never free a GPU object, a bindless slot or a shared range at the call that destroys it. Give the free to the release queue.</li>
-    <li>Never wait on a fence to decide what to free. A few paths still wait: resizing a render target, the last graph of a scene view, placing transient targets again, and growing the animation buffers (<code>D35</code>).</li>
+    <li>Never wait on a fence to decide what to free. A few paths still wait: resizing a render target, the last graph of a scene view, placing transient targets again, growing the animation buffers (<code>D35</code>), and growing a geometry pool, which waits for its copy (<code>RenderContext::growBuffer</code>).</li>
     <li>Write a table with one copy per frame slot only in its slot's frame. This is why its rows need no queue.</li>
   </ul>
 </div>

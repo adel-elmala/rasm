@@ -8,7 +8,7 @@
 // The meshlet test of one chunk, shared by passes/cull.slang's meshletCountMain (vertex pulling) and the task shaders of
 // lib/meshletTask.slang (mesh shaders): the same meshlets pass on both paths, so both draw the same image.
 
-static const uint   CULL_EARLY          = 0;            // Must match CULL_EARLY and CULL_LATE in gpuScene.cpp.
+static const uint   CULL_EARLY          = 0;            // Must match CULL_EARLY and CULL_LATE in gpuScene.h.
 static const uint   CULL_LATE           = 1;
 static const uint   CULL_UNCOUNTED      = 2;            // or'ed to the phase: these draws were counted in another pass. Must match CULL_UNCOUNTED in gpuScene.h.
 static const uint   MESHLET_CHUNK_SIZE  = 64;           // meshlets per chunk, a thread each

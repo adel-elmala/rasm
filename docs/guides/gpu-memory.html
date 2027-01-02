@@ -893,7 +893,7 @@
     <text x="630" y="337" class="mid">device-local only</text>
     <text x="630" y="357" class="mid small">not mapped → staging ring</text>
   </svg>
-  <figcaption><code>Buffer::mapped</code> says which case you got. Staged: the geometry pools (each starts at 2 MiB or less and <a href="memory-footprint.html#grow">grows</a> with the meshes) and the animation pool, so their clear does not delay the first frame. One exception is not in the picture: a <code>hostReadable</code> buffer with <code>gpuAtomics</code>, for counters that shaders add to, gets the memory of the <code>hostVisible</code> row, near the GPU.</figcaption>
+  <figcaption><code>Buffer::mapped</code> says which case you got. Staged: the geometry pools (all but the points' start at 2 MiB or less and <a href="memory-footprint.html#grow">grow</a> with the meshes) and the animation pool, so their clear does not delay the first frame. One exception is not in the picture: a <code>hostReadable</code> buffer with <code>gpuAtomics</code>, for counters that shaders add to, gets the memory of the <code>hostVisible</code> row, near the GPU.</figcaption>
 </figure>
 
 <figure class="diagram">
@@ -928,7 +928,7 @@
   <tr><td>Sub-allocation</td><td>VMA, for buffers and sampled textures. Attachments and storage textures get dedicated memory. A frame's temporary targets share heaps (<a href="memory-aliasing.html">memory aliasing</a>).</td></tr>
   <tr><td>Freeing</td><td>A destroyed buffer waits in the release queue (<a href="resource-lifetime.html">deferred destruction</a>). Then <code>cancelUploads</code> drops its pending copies.</td></tr>
   <tr><td>One copy per frame</td><td><code>GpuTable</code>: a CPU <code>shadow</code>, one buffer per frame slot, and the changed rows per slot, merged by <code>mergeRows</code> (<a href="gpu-scene.html">The GPU scene tables</a>). <code>SceneData</code> is <code>hostVisible</code>, one buffer per slot.</td></tr>
-  <tr><td>Only new ranges</td><td><code>GeometryPool</code>: one buffer for each kind of geometry data, sized by <code>EngineConfig</code>, and a <code>RangeAllocator</code> for each. A destroyed mesh gives its ranges back.</td></tr>
+  <tr><td>Only new ranges</td><td><code>GeometryPool</code>: one buffer for each kind of geometry data, at most as large as <code>EngineConfig</code> says, and a <code>RangeAllocator</code> for each. A destroyed mesh gives its ranges back.</td></tr>
   <tr><td>Readback</td><td><code>hostReadable</code> buffers and <code>readBuffer</code>. The culling counters stay near the GPU, and the frame's last copy puts them into cached memory. The CPU reads them two frames later (<code>updateFrameStats</code>).</td></tr>
   <tr><td>Other backends</td><td>The ring and the tables are the same code. D3D12 has mapped video memory only with resizable BAR (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</td></tr>
 </table>

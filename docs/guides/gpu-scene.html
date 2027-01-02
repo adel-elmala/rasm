@@ -196,7 +196,7 @@
 </table>
 </div>
 
-<p>The three named limits are fields of <code>EngineConfig</code>, with their defaults. A material's row is its handle's index. Scene data rows start every 2,816 bytes (<code>SCENE_DATA_STRIDE</code>), because D3D12 needs a multiple of 256. A scene view is one (scene, camera, target) that <code>addScenePasses</code> draws. It is made when a graph first adds its passes (<code>createSceneView</code>). Its buffers start small and grow under the same handles, so the handles its passes declared stay valid.</p>
+<p>The three named limits are fields of <code>EngineConfig</code>, with their defaults. A material's row is its handle's index. Scene data rows start every 2,816 bytes (<code>SCENE_DATA_STRIDE</code>), because D3D12 needs a multiple of 256. A scene view is one (scene, camera, target) that <code>addScenePasses</code> draws; a shadow has one for each cascade or cube face. It is made when a graph first adds its passes (<code>createSceneView</code>). Its buffers start small and grow under the same handles, so the handles its passes declared stay valid.</p>
 
 <h3>Other tables with the same rule</h3>
 

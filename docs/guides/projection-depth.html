@@ -826,7 +826,7 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
   <tr><td>Clear to 0</td><td><code>VulkanCommandBuffer::beginRendering</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
   <tr><td>Compare op</td><td><code>VulkanDevice::createGraphicsPipeline</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>glm's 0..1 range</td><td><code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code> in <code>src/CMakeLists.txt</code></td></tr>
-  <tr><td>Readers of depth</td><td><code>isOccluded</code> in <code>shaders/lib/occlusionCulling.slang</code>; <code>vertMain</code> in <code>shaders/passes/statsOverlay.slang</code>; <code>getViewDepth</code> in <code>shaders/passes/inspect.slang</code>, which turns a reversed-Z depth back into view depth for the <a href="inspecting-gpu-resources.html#in-rasm">Buffers section</a></td></tr>
+  <tr><td>Readers of depth</td><td><code>isOccluded</code> in <code>shaders/lib/occlusionCulling.slang</code>; <code>occlusionMain</code> in <code>shaders/passes/ambientOcclusion.slang</code>; <code>vertMain</code> in <code>shaders/passes/statsOverlay.slang</code>; <code>getViewDepth</code> in <code>shaders/passes/inspect.slang</code>, which turns a reversed-Z depth back into view depth for the <a href="inspecting-gpu-resources.html#in-rasm">Buffers section</a></td></tr>
   <tr><td>Tests</td><td><code>tests/cameraTests.cpp</code>: reversed [1, 0] ranges, the infinite limit, rejected projections</td></tr>
 </table>
 </div>

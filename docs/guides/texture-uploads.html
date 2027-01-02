@@ -570,7 +570,7 @@
     <text x="590" y="280" class="mid small">VulkanDevice::fillTexture</text>
     <text x="380" y="320" class="mid small">either way into a VMA block shared with other textures</text>
   </svg>
-  <figcaption>A glTF's textures are created with its mesh in <code>finishMeshLoad</code> and wait in <code>pendingTextures</code> with their levels; <code>loadTexture</code>'s wait for their worker. <code>finishLoads</code> fills both kinds after the meshes, under the same budget.</figcaption>
+  <figcaption>A glTF's textures get their handles with its mesh in <code>finishMeshLoad</code> and wait in <code>pendingTextures</code> with their levels; <code>loadTexture</code>'s wait for their worker. <code>finishLoads</code> fills both kinds after the meshes, under the same budget.</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>
@@ -580,7 +580,7 @@
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Decode</td><td>stb_image on a worker: <code>decodeTexture</code> for <code>loadTexture</code>, <code>runImageWork</code> for a glTF's images, one job per image (<a href="job-system.html#in-rasm">Job systems</a>). A texel becomes 4 × 8 bits. A 16-bit image in a data slot keeps its bits (<code>R16G16B16A16_UNORM</code>) where the device can filter that format.</td></tr>
   <tr><td>Mips</td><td>KTX2: from the file (a Basis file without mips gets them on the worker). PNG and JPEG: <code>buildTextureLevels</code> on the worker, with the default filter of stb_image_resize2, each level from the one above. No GPU mips: compute would need storage usage on every texture, and blits have no alpha weights.</td></tr>
-  <tr><td>Filtering</td><td>An sRGB texture: linear light, weighted by alpha. A data texture: the stored numbers. A glTF normal texture (<code>KtxSlot::NORMAL</code>): length 1 again. <code>loadTexture</code> does not know that an image is a normal map, so it does not do that last step.</td></tr>
+  <tr><td>Filtering</td><td>An sRGB texture: linear light, weighted by alpha. A data texture: the stored numbers. A glTF normal texture (<code>KtxSlot::NORMAL</code>): length 1 again. The color image of a glTF's cut-out material: the alpha of each level is scaled, so that as much of it passes the cutoff as of level 0 (<a href="cutout-mips.html">cut-outs at a distance</a>). <code>loadTexture</code> does not know that an image is a normal map or a cut-out, so it does neither of these two steps.</td></tr>
   <tr><td>Host copy</td><td><code>VulkanDevice::queryFormatSupport</code> asks the five questions once per format, when the device is made. <code>EngineConfig::hostImageCopy</code> = false turns it off. If the shared memory types are full, the image is made for staging. The log says what was found: <samp>Host image copy: off</samp> on the RTX 3060.</td></tr>
   <tr><td>Rows in the ring</td><td>Each API has its own rule for where a copy may start and how far apart its rows are (<code>rhi::DeviceFacts</code>). Vulkan: multiples of 16 bytes, rows packed. Direct3D 12: 512 and 256 bytes.</td></tr>
   <tr><td>Per frame</td><td><code>finishLoads</code> fills textures after meshes and environments, in parts of <code>TEXTURE_FILL_PART</code> (4 MiB), until <code>LOAD_BUDGET</code> (4 ms): at least one part, the textures already begun first. A host copy is not cut: it fills the whole texture in one step. A part also stops where the ring is full; it does not wait for the GPU. <code>waitForLoads</code> has no budget.</td></tr>
@@ -609,7 +609,7 @@
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Mips</td><td><code>buildTextureLevels</code>, <code>buildMipChain</code>, <code>getFullMipCount</code> in <code>src/rhi/mipChain.cpp</code></td></tr>
   <tr><td>Worker: textures</td><td><code>decodeTexture</code>, <code>AssetLoader::Impl::loadTexture</code>, <code>finishTextureLoad</code> in <code>src/assets/textureLoad.cpp</code></td></tr>
-  <tr><td>Worker: glTF images</td><td><code>planImageLevels</code>, <code>runImageWork</code>, <code>getImageLevelsKey</code> in <code>src/assets/meshImport.cpp</code>; <code>GLTFRaw::imageLevels</code> in <code>src/assets/meshData.h</code></td></tr>
+  <tr><td>Worker: glTF images</td><td><code>planImageLevels</code>, <code>runImageWork</code>, <code>getImageLevelsKey</code>, <code>getImageCutoff</code> in <code>src/assets/meshImport.cpp</code>; <code>GLTFRaw::imageLevels</code> in <code>src/assets/meshData.h</code></td></tr>
   <tr><td>Queued fills</td><td><code>AssetLoader::Impl::createImportTexture</code> in <code>src/assets/materialImport.cpp</code>; <code>PendingTextureLoad</code> in <code>src/assets/assetLoaderImpl.h</code>; <code>finishLoads</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
   <tr><td>Host copy or staging</td><td><code>VulkanDevice::queryFormatSupport</code>, <code>createTexture</code>, <code>fillTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>getHostCopyMemoryTypes</code> in <code>src/rhi/vulkan/vulkanUtils.cpp</code>; <code>UploadManager::uploadTexture</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
   <tr><td>Measure</td><td><samp>examples/10_ktx2_textures</samp> (<samp>--measure</samp>, <samp>--staging</samp>, <samp>--model</samp>)</td></tr>
