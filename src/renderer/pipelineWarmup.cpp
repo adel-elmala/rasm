@@ -340,6 +340,10 @@ namespace rasm
     void listClipShaders(const RendererConfig &config, bool motion, bool multisampled, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
         addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), getTargetDefine(motion, exported) + CLIP_DEFINE, multisampled, caps);
+        // And what fills their cuts (Renderer::setCameraSectionFill).
+        const std::string section = readShaderFile(config, "passes/section.slang");
+        addGraphics(requests, "section", section, "countVert", "countFrag");
+        addGraphics(requests, "sectionFill", getShaderVariant(getTargetDefine(motion, exported) + getCompositeDefines(multisampled ? 2 : 1, caps.sampleRateShading), section), "fillVert", "fillFrag");
     }
 
     // What a view with ambient occlusion draws with in place of listSceneShaders' surfaces, and the two passes that find

@@ -1,5 +1,6 @@
 #include "rasm/mesh.h"
 #include "rasm/renderer.h"
+#include "assets/closedMesh.h"
 #include "assets/meshBuild.h"
 #include "assets/meshData.h"
 #include "assets/meshLod.h"
@@ -75,6 +76,7 @@ namespace rasm
         raw = ObjRaw{.vertices = std::move(vertices), .indices = std::move(indices), .colors = std::move(colors)};
         if (options.lods)
             buildMeshLods(raw);
+        raw.closed = isClosedMesh(raw);
         if (options.meshlets)
             buildMeshlets(raw);
         return build;

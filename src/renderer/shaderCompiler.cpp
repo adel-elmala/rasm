@@ -718,7 +718,7 @@ namespace rasm
                                      {"fogSunDirection", offsetof(gfx::SceneData, fogSunDirection)},
                                      {"fogSunLight", offsetof(gfx::SceneData, fogSunLight)},
                                      {"shadowLightSizes", offsetof(gfx::SceneData, shadowLightSizes)},
-                                     {"padding", offsetof(gfx::SceneData, padding)},
+                                     {"sectionTexture", offsetof(gfx::SceneData, sectionTexture)},
                                      {"environmentGridPtr", offsetof(gfx::SceneData, environmentGridPtr)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "environmentGridPtr"), "EnvironmentGrid", sizeof(gfx::EnvironmentGrid),

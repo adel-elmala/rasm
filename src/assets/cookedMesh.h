@@ -22,7 +22,7 @@ namespace rasm
     constexpr char                  COOKED_MESH_MAGIC[8]        = {'R', 'A', 'S', 'M', 'M', 'E', 'S', 'H'};
     constexpr uint16_t              COOKED_MESH_MAJOR           = 1;        // a reader refuses another major
     constexpr uint16_t              COOKED_MESH_MINOR           = 1;        // a newer minor only adds sections, which a reader skips (1: NODE_NAMES)
-    constexpr uint32_t              COOKED_LAYOUT_VERSION       = 4;        // what the geometry means: bump when the pool layout, the LODs or the meshlets change
+    constexpr uint32_t              COOKED_LAYOUT_VERSION       = 5;        // what the geometry means: bump when the pool layout, the LODs or the meshlets change
 
     constexpr uint32_t              COOKED_FLAG_BLOCK_TEXTURES  = 1;        // textures stored in a block format (BC), which the device must sample
     constexpr uint32_t              COOKED_FLAG_BASIS_TEXTURES  = 2;        // Basis textures (UASTC, ETC1S), transcoded at load

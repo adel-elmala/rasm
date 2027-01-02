@@ -120,6 +120,7 @@ namespace
         perspective.grid.cellSize = 0.125;
         perspective.grid.subdivisions = 4;
         perspective.clipPlanes = makeClipBox(glm::dvec3(6370000.25, 0.1, -3.0), glm::dvec3(1.0, 2.0, 3.0));
+        perspective.sectionFill = {.enabled = true, .hatchColor = glm::vec4(0.1f, 0.2f, 0.3f, 0.5f), .hatchSpacing = 12.0f, .hatchWidth = 2.0f};
         data.cameras.push_back(perspective);
         SceneFileCamera orthographic;
         orthographic.projection = {.type = CameraProjection::Type::ORTHOGRAPHIC, .orthographic = {.left = -2.0f, .right = 2.0f, .bottom = -1.0f, .top = 1.0f, .nearZ = 0.5f, .farZ = 50.0f}};
@@ -216,6 +217,8 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.cameras[1].autoExposure == AutoExposure{});
     CHECK(parsed.cameras[0].clipPlanes == makeClipBox(glm::dvec3(6370000.25, 0.1, -3.0), glm::dvec3(1.0, 2.0, 3.0)));
     CHECK(parsed.cameras[1].clipPlanes.count == 0);
+    CHECK(parsed.cameras[0].sectionFill == SectionFill{.enabled = true, .hatchColor = glm::vec4(0.1f, 0.2f, 0.3f, 0.5f), .hatchSpacing = 12.0f, .hatchWidth = 2.0f});
+    CHECK(parsed.cameras[1].sectionFill == SectionFill{});
     CHECK_FALSE(parsed.materials[0].material.clipped);
     CHECK(parsed.cameras[1].projection.type == CameraProjection::Type::ORTHOGRAPHIC);
     CHECK(parsed.cameras[1].controller.type == CameraController::Type::FREE_FLY);
@@ -469,6 +472,9 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"grid": {"subdivisions": -2}}]})", "cameras[0].grid.subdivisions"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"clipPlanes": [{"normal": [0, 0, 0]}]}]})", "cameras[0].clipPlanes.normal"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"clipPlanes": [{}, {}, {}, {}, {}, {}, {}, {}, {}]}]})", "cameras[0].clipPlanes"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"sectionFill": {"hatchColor": [0, 0, 0, 2]}}]})", "cameras[0].sectionFill.hatchColor"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"sectionFill": {"hatchSpacing": -1}}]})", "cameras[0].sectionFill.hatchSpacing"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"sectionFill": {"hatchWidth": 2000000}}]})", "cameras[0].sectionFill.hatchWidth"},
         {R"({"format": "rasm-scene", "version": 1, "lights": [{"type": "AREA"}]})", "lights[0].type"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"intensity": -1}})", "environment.intensity"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"path": "a.hdr", "atmosphere": {}}})", "environment.atmosphere"},

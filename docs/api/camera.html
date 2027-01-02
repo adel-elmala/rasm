@@ -964,10 +964,46 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
     <ul>
       <li>A mesh is cut at the pixel. A point of a cloud and a label are kept or dropped whole. A line keeps its whole width.</li>
       <li>Shadows, particles, the sky and the reference grid are not cut. <a href="materials.html#Material"><code>Material::clipped</code></a> = <code>false</code> keeps a material whole, such as the ground under a cut building.</li>
-      <li>A cut mesh is hollow. You see its inside only with a <code>doubleSided</code> material.</li>
+      <li>A cut mesh is hollow. You see its inside only with a <code>doubleSided</code> material, or you fill the cut with <a href="#setCameraSectionFill"><code>setCameraSectionFill</code></a>.</li>
       <li>The first frame with planes waits for the shaders of clipped views, unless a <a href="engine.html#EngineConfig">shader pack</a> or the shader cache has them. Set planes while your program loads to avoid that.</li>
       <li>A view with planes costs more than one without, as its pixels are tested. A draw that is all cut away costs nothing.</li>
     </ul>
+  </div>
+</div>
+
+<div class="api" id="SectionFill">
+  <pre class="sig">struct SectionFill
+{
+    bool      enabled      = false;
+    glm::vec4 hatchColor   = glm::vec4(0.0f, 0.0f, 0.0f, 0.6f);
+    float     hatchSpacing = 10.0f;
+    float     hatchWidth   = 1.25f;
+};</pre>
+  <div class="body">
+    <dl>
+      <dt>enabled</dt><dd>Fill the cuts. Off by default.</dd>
+      <dt>hatchColor</dt><dd>The lines' linear color. The alpha says how much of the fill a line covers.</dd>
+      <dt>hatchSpacing</dt><dd>Pixels between two lines, up to 1,000,000. 0 is a plain fill, and less than 1 counts as 1. Every second pair of parts gets twice the spacing.</dd>
+      <dt>hatchWidth</dt><dd>Pixels, up to 1,000,000. Below 1 the lines fade, and 0 draws none.</dd>
+    </dl>
+    <p>In <code>rasm/clipPlanes.h</code>.</p>
+  </div>
+</div>
+
+<div class="api" id="setCameraSectionFill">
+  <pre class="sig">bool setCameraSectionFill(CameraHandle camera, const SectionFill&amp; fill);
+SectionFill getCameraSectionFill(CameraHandle camera);</pre>
+  <div class="body">
+    <p>Where the camera's clip planes cut a <b>closed</b> mesh, a flat face shows its material's base color under hatch lines, so the part looks solid. An invalid camera, a negative number, an alpha above 1 or a value that is not finite logs an error, keeps the old fill and returns <code>false</code>.</p>
+    <pre><code>engine.setCameraClipPlanes(camera, clip);
+engine.setCameraSectionFill(camera, {.enabled = true});</code></pre>
+    <ul>
+      <li>A mesh is closed when its triangles leave no hole (<a href="scene.html#MeshGeometry"><code>MeshGeometry::closed</code></a>). Open meshes, <code>MASK</code> and <code>BLEND</code> materials stay hollow.</li>
+      <li>Each view of the camera takes one more of the <code>MAX_SCENE_VIEWS</code> while the fill is on.</li>
+      <li>In a graph of your own, <code>enabled</code> counts when <a href="engine.html#addScenePasses"><code>addScenePasses</code></a> is called. The rest counts at once.</li>
+      <li>Exported images are filled too. A pick goes through the face to what is behind it.</li>
+    </ul>
+    <p>How it works: <a href="../guides/section-fill.html">Filled sections</a>.</p>
   </div>
 </div>
 
@@ -1042,6 +1078,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
     uint32_t         historyResets = 0;
     Grid             grid          = {};
     ClipPlanes       clipPlanes    = {};
+    SectionFill      sectionFill   = {};
 };</pre>
   <div class="body">
     <p>What the engine stores per camera. You never get a <code>Camera</code> directly; use the getters above.</p>
@@ -1055,6 +1092,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
       <dt>environmentShadows</dt><dd>How far its views look for what hides the environment's light (<a href="#setCameraEnvironmentShadows"><code>setCameraEnvironmentShadows</code></a>).</dd>
       <dt>grid</dt><dd>The reference grid its shaded views draw (<a href="#setCameraGrid"><code>setCameraGrid</code></a>).</dd>
       <dt>clipPlanes</dt><dd>The planes that cut its views (<a href="#setCameraClipPlanes"><code>setCameraClipPlanes</code></a>).</dd>
+      <dt>sectionFill</dt><dd>How those planes show what they cut through (<a href="#setCameraSectionFill"><code>setCameraSectionFill</code></a>).</dd>
     </dl>
   </div>
 </div>
@@ -1064,7 +1102,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
   <tr><th>Constant</th><th>Value</th><th>What it limits</th></tr>
   <tr><td><code>MAX_CAMERAS</code></td><td>32 (31 usable)</td><td>cameras in the whole engine, <code>rasm/renderer.h</code></td></tr>
   <tr><td><code>MAX_CAMERAS_PER_SCENE</code></td><td>32</td><td><code>addCameraToScene</code> per scene, <code>rasm/scene.h</code></td></tr>
-  <tr><td><code>MAX_SCENE_VIEWS</code></td><td>32</td><td>scene views (scene, camera, target) held by render graphs at once (<a href="engine.html#addScenePasses"><code>addScenePasses</code></a>, <a href="engine.html#render-views"><code>render(views, count)</code></a>), so at most 32 camera views at a time, shadow maps included, <code>rasm/scene.h</code></td></tr>
+  <tr><td><code>MAX_SCENE_VIEWS</code></td><td>32</td><td>scene views (scene, camera, target) held by render graphs at once (<a href="engine.html#addScenePasses"><code>addScenePasses</code></a>, <a href="engine.html#render-views"><code>render(views, count)</code></a>), so at most 32 camera views at a time, shadow maps and filled sections included, <code>rasm/scene.h</code></td></tr>
 </table>
 </div>
 

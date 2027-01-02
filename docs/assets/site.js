@@ -132,6 +132,7 @@ const SECTIONS = [
             { path: "guides/projection-depth.html",      title: "Projection and reversed-Z depth",     blurb: "The projection matrix and where depth precision goes.", bar: true },
             { path: "guides/face-culling.html",          title: "Face culling and winding order",      blurb: "Skipping triangles that face away." },
             { path: "guides/clipping-planes.html",       title: "Clipping planes",                     blurb: "Cut a scene open with a plane or a box: signed distances, one convex region, triangles or pixels, and cuts that stay exact far away.", bar: true },
+            { path: "guides/section-fill.html",          title: "Filled sections",                     blurb: "A cut that looks solid: count the faces behind it for every pixel, fill where the count is above 0, and tell parts apart with hatch lines.", bar: true },
             { path: "guides/measuring.html",             title: "Measuring in a scan",                 blurb: "Distances, heights and areas from clicks on a point cloud: rounded positions, the shoelace sum, roofs and walls, outlines that cross, grid and ground.", bar: true },
             { path: "guides/keyframe-animation.html",    title: "Keyframe animation",                  blurb: "Keys, channels and the node tree: a model's parts move over time.", bar: true },
             { path: "guides/animation-blending.html",    title: "Animation blending",                  blurb: "Tracks, cross-fades, layers with masks, additive clips, loop modes and clip events.", bar: true },

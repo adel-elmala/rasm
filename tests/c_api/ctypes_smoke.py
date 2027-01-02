@@ -107,6 +107,10 @@ class ClipPlane(Structure):
     _fields_ = [("point", DVec3), ("normal", Vec3)]
 
 
+class SectionFill(Structure):
+    _fields_ = [("size", c_uint32), ("enabled", c_uint32), ("hatch_color", Vec4), ("hatch_spacing", c_float), ("hatch_width", c_float)]
+
+
 class TileDesc(Structure):
     _fields_ = [("size", c_uint32), ("parent", Handle), ("center", DVec3), ("radius", c_double), ("geometric_error", c_double),
                 ("refine", c_uint32), ("estimated_bytes", c_uint64)]
@@ -505,6 +509,9 @@ def declare(lib):
         "rasm_get_camera_environment_shadows": (c_int32, [c_void_p, Handle, POINTER(EnvironmentShadows)]),
         "rasm_render_graph_add_scene_passes_with_effects": (c_int32, [c_void_p, Handle, Handle, Handle, c_void_p, c_uint32, c_void_p, c_uint32, c_uint32]),
         "rasm_set_camera_clip_planes": (c_int32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
+        "rasm_section_fill_init": (c_int32, [POINTER(SectionFill), c_uint32]),
+        "rasm_set_camera_section_fill": (c_int32, [c_void_p, Handle, POINTER(SectionFill)]),
+        "rasm_get_camera_section_fill": (c_int32, [c_void_p, Handle, POINTER(SectionFill)]),
         "rasm_get_camera_clip_planes": (c_uint32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
         "rasm_make_clip_box": (c_int32, [DVec3, DVec3, Vec4, POINTER(ClipPlane)]),
         "rasm_loaded_scene_get_cameras": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
@@ -942,6 +949,15 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         before = len(errors)
         check(lib.rasm_set_camera_clip_planes(renderer, cameras[0], box, 9) == ERROR_INVALID_ARGUMENT, "9 clip planes are refused", lib)
         del errors[before:]
+        fill = SectionFill()
+        check(lib.rasm_section_fill_init(byref(fill), ctypes.sizeof(fill)) == OK and fill.hatch_spacing == 10.0 and fill.hatch_width == 1.25, "rasm_section_fill_init", lib)
+        fill.enabled = 1
+        fill.hatch_spacing = 8.0
+        check(lib.rasm_set_camera_section_fill(renderer, cameras[0], byref(fill)) == OK, "rasm_set_camera_section_fill", lib)
+        fill.hatch_spacing = -1.0
+        before = len(errors)
+        check(lib.rasm_set_camera_section_fill(renderer, cameras[0], byref(fill)) != OK, "a negative hatch spacing is refused", lib)
+        del errors[before:]
         check(lib.rasm_scene_save(renderer, loader, loaded_scene, b"clipped.rscene", byref(options)) == OK, "rasm_scene_save with clip planes", lib)
         clipped = c_void_p()
         check(lib.rasm_scene_load(renderer, loader, b"clipped.rscene", byref(clipped)) == OK, "rasm_scene_load with clip planes", lib)
@@ -950,6 +966,8 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         lib.rasm_loaded_scene_get_cameras(clipped, byref(clipped_camera), 1)
         check(lib.rasm_get_camera_clip_planes(renderer, clipped_camera, planes, 2) == 6 and planes[1].point.x == box[1].point.x and planes[1].normal.x == 1.0,
               "the loaded camera has the saved clip planes", lib)
+        check(lib.rasm_get_camera_section_fill(renderer, clipped_camera, byref(fill)) == OK and fill.enabled == 1 and fill.hatch_spacing == 8.0,
+              "the loaded camera has the saved section fill", lib)
         check(lib.rasm_destroy_loaded_scene(renderer, clipped) == OK, "rasm_destroy_loaded_scene of the clipped scene", lib)
         lib.rasm_loaded_scene_destroy(clipped)
 

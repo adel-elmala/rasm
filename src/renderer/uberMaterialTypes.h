@@ -83,8 +83,11 @@ namespace rasm::gfx
     constexpr int32_t       VECTOR_ORDER_SCENE          = 128;
     // SceneData::viewFlags. Must match shaders/lib/core.slang.
     constexpr uint32_t      VIEW_DEPTH_ONLY             = 1u << 0;  // a shadow map's view: it draws no VECTOR material
+    constexpr uint32_t      VIEW_SECTION                = 1u << 1;  // a section's view: it draws the closed meshes that a clip plane crosses
     // InstanceData::flags. Must match shaders/lib/core.slang.
     constexpr uint32_t      INSTANCE_NO_DECALS          = 1u << 0;  // its surfaces take no decal (Entity::receivesDecals)
+    constexpr uint32_t      INSTANCE_CLOSED             = 1u << 1;  // its triangles close a volume (MeshGeometry::closed)
+    constexpr uint32_t      INSTANCE_HATCH_SHIFT        = 2;        // 0 to 3: the lines that fill its sections (passes/section.slang)
     // Decal::flags. Must match shaders/lib/core.slang.
     constexpr uint32_t      DECAL_NORMAL_XY             = 1u << 0;  // the normal map has x and y only (BC5, EAC RG11): z is rebuilt
 
@@ -901,7 +904,7 @@ namespace rasm::gfx
         glm::vec3        fogSunDirection;           // render space: to the sun, the scene's brightest directional light
         glm::vec3        fogSunLight;               // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
         float            shadowLightSizes[MAX_VIEW_SHADOWS]; // per shadowed light: 0, or its width one unit away (directional), or its diameter
-        uint32_t         padding;
+        uint32_t         sectionTexture;            // bindless: what the Section pass counted (passes/section.slang), read by the Section Fill pass alone
         uint64_t         environmentGridPtr;        // the shadows in the environment's light (EnvironmentGrid, src/renderer/environmentShadow.cpp); 0: none
     };
 

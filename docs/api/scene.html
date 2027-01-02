@@ -618,11 +618,12 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
     uint32_t  glyphCount       = 0;
     uint32_t  geometryIndex    = 0;
     bool      allocated        = false;
+    bool      closed           = false;
     glm::vec3 boundsCenter     = glm::vec3(0.0f);
     float     boundsRadius     = 0.0f;
 };</pre>
   <div class="body">
-    <p>Where a sub-mesh sits in the geometry pool, its row in the geometry table (<code>geometryIndex</code>), and its bounding sphere in mesh space, which frustum and occlusion culling test. <code>allocated</code> is true while it holds ranges of the pool, which <a href="#destroyMesh"><code>destroyMesh</code></a> gives back. It is false where the sub-mesh draws the ranges of an earlier one: a glTF file's nodes that place the same mesh share one copy of its geometry.</p>
+    <p>Where a sub-mesh sits in the geometry pool, its row in the geometry table (<code>geometryIndex</code>), and its bounding sphere in mesh space, which frustum and occlusion culling test. <code>allocated</code> is true while it holds ranges of the pool, which <a href="#destroyMesh"><code>destroyMesh</code></a> gives back. It is false where the sub-mesh draws the ranges of an earlier one: a glTF file's nodes that place the same mesh share one copy of its geometry. <code>closed</code> is true when its triangles close a volume, at every LOD: only then a <a href="camera.html#setCameraSectionFill">section</a> can fill it.</p>
     <dl>
       <dt>firstIndex, indexCount</dt><dd>LOD 0, the full detail.</dd>
       <dt>lodIndexCount</dt><dd>The indices of LOD 1 and coarser, together. They come right after LOD 0's in the pool.</dd>

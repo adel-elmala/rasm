@@ -135,6 +135,7 @@ namespace
         std::vector<PickProbe> probes;
         rasm::Grid grid;       // the camera's, its origin moved with the content
         rasm::ClipPlanes clip; // the camera's, moved with the content
+        rasm::SectionFill sectionFill;
         // What moveContent moves of a particles test: each emitter jumps with the content; then trail moves to trailEnd,
         // so its first step spawns along the way.
         std::vector<rasm::ParticleEmitterHandle> emitters;
@@ -1863,6 +1864,108 @@ namespace
         return material;
     }
 
+    // A solid of revolution around +Y from a closed outline of (radius, height) points, counter-clockwise with the radius to
+    // the right: a closed mesh, as every corner has the same position in each triangle that meets it.
+    rasm::MeshHandle createTurnedPart(rasm::Engine &engine, const std::vector<glm::vec2> &outline)
+    {
+        constexpr uint32_t steps = 48;
+        std::vector<rasm::Vertex> vertices;
+        std::vector<uint32_t> indices;
+        for (size_t side = 0; side < outline.size(); ++side)
+        {
+            const glm::vec2 ends[2] = {outline[side], outline[(side + 1) % outline.size()]};
+            const glm::vec2 along = ends[1] - ends[0];
+            if (ends[0].x == 0.0f && ends[1].x == 0.0f)
+                continue;
+            const glm::vec2 out = glm::normalize(glm::vec2(along.y, -along.x));
+            for (uint32_t i = 0; i < steps; ++i)
+            {
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (uint32_t corner = 0; corner < 4; ++corner)
+                {
+                    const float angle = glm::two_pi<float>() * static_cast<float>((i + corner / 2) % steps) / static_cast<float>(steps);
+                    const glm::vec2 &point = ends[corner % 2];
+                    rasm::Vertex vertex{};
+                    vertex.pos = glm::vec3(point.x * std::cos(angle), point.y, -point.x * std::sin(angle));
+                    vertex.normal = glm::vec3(out.x * std::cos(angle), out.y, -out.x * std::sin(angle));
+                    vertices.push_back(vertex);
+                }
+                for (uint32_t index : {0u, 2u, 1u, 1u, 2u, 3u})
+                    indices.push_back(first + index);
+            }
+        }
+        return engine.createMesh(std::move(vertices), std::move(indices));
+    }
+
+    // Sections filled where the clip planes cut a closed mesh: a housing with a bore, a shaft that touches it and a ring
+    // with a cavity, a mirrored part, a skinned fox and a part that ends at the plane. The planes keep a slab, so a part
+    // goes on past both of its sides. An open shell and a see-through part stay hollow, and an unclipped one is whole.
+    bool buildSection(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const auto noTurn = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::vec3 one(1.0f);
+        const rasm::MaterialHandle steel = createColorMaterial(engine, glm::vec3(0.45f, 0.55f, 0.65f), 0.5f);
+        const rasm::MaterialHandle brass = createColorMaterial(engine, glm::vec3(0.85f, 0.6f, 0.2f), 0.4f);
+        const rasm::MaterialHandle red = createColorMaterial(engine, glm::vec3(0.7f, 0.2f, 0.15f), 0.6f);
+        const rasm::MaterialHandle green = createColorMaterial(engine, glm::vec3(0.2f, 0.55f, 0.3f), 0.6f);
+        const rasm::MeshHandle housing = createTurnedPart(engine, {{0.35f, 0.0f}, {1.2f, 0.0f}, {1.2f, 0.25f}, {0.8f, 0.25f}, {0.8f, 1.5f}, {0.35f, 1.5f}});
+        const rasm::MeshHandle shaft = createTurnedPart(engine, {{0.0f, -0.3f}, {0.35f, -0.3f}, {0.35f, 1.9f}, {0.0f, 1.9f}});
+        const rasm::MeshHandle ring = createTurnedPart(engine, {{0.35f, 1.5f}, {0.7f, 1.5f}, {0.7f, 1.8f}, {0.35f, 1.8f}});
+        addEntity(engine, content, "housing", housing, steel, rasm::Transform{glm::vec3(0.0f), noTurn, one});
+        addEntity(engine, content, "shaft", shaft, brass, rasm::Transform{glm::vec3(0.0f), noTurn, one});
+        addEntity(engine, content, "ring", ring, red, rasm::Transform{glm::vec3(0.0f), noTurn, one});
+        addEntity(engine, content, "mirrored", housing, green, rasm::Transform{glm::vec3(2.0f, 0.0f, 0.0f), glm::angleAxis(0.3f, glm::vec3(1.0f, 0.0f, 0.0f)), glm::vec3(-0.6f, 0.6f, 0.6f)});
+        // Its face lies on the plane, which covers it.
+        addEntity(engine, content, "flush", assets.cube, red, rasm::Transform{glm::vec3(2.0f, 1.5f, -0.25f), noTurn, glm::vec3(0.5f)});
+        addEntity(engine, content, "whole", assets.cube, green, rasm::Transform{glm::vec3(-1.9f, 0.25f, 0.0f), noTurn, glm::vec3(0.5f)});
+        // A hollow body in two closed skins, as some files have one: the cavity's is turned inside out, so it takes the body
+        // away there, and a pin stands in it. The pin's lines are 0 and the cavity's one more than the body's.
+        const rasm::MaterialHandle blue = createColorMaterial(engine, glm::vec3(0.2f, 0.3f, 0.7f), 0.6f);
+        const auto hollowPlace = rasm::Transform{glm::vec3(3.0f, 1.3f, 0.0f), noTurn, one};
+        addEntity(engine, content, "body", createTurnedPart(engine, {{0.0f, 0.0f}, {0.4f, 0.0f}, {0.4f, 0.8f}, {0.0f, 0.8f}}), blue, hollowPlace);
+        addEntity(engine, content, "cavity", createTurnedPart(engine, {{0.0f, 0.7f}, {0.3f, 0.7f}, {0.3f, 0.1f}, {0.0f, 0.1f}}), blue, hollowPlace);
+        addEntity(engine, content, "pin", createTurnedPart(engine, {{0.0f, 0.2f}, {0.15f, 0.2f}, {0.15f, 0.6f}, {0.0f, 0.6f}}), brass, hollowPlace);
+        const rasm::MaterialHandle whole = createColorMaterial(engine, glm::vec3(0.5f, 0.4f, 0.7f), 0.6f);
+        rasm::Material values = engine.getMaterial(whole);
+        values.clipped = false;
+        engine.updateMaterial(whole, values);
+        addEntity(engine, content, "unclipped", assets.cube, whole, rasm::Transform{glm::vec3(-2.6f, 0.25f, 0.2f), noTurn, glm::vec3(0.4f)});
+        // One wall of a turned part, without its ends.
+        const rasm::MaterialHandle shell = createColorMaterial(engine, glm::vec3(0.75f, 0.75f, 0.7f), 0.7f);
+        values = engine.getMaterial(shell);
+        values.doubleSided = true;
+        engine.updateMaterial(shell, values);
+        addEntity(engine, content, "open shell", createTurnedPart(engine, {{0.4f, 0.0f}, {0.4f, 0.8f}}), shell, rasm::Transform{glm::vec3(-1.9f, 0.8f, 0.0f), noTurn, one});
+        const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb");
+        engine.waitForLoads();
+        if (!engine.isLoaded(fox))
+            return false;
+        engine.playAnimation(addModel(engine, content, "fox", fox, makeTransform(glm::vec3(3.2f, 0.0f, 0.02f), 0.014f, glm::half_pi<float>())), rasm::AnimationPlay{.clip = 0});
+        content.clip.count = 3;
+        content.clip.planes[0] = {.point = glm::dvec3(0.0), .normal = glm::vec3(0.0f, 0.0f, -1.0f)};
+        content.clip.planes[1] = {.point = glm::dvec3(0.0, 0.0, -0.5), .normal = glm::vec3(0.0f, 0.0f, 1.0f)};
+        content.clip.planes[2] = {.point = glm::dvec3(0.45, 0.0, 0.0), .normal = glm::vec3(0.35f, 0.0f, -1.0f)};
+        content.sectionFill.enabled = true;
+        content.eye = glm::vec3(1.0f, 2.4f, 5.2f);
+        content.center = glm::vec3(0.4f, 0.7f, 0.0f);
+        content.fovY = 45.0f;
+        return addSunsetLight(engine, assets, content, 0.8f, glm::vec3(-0.4f, -0.8f, -0.45f), 3.0f);
+    }
+
+    // The same from the front, as a drawing shows it, with its lines wider apart.
+    bool buildSectionFront(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        if (!buildSection(engine, assets, content))
+            return false;
+        content.clip.count = 2;
+        content.sectionFill.hatchColor = glm::vec4(0.02f, 0.05f, 0.2f, 1.0f);
+        content.sectionFill.hatchSpacing = 14.0f;
+        content.eye = glm::vec3(0.4f, 0.8f, 6.0f);
+        content.center = glm::vec3(0.4f, 0.8f, 0.0f);
+        content.orthoHeight = 3.6f;
+        return true;
+    }
+
     // The camera's clip planes: a turned box around the point clouds' scene and one more plane, seven in all. They cut the
     // points by their centres, a double-sided box, whose inside then shows, a see-through sphere and a tilted plane's
     // worth of the rest, per pixel; the ground under them is not clipped. A pick through the cut-away corner of the box
@@ -2627,6 +2730,11 @@ namespace
         {.name = "clip_taa",      .build = buildClip,          .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "clip_triangles", .build = buildClip,         .computePoints = false, .sameAs = "clip", .picks = true},
         {.name = "clip_meshlets", .build = buildClip,          .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "clip"},
+        // Their cuts filled and hatched.
+        {.name = "section",       .build = buildSection,       .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "section_msaa4", .build = buildSection,       .samples = 4, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "section_taa",   .build = buildSection,       .taa = true, .frames = 16, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "section_ortho", .build = buildSectionFront,  .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "clip_normals",  .build = buildClip,          .view = rasm::DebugView::NORMALS, .d3d12Threshold = 24, .d3d12Fraction = 0.002},
         // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
         {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16, .metalFraction = 0.0037},
@@ -2669,6 +2777,7 @@ namespace
         {.name = "far_picking",   .build = buildPicking,       .time = 0.5, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "picking", .pointer = true, .picks = true},
         {.name = "far_grid",      .build = buildGrid,          .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "grid"},
         {.name = "far_clip",      .build = buildClip,          .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "clip", .picks = true},
+        {.name = "far_section",   .build = buildSection,       .time = 0.3, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "section"},
         {.name = "far_points",    .build = buildPoints,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "points", .picks = true},
         {.name = "far_glyphs",    .build = buildGlyphs,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "glyphs", .picks = true},
         // The see-through shells' hashed shadows are noise per shadow texel, so the texel grid's move shifts more of them.
@@ -2683,6 +2792,8 @@ namespace
         // passed on the old shader too.
         {.name = "export_points", .build = buildPoints,        .exportTile = 128},
         {.name = "export_points_single", .build = buildPoints, .sameAs = "export_points", .exportTile = 4096},
+        {.name = "export_section", .build = buildSectionFront, .time = 0.3, .exportTile = 128},
+        {.name = "export_section_single", .build = buildSectionFront, .time = 0.3, .sameAs = "export_section", .exportTile = 4096},
         {.name = "export_grid",   .build = buildGrid,          .exportTile = 128},
         {.name = "export_grid_single", .build = buildGrid,     .sameAs = "export_grid", .exportTile = 4096},
         {.name = "export_shadows", .build = buildSoftShadows,  .viewShadows = true, .exportTile = 128},
@@ -3136,6 +3247,7 @@ namespace
         for (uint32_t plane = 0; plane < clip.count; ++plane)
             clip.planes[plane].point += test.origin;
         engine.setCameraClipPlanes(camera, clip);
+        engine.setCameraSectionFill(camera, content->sectionFill);
         rasm::Grid grid = content->grid;
         grid.origin += content->origin;
         engine.setCameraGrid(camera, grid);

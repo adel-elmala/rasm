@@ -53,6 +53,7 @@ namespace rasm
         std::vector<uint32_t>   points;                     // a point cloud or glyph chunk's words in the point pool
         uint32_t                pointCount          = 0;
         uint32_t                glyphCount          = 0;
+        bool                    closed              = false;    // isClosedMesh, which the builds run after the LODs
     };
 
     // What a glTF or OBJ import gives the AssetLoader, which uploads it through the renderer.

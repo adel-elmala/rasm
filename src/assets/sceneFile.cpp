@@ -380,7 +380,8 @@ namespace rasm
                                     .ambientOcclusion = camera.ambientOcclusion,
                                     .environmentShadows = camera.environmentShadows,
                                     .grid = camera.grid,
-                                    .clipPlanes = camera.clipPlanes});
+                                    .clipPlanes = camera.clipPlanes,
+                                    .sectionFill = camera.sectionFill});
         }
 
         const std::vector<uint16_t> &lightScenes = renderer.gpuLights->lightScenes;
@@ -695,6 +696,7 @@ namespace rasm
                 error = fmt::format("camera {}'s clip planes are not valid", i);
                 return false;
             }
+            renderer.setCameraSectionFill(camera, saved.sectionFill);
             renderer.addCameraToScene(loaded.scene, camera);
         }
 

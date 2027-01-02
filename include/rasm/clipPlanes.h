@@ -32,6 +32,20 @@ namespace rasm
         bool        operator==(const ClipPlanes&) const = default;
     };
 
+    // How a camera's clip planes show what they cut through (Renderer::setCameraSectionFill): the inside of every closed
+    // mesh is filled with its material's base color, unlit, under hatch lines. Parts next to each other get lines of
+    // another direction or spacing. A mesh is closed when its triangles leave no edge open, which a load finds out
+    // (MeshGeometry::closed); an open one, and a MASK or BLEND material, stay hollow.
+    struct SectionFill
+    {
+        bool        enabled         = false;
+        glm::vec4   hatchColor      = glm::vec4(0.0f, 0.0f, 0.0f, 0.6f);    // linear; the alpha is how much of the fill a line covers
+        float       hatchSpacing    = 10.0f;                                // pixels between two lines; 0: a plain fill
+        float       hatchWidth      = 1.25f;                                // pixels
+
+        bool        operator==(const SectionFill&) const = default;
+    };
+
     // The six planes that keep the inside of a box: halfSize along its own X, Y and Z axes from center.
     ClipPlanes makeClipBox(const glm::dvec3& center, const glm::dvec3& halfSize, const glm::quat& orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 

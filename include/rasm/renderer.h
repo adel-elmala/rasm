@@ -294,6 +294,7 @@ namespace rasm
         float                       getCameraBloomStrength(CameraHandle camera);
         Grid                        getCameraGrid(CameraHandle camera);
         ClipPlanes                  getCameraClipPlanes(CameraHandle camera);
+        SectionFill                 getCameraSectionFill(CameraHandle camera);
         glm::mat4                   getProjectionMatrix(CameraHandle camera);
         // The camera's projection fitted to another aspect ratio. The camera itself does not change.
         glm::mat4                   getProjectionMatrix(CameraHandle camera, float aspect);
@@ -323,6 +324,10 @@ namespace rasm
         // Cuts every shaded view of the camera, and its picks, by up to MAX_CLIP_PLANES planes (rasm/clipPlanes.h);
         // ClipPlanes{} cuts nothing. Shadows stay whole. Returns false, and keeps the planes it had, for an invalid camera or plane.
         bool                        setCameraClipPlanes(CameraHandle camera, const ClipPlanes& clip);
+        // Fills what the clip planes cut through (rasm/clipPlanes.h), in every shaded view of the camera. Each such view
+        // takes one more of the MAX_SCENE_VIEWS. In a graph of your own, enabled counts when addScenePasses is called; the
+        // rest counts at once. Returns false, and keeps the fill it had, for an invalid camera or fill.
+        bool                        setCameraSectionFill(CameraHandle camera, const SectionFill& fill);
         // The camera's next frame starts TAA over, without the frames before, and auto exposure takes the next measurement
         // at once: call it on a camera cut.
         void                        resetCameraHistory(CameraHandle camera);
@@ -751,6 +756,10 @@ namespace rasm
         void                        addAmbientOcclusionPasses(RenderGraph& graph, uint32_t view, const OcclusionTargets& targets, const RenderTargetHandle* sampled, uint32_t sampledCount);
         bool                        prepareAmbientOcclusion(uint32_t view, gfx::SceneData& sceneData);
         void                        recordAmbientOcclusion(uint32_t view, PipelineHandle pipeline, TextureHandle source, const RenderTargetHandle& target);
+        uint32_t                    addSectionView(RenderGraph& graph, uint32_t shadedView, RenderTargetHandle& target);
+        void                        addSectionFillPasses(RenderGraph& graph, uint32_t sectionView, const RenderTargetHandle& sectionTarget, const RenderTargetHandle& renderTarget);
+        void                        prepareSectionView(uint32_t sectionView, uint32_t view);
+        bool                        prepareSectionFill(uint32_t view, uint32_t sectionView, gfx::SceneData& sceneData);
         uint32_t                    createEnvironmentGrid(SceneHandle scene, CameraHandle camera);
         uint32_t                    addEnvironmentMapView(RenderGraph& graph, SceneHandle scene, CameraHandle camera);
         void                        destroyEnvironmentGrid(uint32_t index);

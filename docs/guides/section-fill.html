@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filled Sections · RASM</title>
+<meta name="description" content="How a renderer fills the cut of a clipping plane, so that a part looks solid: counting the faces behind the cut, doing it for every pixel with blending, several planes, closed meshes, colors that cancel, hatch lines, and the cases that go wrong. Then how RASM does it.">
+<meta name="rasm-sources" content="include/rasm/clipPlanes.h include/rasm/mesh.h src/renderer/sectionFill.h src/renderer/sectionFill.cpp src/assets/closedMesh.h src/assets/closedMesh.cpp shaders/passes/section.slang shaders/lib/clipPlanes.slang shaders/passes/cull.slang src/renderer/gpuScene.cpp src/renderer/viewGraph.cpp src/renderer/pipelineWarmup.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/section-fill.js"></script>
+</head>
+<body data-root="../" data-page="guides/section-fill.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Filled sections</h1>
+<p class="lead">A clipping plane cuts a model open, and then you look into an empty shell: a mesh is only a skin. An engineer expects something else, a flat face with thin lines where the plane goes through the material. The renderer can find that face without any new geometry. It only has to count. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a renderer know which pixels of a cut are inside a part, and how does it fill them?</p>
+  <p><b>Read first</b> <a href="clipping-planes.html">Clipping planes</a> (the cut itself) and <a href="face-culling.html">Face culling and winding order</a> (front faces and back faces).</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>Look along one pixel's ray, from the cut on. Each <b>back face</b> is a place where the ray <b>leaves</b> a part: +1. Each <b>front face</b> is a place where it <b>enters</b> one: −1.</li>
+    <li>The sum is the number of parts that hold the cut's point. <b>Above 0: fill the pixel.</b></li>
+    <li>The GPU does it for all pixels at once: draw the faces with <b>no depth test</b> and <b>add</b> them up with blending.</li>
+    <li>It works only for a <b>closed</b> mesh, one without holes. Each edge of its triangles must have a neighbour.</li>
+    <li>The part's <b>color</b> can be added up the same way, if it is made of <b>whole numbers</b>.</li>
+    <li><b>Hatch lines</b> in different directions show where one part ends and the next begins.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>The problem: a cut shows a hollow model</h2>
+
+<p>This is a shaft in a housing, cut in the middle. Both pictures have the same triangles and the same plane. Which one tells you where the metal is?</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 170" role="img" aria-label="A cut housing with a shaft. Only thin outlines show, and through them the inner sides of the far half.">
+      <rect x="0" y="0" width="320" height="170" class="zone"/>
+      <path d="M40,130H280V104H226V40H94V104H40Z" class="paper"/>
+      <path d="M40,130H280V104H226V40H94V104H40Z" class="arrow"/>
+      <path d="M134,20H186V152H134Z" class="paper"/>
+      <path d="M134,20H186V152H134Z" class="arrow"/>
+      <path d="M108,104V40M212,104V40M148,20V152M172,20V152" class="grid"/>
+      <text x="160" y="90" class="mid small halo">hollow</text>
+    </svg>
+    <h4>Only cut</h4>
+    <p>The mesh is a skin with no thickness. You see the inner sides of the far half. The housing and the shaft look like empty boxes.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 170" role="img" aria-label="The same cut, filled. The housing has lines that rise to the right, the shaft has lines that fall to the right.">
+      <rect x="0" y="0" width="320" height="170" class="zone"/>
+      <path d="M40,130H134V40H94V104H40Z" class="cpu"/>
+      <path d="M280,130H186V40H226V104H280Z" class="cpu"/>
+      <path d="M134,20H186V152H134Z" class="mem"/>
+      <path d="M40.0,106.4L42.4,104.0M94.0,52.4L106.4,40.0M40.0,120.6L56.6,104.0M94.0,66.6L120.6,40.0M44.7,130.0L70.7,104.0M94.0,80.7L134.0,40.7M58.8,130.0L84.8,104.0M94.0,94.8L134.0,54.8M73.0,130.0L134.0,69.0M87.1,130.0L134.0,83.1M101.3,130.0L134.0,97.3M115.4,130.0L134.0,111.4M129.6,130.0L134.0,125.6" class="arrow cpu thin"/>
+      <path d="M186.0,45.3L191.3,40.0M186.0,59.4L205.4,40.0M186.0,73.6L219.6,40.0M186.0,87.7L226.0,47.7M186.0,101.8L226.0,61.8M186.0,116.0L226.0,76.0M186.1,130.0L226.0,90.1M200.3,130.0L226.3,104.0M214.4,130.0L240.4,104.0M228.6,130.0L254.6,104.0M242.7,130.0L268.7,104.0M256.8,130.0L280.0,106.8M271.0,130.0L280.0,121.0" class="arrow cpu thin"/>
+      <path d="M170.6,20.0L186.0,35.4M156.4,20.0L186.0,49.6M142.3,20.0L186.0,63.7M134.0,25.9L186.0,77.9M134.0,40.0L186.0,92.0M134.0,54.1L186.0,106.1M134.0,68.3L186.0,120.3M134.0,82.4L186.0,134.4M134.0,96.6L186.0,148.6M134.0,110.7L175.3,152.0M134.0,124.9L161.1,152.0M134.0,139.0L147.0,152.0" class="arrow mem thin"/>
+    </svg>
+    <h4>Cut and filled</h4>
+    <p>Where the plane goes through a part there is a flat face. Each part has its own color and its own lines. You see two solid parts, and that they touch.</p>
+  </div>
+</div>
+
+<p>The second picture is a <b>section</b>, the most important view of a technical drawing. The flat faces are called <b>caps</b>, and drawing them is called <b>capping</b>.</p>
+
+<h2 id="count"><span class="n">2</span>Inside or outside? Count the faces behind</h2>
+
+<p>Take one pixel. Its ray meets the cut at the point <var>E</var>. Is <var>E</var> inside a part? Walk on along the ray and watch the surfaces:</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>back face: the ray leaves a part, +1</span>
+  <span><i class="cpu"></i>front face: the ray enters a part, −1</span>
+  <span><i class="hot"></i>the plane</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="A tube and a rod seen from the side, cut by a vertical plane. Three rays. The first starts inside the tube's wall and leaves it: count plus 1, filled. The second starts in the empty bore, enters the wall and leaves it: minus 1 plus 1 is 0, hollow. The third starts beside everything and meets nothing: 0.">
+    <rect x="0" y="20" width="240" height="250" class="shade o-25"/>
+    <path d="M120,50H560V226H120ZM200,100H470V176H200Z" class="ghost"/>
+    <path d="M240,50H560V226H240V176H470V100H240Z" class="solid o-50"/>
+    <line x1="240" y1="16" x2="240" y2="274" class="hot"/>
+    <text x="232" y="34" class="end small t-hot">the plane</text>
+    <text x="110" y="34" class="mid small">cut away</text>
+
+    <line x1="20" y1="75" x2="620" y2="75" class="arrow" marker-end="url(#ah)"/>
+    <line x1="20" y1="138" x2="620" y2="138" class="arrow" marker-end="url(#ah)"/>
+    <line x1="20" y1="252" x2="620" y2="252" class="arrow" marker-end="url(#ah)"/>
+    <text x="24" y="68" class="small">ray 1</text><text x="24" y="131" class="small">ray 2</text><text x="24" y="245" class="small">ray 3</text>
+
+    <circle cx="240" cy="75" r="6" class="accent"/><circle cx="240" cy="138" r="6" class="accent"/><circle cx="240" cy="252" r="6" class="accent"/>
+    <text x="250" y="66" class="title halo t-hot">E</text><text x="250" y="129" class="title halo t-hot">E</text><text x="250" y="244" class="title halo t-hot">E</text>
+
+    <line x1="560" y1="60" x2="560" y2="90" class="arrow gpu thick"/><text x="566" y="66" class="title halo t-gpu">+1</text>
+    <line x1="470" y1="122" x2="470" y2="154" class="arrow cpu thick"/><text x="464" y="129" class="end title halo t-cpu">−1</text>
+    <line x1="560" y1="122" x2="560" y2="154" class="arrow gpu thick"/><text x="566" y="129" class="title halo t-gpu">+1</text>
+
+    <text x="636" y="72" class="title t-ok">+1</text><text x="636" y="88" class="small">inside: fill</text>
+    <text x="636" y="135" class="title">−1 + 1 = 0</text><text x="636" y="151" class="small">in the bore: empty</text>
+    <text x="636" y="249" class="title">0</text><text x="636" y="265" class="small">beside it: empty</text>
+  </svg>
+  <figcaption>A ray that starts inside a part must leave it once more than it enters it. A ray that starts outside leaves as often as it enters.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">count(E) = back faces behind E − front faces behind E</p>
+  <dl>
+    <dt>count</dt><dd>how many parts hold E: 0 is empty space, 1 is one part, 2 means that two parts overlap there</dd>
+    <dt>behind E</dt><dd>farther along the ray than E. These are the faces that the plane did not cut away.</dd>
+    <dt>back, front</dt><dd>decided by the <a href="face-culling.html">winding</a> of the triangle on the screen. The GPU tells it to the pixel shader.</dd>
+  </dl>
+</div>
+
+<p>The camera does not matter. No part has to be convex, and a cavity inside a part is counted right. The order of the faces does not matter either, because a sum is the same in any order.</p>
+
+<p>Now try it. The plane is vertical, the camera looks from the left. A case with an empty cavity holds a ball. A pin is pressed into its right wall.</p>
+
+<figure class="lab" data-lab="section-count" data-title="Count your way through a case">
+  <figcaption>Drag E: left and right moves the plane, up and down chooses the pixel's ray. The thick orange line shows what all pixels of the cut would fill.</figcaption>
+</figure>
+
+<h2 id="gpu"><span class="n">3</span>All pixels at once, with blending</h2>
+
+<p>The GPU never follows a ray. It draws triangles, and each one covers many pixels. That is enough: a sum needs no order, so every triangle can add its ±1 to the pixels under it. Three steps make the picture:</p>
+
+<div class="stepper">
+  <div class="step">
+    <svg viewBox="0 0 760 200" role="img" aria-label="An empty count image: a grid of pixels, all 0.">
+      <rect x="240" y="20" width="280" height="160" class="paper"/>
+      <path d="M280,20V180M320,20V180M360,20V180M400,20V180M440,20V180M480,20V180M240,60H520M240,100H520M240,140H520" class="grid"/>
+      <text x="260" y="45" class="mid mono">0</text><text x="300" y="45" class="mid mono">0</text><text x="340" y="45" class="mid mono">0</text><text x="380" y="45" class="mid mono">0</text><text x="420" y="45" class="mid mono">0</text><text x="460" y="45" class="mid mono">0</text><text x="500" y="45" class="mid mono">0</text>
+      <text x="260" y="85" class="mid mono">0</text><text x="300" y="85" class="mid mono">0</text><text x="340" y="85" class="mid mono">0</text><text x="380" y="85" class="mid mono">0</text><text x="420" y="85" class="mid mono">0</text><text x="460" y="85" class="mid mono">0</text><text x="500" y="85" class="mid mono">0</text>
+      <text x="260" y="125" class="mid mono">0</text><text x="300" y="125" class="mid mono">0</text><text x="340" y="125" class="mid mono">0</text><text x="380" y="125" class="mid mono">0</text><text x="420" y="125" class="mid mono">0</text><text x="460" y="125" class="mid mono">0</text><text x="500" y="125" class="mid mono">0</text>
+      <text x="260" y="165" class="mid mono">0</text><text x="300" y="165" class="mid mono">0</text><text x="340" y="165" class="mid mono">0</text><text x="380" y="165" class="mid mono">0</text><text x="420" y="165" class="mid mono">0</text><text x="460" y="165" class="mid mono">0</text><text x="500" y="165" class="mid mono">0</text>
+    </svg>
+    <p><b>Clear.</b> A second image, as large as the picture, holds one number for each pixel. All start at 0.</p>
+  </div>
+  <div class="step">
+    <svg viewBox="0 0 760 200" role="img" aria-label="The same grid after the back faces were added: the pixels under the tube are 2 in the bore's columns and 1 in the walls.">
+      <rect x="240" y="20" width="280" height="160" class="paper"/>
+      <rect x="280" y="60" width="200" height="80" class="gpu"/>
+      <path d="M280,20V180M320,20V180M360,20V180M400,20V180M440,20V180M480,20V180M240,60H520M240,100H520M240,140H520" class="grid"/>
+      <text x="300" y="85" class="mid mono">+1</text><text x="340" y="85" class="mid mono">+1</text><text x="380" y="85" class="mid mono">+1</text><text x="420" y="85" class="mid mono">+1</text><text x="460" y="85" class="mid mono">+1</text>
+      <text x="300" y="125" class="mid mono">+1</text><text x="340" y="125" class="mid mono">+1</text><text x="380" y="125" class="mid mono">+1</text><text x="420" y="125" class="mid mono">+1</text><text x="460" y="125" class="mid mono">+1</text>
+      <text x="260" y="45" class="mid mono">0</text><text x="500" y="45" class="mid mono">0</text><text x="260" y="165" class="mid mono">0</text><text x="500" y="165" class="mid mono">0</text>
+      <text x="540" y="90" class="small t-gpu">the far side of the part:</text><text x="540" y="106" class="small t-gpu">back faces, +1 each</text>
+    </svg>
+    <p><b>Count.</b> Draw all faces, front and back, with no depth test. Pixels in front of the plane are thrown away, as in any cut. The others are <b>added</b> to the number. This is the step after the back faces.</p>
+  </div>
+  <div class="step">
+    <svg viewBox="0 0 760 200" role="img" aria-label="The same grid after the front faces of a hole in the middle were added: the pixels of the hole are 0 again, a ring of 1 is left.">
+      <rect x="240" y="20" width="280" height="160" class="paper"/>
+      <rect x="280" y="60" width="200" height="80" class="gpu"/>
+      <rect x="360" y="60" width="40" height="80" class="cpu"/>
+      <path d="M280,20V180M320,20V180M360,20V180M400,20V180M440,20V180M480,20V180M240,60H520M240,100H520M240,140H520" class="grid"/>
+      <text x="300" y="85" class="mid mono">1</text><text x="340" y="85" class="mid mono">1</text><text x="380" y="85" class="mid mono">0</text><text x="420" y="85" class="mid mono">1</text><text x="460" y="85" class="mid mono">1</text>
+      <text x="300" y="125" class="mid mono">1</text><text x="340" y="125" class="mid mono">1</text><text x="380" y="125" class="mid mono">0</text><text x="420" y="125" class="mid mono">1</text><text x="460" y="125" class="mid mono">1</text>
+      <text x="260" y="45" class="mid mono">0</text><text x="500" y="45" class="mid mono">0</text><text x="260" y="165" class="mid mono">0</text><text x="500" y="165" class="mid mono">0</text>
+      <text x="222" y="90" class="end small t-cpu">a bore in the middle:</text><text x="222" y="106" class="end small t-cpu">its front face gave −1</text>
+    </svg>
+    <p><b>The count is ready.</b> The front faces took 1 away where the ray goes into the wall behind the bore. Order does not matter: the front faces could have come first.</p>
+  </div>
+  <div class="step">
+    <svg viewBox="0 0 760 200" role="img" aria-label="The picture: where the count is above 0 there are filled, hatched pixels at the depth of the plane.">
+      <rect x="240" y="20" width="280" height="160" class="paper"/>
+      <path d="M280,60H360V140H280ZM400,60H480V140H400Z" class="mem"/>
+      <path d="M280.0,64.4L284.4,60.0M280.0,81.4L301.4,60.0M280.0,98.4L318.4,60.0M280.0,115.3L335.3,60.0M280.0,132.3L352.3,60.0M289.3,140.0L360.0,69.3M306.2,140.0L360.0,86.2M323.2,140.0L360.0,103.2M340.2,140.0L360.0,120.2M357.1,140.0L360.0,137.1M400.0,63.2L403.2,60.0M400.0,80.2L420.2,60.0M400.0,97.1L437.1,60.0M400.0,114.1L454.1,60.0M400.0,131.1L471.1,60.0M408.1,140.0L480.0,68.1M425.0,140.0L480.0,85.0M442.0,140.0L480.0,102.0M459.0,140.0L480.0,119.0M475.9,140.0L480.0,135.9" class="arrow mem thin"/>
+      <path d="M240,20L520,20L240,180Z" class="ghost"/>
+      <text x="540" y="62" class="small">one triangle over the</text><text x="540" y="78" class="small">whole picture asks each</text><text x="540" y="94" class="small">pixel: count above 0?</text>
+    </svg>
+    <p><b>Fill.</b> One large triangle covers the picture. Its shader reads the number. At 0 it throws the pixel away. Above 0 it writes the color, and the <b>depth of the cut</b>.</p>
+  </div>
+</div>
+
+<p>The depth in the last step matters. An uncut part can stand in front of the cut, and it must hide the cap. So the shader works out where the pixel's ray meets the plane, and the normal depth test does the rest.</p>
+
+<h3>Three ways to cap</h3>
+
+<p>Counting is not the only way. The same idea is older than pixel shaders, and some tools want the cap as real geometry.</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three small stacks of a stencil step and a cap step, one for each part.">
+      <rect x="16" y="20" width="60" height="26" class="mem"/><rect x="16" y="50" width="60" height="26" class="gpu"/>
+      <rect x="90" y="20" width="60" height="26" class="mem"/><rect x="90" y="50" width="60" height="26" class="gpu"/>
+      <rect x="164" y="20" width="60" height="26" class="mem"/><rect x="164" y="50" width="60" height="26" class="gpu"/>
+      <text x="46" y="37" class="mid small">count</text><text x="120" y="37" class="mid small">count</text><text x="194" y="37" class="mid small">count</text>
+      <text x="46" y="67" class="mid small">cap</text><text x="120" y="67" class="mid small">cap</text><text x="194" y="67" class="mid small">cap</text>
+      <text x="46" y="100" class="mid small">part 1</text><text x="120" y="100" class="mid small">part 2</text><text x="194" y="100" class="mid small">part 3</text>
+    </svg>
+    <h4>Stencil, part by part</h4>
+    <p>The stencil buffer adds and subtracts. Each part is counted and capped before the next, so each cap can have any material.</p>
+    <p class="cost"><b>Cost:</b> several draws and a stencil clear for each part and plane.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One wide count step for all parts, then one cap step.">
+      <rect x="16" y="20" width="208" height="26" class="mem"/><rect x="16" y="50" width="208" height="26" class="gpu"/>
+      <text x="120" y="37" class="mid small">count all parts</text><text x="120" y="67" class="mid small">cap all pixels</text>
+      <text x="120" y="100" class="mid small">any number of parts</text>
+    </svg>
+    <h4>Count in an image</h4>
+    <p>This page. All parts go into one image, so the GPU can draw them in one go. What the cap needs to know of its part must fit into a sum.</p>
+    <p class="cost"><b>Cost:</b> one pass over the cut parts, one over the picture.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A triangle mesh outline with the loop where a plane crosses it, filled with triangles.">
+      <polygon points="60,20 180,20 210,65 180,110 60,110 30,65" class="ghost"/>
+      <polygon points="76,36 164,36 186,65 164,94 76,94 54,65" class="mem"/>
+      <path d="M76,36L186,65M76,36L164,94M76,36L76,94M54,65L76,94" class="arrow mem thin"/>
+    </svg>
+    <h4>Cut the mesh on the CPU</h4>
+    <p>Cut each triangle, join the pieces to loops, fill the loops with triangles. The result has an area and can be saved.</p>
+    <p class="cost"><b>Cost:</b> new geometry each time the plane moves.</p>
+  </div>
+</div>
+
+<h2 id="planes"><span class="n">4</span>Several planes: where does the ray come in?</h2>
+
+<p>With more than one plane, a ray crosses several of them. Two things can happen at a crossing. The ray comes <b>in</b> to the side that is kept, or it goes <b>out</b>. It is in the kept region after the <b>last</b> "in" and before the <b>first</b> "out".</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A kept region between planes, seen from above. Ray 1 crosses plane A, then plane B, then plane C. It comes in at A and at B, so its cap is at B, and goes out at C. Ray 2 goes out at C before it comes in at B, so it never is in the region and has no cap.">
+    <polygon points="250,20 430,166 540,20" class="ok"/>
+    <line x1="180" y1="20" x2="470" y2="20" class="dashed"/>
+    <line x1="238" y1="10" x2="460" y2="190" class="hot"/><text x="470" y="200" class="small t-hot">B: in</text>
+    <line x1="548" y1="10" x2="412" y2="190" class="hot"/><text x="384" y="206" class="small t-hot">C: out</text>
+    <line x1="150" y1="10" x2="150" y2="236" class="hot"/><text x="142" y="230" class="end small t-hot">A: in</text>
+    <text x="410" y="48" class="mid small">kept</text>
+
+    <line x1="20" y1="84" x2="640" y2="84" class="arrow" marker-end="url(#ah)"/><text x="24" y="76" class="small">ray 1</text>
+    <circle cx="150" cy="84" r="5" class="box"/><circle cx="329.3" cy="84" r="7" class="accent"/><circle cx="492" cy="84" r="5" class="box"/>
+    <text x="326" y="106" class="mid title halo t-hot">E</text>
+    <text x="650" y="80" class="small">in, in, out:</text><text x="650" y="95" class="small t-ok">the cap is on B</text>
+
+    <line x1="20" y1="180" x2="640" y2="180" class="arrow" marker-end="url(#ah)"/><text x="24" y="172" class="small">ray 2</text>
+    <circle cx="150" cy="180" r="5" class="box"/><circle cx="419.6" cy="180" r="5" class="box"/><circle cx="447.7" cy="180" r="5" class="box"/>
+    <text x="650" y="176" class="small">in, out, in:</text><text x="650" y="191" class="small t-bad">no cap</text>
+  </svg>
+  <figcaption>A plane takes the ray in when its normal points along the ray: n · d &gt; 0. The cap of ray 1 is at E, on the last of those planes.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">t = −(n · o + w) / (n · d)</p>
+  <dl>
+    <dt>o, d</dt><dd>the ray: where it starts, and its direction</dd>
+    <dt>n, w</dt><dd>the <a href="clipping-planes.html#plane">plane as four numbers</a></dd>
+    <dt>enter</dt><dd>the largest t of the planes with n · d &gt; 0. E is there.</dd>
+    <dt>leave</dt><dd>the smallest t of the planes with n · d &lt; 0. With leave ≤ enter there is no cap.</dd>
+  </dl>
+</div>
+
+<div class="callout warn">
+  <strong>Count past the planes that the ray leaves by</strong>
+  <p>"Behind E" means everything behind E, also what an "out" plane cuts away from the picture. Look at a part that goes on past plane C. If its far side were not counted, the sum would be 0, and its cap would be missing.</p>
+</div>
+
+<h2 id="closed"><span class="n">5</span>Only a closed mesh has an inside</h2>
+
+<p>The count trusts that every way in has a way out. So the triangles must close a volume, like a balloon without a hole. How can a program check that? Look at one edge between two triangles.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Left: two triangles A B C and B A D share the edge between A and B. The first runs along it from A to B, the second from B to A: the two cancel. Right: a triangle with a free edge from A to B that nothing cancels.">
+    <polygon points="60,100 210,40 210,160" class="gpu"/>
+    <polygon points="230,40 380,100 230,160" class="gpu"/>
+    <line x1="202" y1="146" x2="202" y2="58" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+    <line x1="238" y1="56" x2="238" y2="144" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+    <text x="220" y="30" class="mid title">B</text><text x="220" y="182" class="mid title">A</text>
+    <text x="160" y="104" class="mid small">A → B</text><text x="282" y="104" class="mid small">B → A</text>
+    <text x="220" y="202" class="mid small t-ok">once each way: closed here</text>
+    <line x1="430" y1="20" x2="430" y2="196" class="dashed"/>
+    <polygon points="490,100 640,40 640,160" class="gpu"/>
+    <line x1="632" y1="146" x2="632" y2="58" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+    <text x="646" y="36" class="title">B</text><text x="646" y="176" class="title">A</text>
+    <text x="590" y="104" class="mid small">A → B</text>
+    <text x="600" y="202" class="mid small t-bad">no partner: a hole starts here</text>
+  </svg>
+  <figcaption>Each triangle walks around its three edges in its winding order. In a closed mesh every walk along an edge has one the other way.</figcaption>
+</figure>
+
+<p>So go through all triangles and note each edge with its direction. If every A → B has a B → A, the mesh is closed. Compare the corners <b>by position</b>, not by index. A hard edge or a texture seam has two vertices in the same place, and that is no hole.</p>
+
+<div class="vgrid">
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A cube drawn as three visible sides with a gap between them: its corners are doubled.">
+      <polygon points="60,50 110,66 110,118 60,102" class="gpu"/><polygon points="116,66 166,50 166,102 116,118" class="gpu"/><polygon points="63,44 113,28 163,44 113,60" class="gpu"/>
+    </svg>
+    <h4>Hard edges, seams</h4>
+    <p>Each side has its own vertices, but the places are the same. <b>Closed.</b></p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A sheet, seen at an angle.">
+      <polygon points="40,90 150,110 200,50 96,34" class="bad"/>
+    </svg>
+    <h4>A sheet</h4>
+    <p>A leaf, a cloth, a wall with one side. It has no inside. <b>Open.</b></p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A large triangle above two smaller ones. The middle corner of the small ones lies on the large one's edge.">
+      <polygon points="30,70 210,70 120,14" class="gpu"/><polygon points="30,74 120,74 60,122" class="gpu"/><polygon points="120,74 210,74 180,122" class="gpu"/>
+      <circle cx="120" cy="72" r="6" class="accent"/>
+    </svg>
+    <h4>A corner on an edge</h4>
+    <p>The long edge has two short partners. It looks closed, but rounding can leave single pixels open there. <b>Count it as open.</b></p>
+  </div>
+</div>
+
+<h2 id="color"><span class="n">6</span>Which part is it? Add up the color too</h2>
+
+<p>The count says that a pixel is inside something. To fill it, the shader must also know the part's color. Let each face add its color, times the same ±1. In the sum all parts that only pass by cancel, and the color of the part that holds E is left.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 150" role="img" aria-label="Three additions in 16-bit floats: 1000 plus 0.3 gives 1000.5, minus 1000 gives 0.5 and not 0.3.">
+      <text x="24" y="30" class="mono">  0.3</text>
+      <text x="24" y="54" class="mono">+ 1000    = 1000.5</text>
+      <text x="24" y="78" class="mono">− 1000    = 0.5</text>
+      <text x="24" y="114" class="t-bad">0.3 went in, 0.5 came out</text>
+      <text x="24" y="134" class="small">near 1000 a 16-bit float has steps of 0.5</text>
+    </svg>
+    <h4>Any number</h4>
+    <p>A float rounds each sum. What comes back after + and − is a little off, and the error depends on the order of the faces. Empty pixels keep some dirt.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 150" role="img" aria-label="The same additions with whole numbers: 19 plus 63 plus 40 minus 63 minus 40 is 19 again.">
+      <text x="24" y="30" class="mono">  19</text>
+      <text x="24" y="54" class="mono">+ 63 + 40 = 122</text>
+      <text x="24" y="78" class="mono">− 63 − 40 = 19</text>
+      <text x="24" y="114" class="t-ok">exact, in any order</text>
+      <text x="24" y="134" class="small">a 16-bit float holds all whole numbers up to 2048</text>
+    </svg>
+    <h4>Whole steps</h4>
+    <p>Round the color to a few steps first, such as 0 to 63. Whole numbers add with no error while they stay below the float's limit.</p>
+  </div>
+</div>
+
+<p>Where two parts overlap, the count is 2 and the sum holds both colors. Divide by the count: the cap shows the mean.</p>
+
+<h3>Hatch lines</h3>
+
+<p>Two parts of the same steel would melt into one face. Technical drawings solve that with <b>hatch lines</b>: thin lines at 45°, with another direction or another spacing for the neighbour.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="Left: two touching parts of one color with no lines, which look like one. Middle: the same with lines in two directions, so the border shows. Right: a picture that moved to the right, with the lines moved along with the part.">
+    <rect x="20" y="30" width="90" height="100" class="mem"/><rect x="110" y="30" width="90" height="100" class="mem"/><rect x="109" y="32" width="2" height="96" class="mem"/>
+    <text x="110" y="152" class="mid small">one part or two?</text>
+    <rect x="270" y="30" width="90" height="100" class="mem"/><rect x="360" y="30" width="90" height="100" class="mem"/>
+    <path d="M270.0,40.5L280.5,30.0M270.0,57.4L297.4,30.0M270.0,74.4L314.4,30.0M270.0,91.4L331.4,30.0M270.0,108.4L348.4,30.0M270.0,125.3L360.0,35.3M282.3,130.0L360.0,52.3M299.3,130.0L360.0,69.3M316.2,130.0L360.0,86.2M333.2,130.0L360.0,103.2M350.2,130.0L360.0,120.2M432.3,30.0L450.0,47.7M415.3,30.0L450.0,64.7M398.4,30.0L450.0,81.6M381.4,30.0L450.0,98.6M364.4,30.0L450.0,115.6M360.0,42.6L447.4,130.0M360.0,59.5L430.5,130.0M360.0,76.5L413.5,130.0M360.0,93.5L396.5,130.0M360.0,110.4L379.6,130.0M360.0,127.4L362.6,130.0" class="arrow mem thin"/>
+    <text x="360" y="152" class="mid small">two, and the border is clear</text>
+    <rect x="520" y="30" width="90" height="100" class="ghost"/>
+    <rect x="590" y="30" width="90" height="100" class="mem"/>
+    <path d="M590.0,37.9L597.9,30.0M590.0,54.9L614.9,30.0M590.0,71.9L631.9,30.0M590.0,88.8L648.8,30.0M590.0,105.8L665.8,30.0M590.0,122.8L680.0,32.8M599.7,130.0L680.0,49.7M616.7,130.0L680.0,66.7M633.7,130.0L680.0,83.7M650.6,130.0L680.0,100.6M667.6,130.0L680.0,117.6" class="arrow mem thin"/>
+    <line x1="530" y1="80" x2="580" y2="80" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="610" y="152" class="mid small">the view moves:</text><text x="610" y="168" class="mid small">the lines move with the part</text>
+  </svg>
+  <figcaption>The lines have a fixed width and spacing in pixels, so they are readable at every zoom. Count them from a point of the model, not from the corner of the screen. Else the part seems to slide under them when the view moves.</figcaption>
+</figure>
+
+<h2 id="example"><span class="n">7</span>Worked example: one ray, four cuts</h2>
+
+<p>These are the start values of <a href="#count">the lab</a>. The ray runs at the height <var>y</var> = 5. It meets eight faces:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="A number line from 4 to 19 with the faces on the ray: case in at 5, out at 7; ball in at 8.9, out at 11.1; pin in at 12; case in at 13, out at 15; pin out at 18. Below it, bars show what each part covers: the case 5 to 7 and 13 to 15, the ball 8.9 to 11.1, the pin 12 to 18.">
+    <line x1="20" y1="60" x2="745" y2="60" class="arrow" marker-end="url(#ah)"/>
+    <rect x="68" y="76" width="96" height="16" class="cpu"/><rect x="452" y="76" width="96" height="16" class="cpu"/>
+    <rect x="254.2" y="96" width="107.4" height="16" class="mem"/>
+    <rect x="404" y="116" width="288" height="16" class="shader"/>
+    <text x="116" y="88" class="mid small">case</text><text x="500" y="88" class="mid small">case</text><text x="308" y="108" class="mid small">ball</text><text x="548" y="128" class="mid small">pin</text>
+    <line x1="68" y1="46" x2="68" y2="74" class="arrow cpu thick"/><text x="68" y="40" class="mid title t-cpu">−1</text><text x="68" y="20" class="mid small">5</text>
+    <line x1="164" y1="46" x2="164" y2="74" class="arrow gpu thick"/><text x="164" y="40" class="mid title t-gpu">+1</text><text x="164" y="20" class="mid small">7</text>
+    <line x1="254.2" y1="46" x2="254.2" y2="74" class="arrow cpu thick"/><text x="254" y="40" class="mid title t-cpu">−1</text><text x="254" y="20" class="mid small">8.9</text>
+    <line x1="361.6" y1="46" x2="361.6" y2="74" class="arrow gpu thick"/><text x="362" y="40" class="mid title t-gpu">+1</text><text x="362" y="20" class="mid small">11.1</text>
+    <line x1="404" y1="46" x2="404" y2="74" class="arrow cpu thick"/><text x="404" y="40" class="mid title t-cpu">−1</text><text x="404" y="20" class="mid small">12</text>
+    <line x1="452" y1="46" x2="452" y2="74" class="arrow cpu thick"/><text x="452" y="40" class="mid title t-cpu">−1</text><text x="452" y="20" class="mid small">13</text>
+    <line x1="548" y1="46" x2="548" y2="74" class="arrow gpu thick"/><text x="548" y="40" class="mid title t-gpu">+1</text><text x="548" y="20" class="mid small">15</text>
+    <line x1="692" y1="46" x2="692" y2="74" class="arrow gpu thick"/><text x="692" y="40" class="mid title t-gpu">+1</text><text x="692" y="20" class="mid small">18</text>
+  </svg>
+  <figcaption>The ball has its centre at a height of 4 and a radius of 1.5. At 5 the ray cuts it at 10 ± √(1.5² − 1²) = 10 ± 1.12.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>The plane is at</th><th>Faces behind it, in order</th><th>Count</th><th>So E is</th></tr>
+  <tr><td><var>x</var> = 6</td><td>+1 −1 +1 −1 −1 +1 +1</td><td><b>1</b></td><td>in the case's left wall: filled</td></tr>
+  <tr><td><var>x</var> = 8</td><td>−1 +1 −1 −1 +1 +1</td><td><b>0</b></td><td>in the cavity: empty</td></tr>
+  <tr><td><var>x</var> = 10</td><td>+1 −1 −1 +1 +1</td><td><b>1</b></td><td>in the ball: filled</td></tr>
+  <tr><td><var>x</var> = 14</td><td>+1 +1</td><td><b>2</b></td><td>in the case and in the pin: they overlap</td></tr>
+</table>
+</div>
+
+<p>Now the color at <var>x</var> = 6. Say the case has 40 steps of red, the ball 63 and the pin 10. The faces behind the plane give +40 −63 +63 −10 −40 +40 +10 = <b>40</b>. Only the case is left. At <var>x</var> = 14 the sum is 40 + 10 = 50 and the count is 2, so the cap gets 25, the mean.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A filled face with an empty stripe through it, in line with a hole in the part's far side.">
+      <rect x="40" y="20" width="120" height="90" class="mem"/><rect x="40" y="52" width="120" height="20" class="paper"/>
+      <text x="168" y="60" class="small t-bad">a hole</text><text x="168" y="74" class="small t-bad">behind it</text>
+    </svg>
+    <h4>Stripes, or a cap in empty air</h4>
+    <p>The mesh has a hole. Every ray through the hole misses a face, so its count is off by one.</p>
+    <p class="cost"><b>Fix:</b> test each mesh when it is loaded, and fill only the closed ones. Repair the model.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A long part that reaches past the far plane. Its far end is not drawn and its cap is missing.">
+      <rect x="40" y="44" width="170" height="40" class="ghost"/>
+      <line x1="60" y1="16" x2="60" y2="112" class="hot"/><line x1="160" y1="16" x2="160" y2="112" class="arrow bad dashed"/>
+      <text x="160" y="126" class="mid small t-bad">far plane</text><text x="66" y="30" class="small t-hot">cut</text>
+      <text x="110" y="68" class="mid small">count 0</text>
+    </svg>
+    <h4>Long parts stay hollow</h4>
+    <p>The camera's far plane took the part's far side away before it was counted.</p>
+    <p class="cost"><b>Fix:</b> give every counted vertex a depth in the middle of the range. With no depth test, its depth is not used.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A cap drawn over a part that stands in front of the cut.">
+      <rect x="40" y="30" width="130" height="76" class="mem"/>
+      <rect x="120" y="14" width="44" height="106" class="ghost"/>
+      <text x="172" y="60" class="small t-bad">should be</text><text x="172" y="74" class="small t-bad">in front</text>
+    </svg>
+    <h4>The cap covers what is before it</h4>
+    <p>The cap was drawn with no depth, or with the depth of its big triangle.</p>
+    <p class="cost"><b>Fix:</b> write the depth of E for each pixel, and keep the depth test on in this step.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A mirrored part without a cap beside its original with one.">
+      <path d="M30,106V30H60L100,70V106Z" class="mem"/><path d="M210,106V30H180L140,70V106Z" class="ghost"/>
+      <line x1="120" y1="14" x2="120" y2="120" class="dashed"/><text x="176" y="96" class="mid small t-bad">count −1</text>
+    </svg>
+    <h4>A mirrored part stays hollow</h4>
+    <p>A negative scale turns the winding around. Its back faces look like front faces, so it counts backwards.</p>
+    <p class="cost"><b>Fix:</b> change the sign for an object whose matrix has a negative determinant.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A part whose face lies exactly on the plane, with half of its pixels filled at random.">
+      <rect x="60" y="25" width="120" height="80" class="paper"/>
+      <path d="M60,25h20v16h-20zM100,25h20v16h-20zM140,25h40v16h-40zM80,41h20v16h-20zM140,41h20v16h-20zM60,57h40v16h-40zM120,57h20v16h-20zM80,73h20v16h-20zM140,73h40v16h-40zM60,89h20v16h-20zM100,89h40v16h-40z" class="mem"/>
+    </svg>
+    <h4>Dots on a face that touches the plane</h4>
+    <p>The plane is exactly on a side of the part. Rounding puts some pixels of that side before the plane and some behind it.</p>
+    <p class="cost"><b>Fix:</b> treat what is closer than the rounding error as cut away, for all pixels alike.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>The camera flies into a closed part, between the plane and the part's far side. No cap is on the screen. Is that a mistake?</summary>
+  <p>No. The camera is already past the plane, so no ray comes in through it any more: E would lie behind the camera. You are inside the material, and a picture of the cut does not exist from there.</p>
+</details>
+
+<details class="quiz">
+  <summary>Someone wants to save time, and counts only the front faces nearest to the camera, with the depth test on. Which pixels come out wrong?</summary>
+  <p>All pixels with more than one face behind the cut. The sum needs every face, also the hidden ones. With the depth test on, the number depends on which triangle came first. That is why this pass is drawn without one.</p>
+</details>
+
+<details class="quiz">
+  <summary>A part that no plane touches stands behind the cut. Its faces are drawn into the count. Does it change any cap? What does it cost?</summary>
+  <p>It changes nothing. Every ray that goes in also comes out, so it always adds 0. But its triangles are drawn for that 0. So a renderer first drops every part that no plane crosses, with a test of its bounding sphere.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>The fill belongs to a camera, like the planes. <code>Renderer::setCameraSectionFill</code> takes a <code>SectionFill</code>. Every shaded view of that camera is filled from the next frame on, also in an <a href="tiled-export.html">exported image</a>.</p>
+
+<pre><code>engine.setCameraClipPlanes(camera, clip);
+engine.setCameraSectionFill(camera, {.enabled = true, .hatchSpacing = 12.0f});</code></pre>
+
+<div class="legend">
+  <span><i class="cpu"></i>CPU, at load</span>
+  <span><i class="gpu"></i>GPU passes</span>
+  <span><i class="mem"></i>images and buffers</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="When a mesh loads, isClosedMesh tests it and the instance gets the flag INSTANCE_CLOSED. Each frame the Cull pass keeps the closed draws that a plane crosses, with isSphereCut. The Section pass draws them into a 16-bit float image: red, green and blue hold the color steps, alpha the count and the hatch. After the scene's opaque draws, the Section Fill pass reads that image and writes color and depth into the view's target.">
+    <rect x="20" y="30" width="210" height="62" rx="6" class="cpu"/>
+    <text x="125" y="52" class="mid mono small">isClosedMesh</text><text x="125" y="68" class="mid small">once, when a mesh loads,</text><text x="125" y="82" class="mid small">for every LOD</text>
+    <line x1="230" y1="61" x2="273" y2="61" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="275" y="30" width="210" height="62" rx="6" class="mem"/>
+    <text x="380" y="52" class="mid mono small">INSTANCE_CLOSED</text><text x="380" y="68" class="mid small">a bit in the instance's row, with</text><text x="380" y="82" class="mid small">two bits for its hatch lines</text>
+    <path d="M380,92V112H125V134" class="arrow mem" marker-end="url(#ah-mem)"/>
+
+    <rect x="20" y="136" width="210" height="62" rx="6" class="gpu"/>
+    <text x="125" y="158" class="mid title">Cull</text><text x="125" y="174" class="mid small">keeps closed draws whose</text><text x="125" y="188" class="mid small">sphere a plane crosses</text>
+    <line x1="230" y1="167" x2="273" y2="167" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="275" y="136" width="210" height="62" rx="6" class="gpu"/>
+    <text x="380" y="158" class="mid title">Section</text><text x="380" y="174" class="mid small">adds +1 or −1, no depth,</text><text x="380" y="188" class="mid small">one indirect draw per run</text>
+    <line x1="485" y1="167" x2="528" y2="167" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="530" y="136" width="210" height="62" rx="6" class="mem"/>
+    <text x="635" y="158" class="mid title">the count image</text><text x="635" y="174" class="mid small">RGB: color, 0 to 63 steps</text><text x="635" y="188" class="mid small">A: count + hatch / 16</text>
+
+    <path d="M635,198V220H380V242" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="20" y="244" width="210" height="62" rx="6" class="gpu"/>
+    <text x="125" y="266" class="mid title">Scene</text><text x="125" y="282" class="mid small">the cut meshes, hollow,</text><text x="125" y="296" class="mid small">and the sky</text>
+    <line x1="230" y1="275" x2="273" y2="275" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="275" y="244" width="210" height="62" rx="6" class="gpu"/>
+    <text x="380" y="266" class="mid title">Section Fill</text><text x="380" y="282" class="mid small">one triangle: count, lines,</text><text x="380" y="296" class="mid small">the depth of E</text>
+    <line x1="485" y1="275" x2="528" y2="275" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="530" y="244" width="210" height="62" rx="6" class="mem"/>
+    <text x="635" y="266" class="mid title">the view's target</text><text x="635" y="282" class="mid small">then labels, particles and</text><text x="635" y="296" class="mid small">see-through draws over it</text>
+  </svg>
+  <figcaption>The section has a hidden scene view of its own, made by <code>addSectionView</code>. It copies the camera and the LODs of the view it belongs to, so the counted triangles are the ones in the picture.</figcaption>
+</figure>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Method</td><td>Counting in a <code>R16G16B16A16_SFLOAT</code> image, as large as the view and with its samples. All parts go through one indirect draw per pipeline, so the number of parts costs no CPU time. No stencil, which the <a href="projection-depth.html">depth format</a> does not have.</td></tr>
+  <tr><td>What is filled</td><td>Opaque materials on closed meshes (<code>MeshGeometry::closed</code>), also animated and mirrored ones. Open meshes, MASK and BLEND materials, terrain and everything with <code>Material::clipped</code> = false stay as they are.</td></tr>
+  <tr><td>Closed or not</td><td>Tested once when the mesh loads, with a sum over the edges in place of a table of them: each edge adds a 64-bit hash in one direction and takes it away in the other, and a closed mesh ends at exactly 0. The Bistro street, 1.75 million triangles, takes 6 ms of one worker. A <a href="asset-cooking.html">cooked</a> mesh stores the answer.</td></tr>
+  <tr><td>The look</td><td>The material's base color without its texture, and unlit, as on a drawing. The lines are <code>hatchSpacing</code> and <code>hatchWidth</code> pixels, and 0 to 3 chooses one of two directions and one of two spacings by the part's place in its scene.</td></tr>
+  <tr><td>Edges</td><td>With <a href="msaa.html">MSAA</a> each sample has its own count, so a part's outline is smooth. The edge made by the plane itself is cut per pixel, as in every cut.</td></tr>
+  <tr><td>Limits</td><td>A cap does not cast or receive shadows. A <a href="picking.html">pick</a> goes through it. The views of a cube map stay hollow, and so does a skinned part that its skeleton mirrors. Each filled view takes one more of the <code>MAX_SCENE_VIEWS</code>. In a perspective view that moves, the lines keep their angle on the screen, not on the part (<code>D106</code>).</td></tr>
+  <tr><td>Cost</td><td>0.70 ms for a plane through 12,100 houses of a city with 68,541 draws (1920 × 1080, Metal, M4 Pro): 0.19 to cull the draws once more, 0.43 to count and 0.09 to fill. A camera without a fill pays nothing.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The API</td><td><code>SectionFill</code> in <code>include/rasm/clipPlanes.h</code>; <code>setCameraSectionFill</code> and the two passes in <code>src/renderer/sectionFill.cpp</code></td></tr>
+  <tr><td>The closed test</td><td><code>isClosedMesh</code> in <code>src/assets/closedMesh.cpp</code></td></tr>
+  <tr><td>Counting and filling</td><td><code>countVert</code>, <code>countFrag</code>, <code>fillVert</code>, <code>fillFrag</code> in <code>shaders/passes/section.slang</code></td></tr>
+  <tr><td>The culling test</td><td><code>isSphereCut</code> in <code>shaders/lib/clipPlanes.slang</code>, called by <code>shaders/passes/cull.slang</code></td></tr>
+  <tr><td>The hidden view</td><td><code>addSectionView</code> in <code>src/renderer/sectionFill.cpp</code>, <code>prepareSectionView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/sectionFillTests.cpp</code>, and the <samp>section</samp> images of <code>tests/image/imageTests.cpp</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>What goes into the count is a whole number, or a whole number of sixteenths for the hatch. Anything else leaves dirt in empty pixels.</li>
+    <li>The count runs over every face behind E. No depth test, no far plane, no culling of single meshlets, no <samp>discard</samp> at a plane the ray leaves by.</li>
+    <li>A new way to move vertices (an animation, a displacement) must move them in <code>countVert</code> too, or the cap no longer fits its part.</li>
+    <li>Code that makes a mesh from triangles calls <code>isClosedMesh</code> after the LODs are built: one open LOD opens the mesh.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>three.js, <a href="https://threejs.org/examples/webgl_clipping_stencil.html">clipping stencil example</a>: the stencil method with three planes, live in the browser.</li>
+  <li>Jacobson, Kavan, Sorkine-Hornung, <a href="https://igl.ethz.ch/projects/winding-number/">Robust Inside-Outside Segmentation using Generalized Winding Numbers</a>, 2013: the count of this page for every point of space, and what to do with meshes that are not closed.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/framebuffer.html">The Framebuffer</a>: how blending adds a pixel shader's output to an image.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

@@ -1,5 +1,6 @@
 #include "cook.h"
 
+#include "assets/closedMesh.h"
 #include "assets/cookedMesh.h"
 #include "assets/environmentImage.h"
 #include "assets/ktxImage.h"
@@ -429,6 +430,7 @@ namespace rasm
             runParallel(static_cast<uint32_t>(raw.subGltfRaws.size()), threads, [&](uint32_t i)
                         {
                             buildMeshLods(raw.subGltfRaws[i].objRaw);
+                            raw.subGltfRaws[i].objRaw.closed = isClosedMesh(raw.subGltfRaws[i].objRaw);
                             buildMeshlets(raw.subGltfRaws[i].objRaw); });
 
             CookedModel model;

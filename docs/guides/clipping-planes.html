@@ -454,7 +454,7 @@
       <text x="160" y="70" class="small">a new face</text>
     </svg>
     <h4>Filled (capped)</h4>
-    <p>A flat face closes the opening, so the object looks solid. It needs more work: the renderer must find where the plane is inside the object.</p>
+    <p>A flat face closes the opening, so the object looks solid. The renderer must find where the plane is inside the object: <a href="section-fill.html">Filled sections</a> explains how.</p>
   </div>
 </div>
 
@@ -667,7 +667,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
   <tr><td>Its cost</td><td>Only a view with planes pays: <code>SceneView::clipped</code> picks other pipelines, which <code>getSurfaceDefines</code> compiles with <code>RASM_CLIP</code>. Their shaders go to the <a href="shader-warmup.html">shader workers</a> when a camera gets its first planes (<code>warmClipPipelines</code>), not at every start.</td></tr>
   <tr><td>Points</td><td>By the centre, in the vertex shader (<code>points.slang</code>) and in the compute path (<code>pointRaster.slang</code>). Neither needs a second shader.</td></tr>
   <tr><td>Map vectors</td><td>A line is cut by its centre line, a marker or a label is kept or dropped by its anchor, and a polygon is cut per pixel.</td></tr>
-  <tr><td>The inside</td><td>Open. Set <code>Material::doubleSided</code> to see the inner sides. Filled cuts do not exist yet.</td></tr>
+  <tr><td>The inside</td><td>Open. Set <code>Material::doubleSided</code> to see the inner sides, or fill the cut with <code>setCameraSectionFill</code> (<a href="section-fill.html#in-rasm">Filled sections</a>).</td></tr>
   <tr><td>Never cut</td><td>Shadows, the sky, the <a href="reference-grid.html">reference grid</a>, particles, and every material with <code>clipped</code> set to false.</td></tr>
 </table>
 </div>
