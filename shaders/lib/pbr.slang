@@ -13,15 +13,13 @@
 // The front side's normal. Vertices without one have 0 (a glTF primitive without NORMAL, an OBJ file without vn): the
 // triangle is then flat, as glTF asks, and its normal is its plane's, taken from the position on screen, so it follows a
 // morph target or a skin. On screen y goes down, so cross(ddy, ddx) of a point that is seen faces the camera.
-// In an orthographic view such a mesh has a position of smaller numbers in the normal's place, and says so in tangent.w.
-static const float FLAT_POSITION = 2.0;
-
+// In an orthographic view such a mesh has a position of smaller numbers in the tangent's place (FLAT_POSITION).
 float3 getSurfaceNormal(float3 normal, float4 tangent, float3 position, bool backFace)
 {
-    if (abs(tangent.w) > 0.5 * (1.0 + FLAT_POSITION))
-        position    = normal;
-    else if (dot(normal, normal) > 1e-12)
+    if (dot(normal, normal) > 1e-12)
         return normal;
+    if (hasFlatPosition(tangent))
+        position    = tangent.xyz;
     float3 plane    = cross(ddy(position), ddx(position));
     float length2   = dot(plane, plane);
     plane           = length2 > 0.0 ? plane * rsqrt(length2) : float3(0.0, 0.0, 1.0);
@@ -40,7 +38,7 @@ float3 getNormalFromMap(BindlessTexture texture, float2 uv, float3 position, flo
         tangentNormal.z = sqrt(saturate(1.0 - dot(tangentNormal.xy, tangentNormal.xy)));
     tangentNormal.xy *= scale;
 
-    if (abs(tangent.w) > 0.5)
+    if (abs(tangent.w) > 0.5 && !hasFlatPosition(tangent))
     {
         // Re-orthogonalize: interpolation leaves T slightly off the surface. The glTF spec defines
         // the bitangent as cross(N, T) * w.
@@ -83,8 +81,8 @@ float3 getNormalFromMap(BindlessTexture texture, float2 uv, float3 position, flo
 struct PBRInfo
 {
     float3      vPosition;           // world position
-    float3      vNormal;             // world normal, 0 or a position when the mesh has none (getSurfaceNormal)
-    float4      vTangent;            // world tangent, w = bitangent sign (0 when the mesh has no tangents, FLAT_POSITION with a position in vNormal)
+    float3      vNormal;             // world normal, 0 when the mesh has none (getSurfaceNormal)
+    float4      vTangent;            // world tangent, w = bitangent sign (0 when the mesh has no tangents; FLAT_POSITION: xyz is a position)
     float3      cameraPosition;      // world camera position
     bool        backFace;            // the fragment is on the back of a double-sided surface
     float2      baseColorUV;         // UV coordinates for the base color texture

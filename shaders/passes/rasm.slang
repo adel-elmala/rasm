@@ -172,7 +172,7 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
     output.clipPosition         = mul(projectionMat, mul(viewMat, mul(modelMat, float4(vert.pos, 1.0))));
     output.worldPosition        = mul(modelMat, float4(vert.pos, 1.0)).xyz;
     output.worldNormal          = mul(normalMat, vert.normal);
-    // A mesh without normals has 0 here, or a position (below), which the fragment shaders replace (getSurfaceNormal).
+    // A mesh without normals has 0 here, which the fragment shaders replace (getSurfaceNormal).
     float normalLength2         = dot(output.worldNormal, output.worldNormal);
     output.worldNormal          = normalLength2 < 1e-12 ? float3(0.0) : output.worldNormal * rsqrt(normalLength2);
     // Tangents lie in the surface, so they transform with the model matrix, not the normal matrix. A mirroring
@@ -186,8 +186,8 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
     {
         float3 origin           = mul(modelMat, float4(0.0, 0.0, 0.0, 1.0)).xyz;
         float3 backward         = viewMat[2].xyz;
-        output.worldNormal      = mul(modelMat3, vert.pos) + origin - backward * dot(backward, origin);
-        output.worldTangent     = float4(0.0, 0.0, 0.0, FLAT_POSITION);
+        // The brackets matter: the vertex's own small offset is added to a small sum.
+        output.worldTangent     = float4(mul(modelMat3, vert.pos) + (origin - backward * dot(backward, origin)), FLAT_POSITION);
     }
 #if defined(RASM_GLYPHS)
     output.color                = gGlyph.color;
