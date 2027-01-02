@@ -3389,6 +3389,8 @@ namespace
 
 int main(int argc, char **argv)
 {
+    // Unbuffered: the log of a run that is stopped (tools/image_tests.py --timeout) has every finished test's line.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     Options options;
     if (!parseOptions(argc, argv, options))
         return 2;
