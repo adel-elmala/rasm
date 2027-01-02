@@ -33,7 +33,12 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Morph targets: a mesh that blends between shapes</h1>
-<p class="lead">A face smiles, an eye blinks, a muscle bulges. A skeleton cannot do this well: these are changes of shape, not turns of bones. A <b>morph target</b> (also called a blend shape or shape key) is the same mesh in another shape. The mesh blends from its base toward each target by a <b>weight</b>. This page explains the deltas, the weights, the normals, how to store and read targets on the GPU, the order with skinning, the bounds and the motion vectors. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A face smiles, an eye blinks, a muscle bulges. A skeleton cannot do this well: these are changes of shape, not turns of bones. A <b>morph target</b> (also called a blend shape or shape key) is the same mesh in another shape. The mesh blends from its base toward each target by a <b>weight</b>.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How can a mesh blend between shapes that an artist made, and how does the GPU do it for many shapes at once?</p>
+  <p><b>Read first</b> <a href="keyframe-animation.html">Keyframe animation</a> (clips and channels) and <a href="skinning.html">Skinning</a> (the bind pose, and how joints move vertices). <a href="frustum-culling.html">Frustum culling</a> says why a mesh has a bounding sphere.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -83,17 +88,6 @@
   <figcaption>A target has the same vertices as the base, in the same order. It stores where they go, as deltas from the base.</figcaption>
 </figure>
 
-<p>Several targets add up. Each one moves the vertex along its own delta, scaled by its weight:</p>
-
-<div class="formula">
-  <p class="eq">v′ = v + w₀ · Δ₀ + w₁ · Δ₁ + … = v + Σ wₜ · Δₜ</p>
-  <dl>
-    <dt>v</dt><dd>the vertex in the base shape</dd>
-    <dt>Δₜ</dt><dd>target t's delta for this vertex</dd>
-    <dt>wₜ</dt><dd>target t's weight, the same for every vertex of the mesh in this frame</dd>
-  </dl>
-</div>
-
 <div class="vgrid">
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A weight of 0: the shape is the base square.">
@@ -123,9 +117,22 @@
   </div>
 </div>
 
+<p>Several targets add up. Each one moves the vertex along its own delta, scaled by its weight:</p>
+
+<div class="formula">
+  <p class="eq">v′ = v + w₀ · Δ₀ + w₁ · Δ₁ + … = v + Σ wₜ · Δₜ</p>
+  <dl>
+    <dt>v</dt><dd>the vertex in the base shape</dd>
+    <dt>Δₜ</dt><dd>target t's delta for this vertex</dd>
+    <dt>wₜ</dt><dd>target t's weight, the same for every vertex of the mesh in this frame</dd>
+  </dl>
+</div>
+
+<p>The sum moves each vertex on a straight line. It does not know that an eyelid turns around an eyeball.</p>
+
 <h2 id="weights"><span class="n">2</span>Where the weights come from</h2>
 
-<p>The deltas are fixed at import. Only the weights change, so a mesh with 50 targets is animated by 50 numbers per frame. They come from three places, and the later one wins:</p>
+<p>The deltas are fixed at import. Only the weights change, so a mesh with 50 targets is animated by 50 numbers per frame. They come from three places. A later one takes the place of an earlier one:</p>
 
 <ol class="flow">
   <li class="mem"><b>Rest weights.</b> The file gives the weights of the shape at rest. In glTF, a node's <code class="lang-text">weights</code>, else the mesh's, else 0.</li>
@@ -133,7 +140,7 @@
   <li class="gpu"><b>The application.</b> Sliders in an editor, lip sync from audio, a face tracker: the program sets the weights each frame.</li>
 </ol>
 
-<p>A weights channel keys every target together. Each key holds one value per target. With cubic splines each key holds three groups: the in-tangents of all targets, then the values, then the out-tangents.</p>
+<p>A weights channel keys every target together. Each key holds one value per target. With cubic splines each key holds three groups: the slopes before the key for all targets (in-tangents), then the values, then the slopes after it (out-tangents).</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 170" role="img" aria-label="The output of a weights sampler for a mesh with 3 targets. LINEAR or STEP: per key, three numbers, the weight of target 0, 1 and 2. CUBICSPLINE: per key, nine numbers: three in-tangents, three values, three out-tangents. Splitting the array gives one curve per target, which is sampled like any other channel.">
@@ -177,7 +184,7 @@
 
 <h2 id="normals"><span class="n">3</span>Normals and tangents blend too</h2>
 
-<p>When the shape changes, the surface turns, so the light on it must change too. A target can carry deltas for the normal and the tangent as well. They add up the same way. The sum is not unit length any more, so make it unit length again.</p>
+<p>When the shape changes, the surface turns, so the light on it must change too. A target can carry deltas for the normal and the tangent as well. They add up the same way. The sum does not have length 1 any more, so normalize it: divide it by its length.</p>
 
 <div class="split">
   <div class="bad">
@@ -201,6 +208,8 @@
     <p><code class="lang-text">n′ = normalize(n + Σ wₜ · ΔNₜ)</code>. The tangent the same way; its sign (w) stays.</p>
   </div>
 </div>
+
+<p>With one target at weight 1 this gives the artist's normal. Between the shapes, and with several targets, it is close but not exact.</p>
 
 <h2 id="layout"><span class="n">4</span>Storing the deltas for the GPU</h2>
 
@@ -262,25 +271,19 @@
   <figcaption>The address of vertex v in target t, target-major: <code class="lang-text">first + t · vertexCount + v</code>. Before the loop, a group lists the targets whose weight is not 0, once, so every thread loops only over those.</figcaption>
 </figure>
 
-<p>Each delta needs some precision. A normal delta is at most 2 long and the result is normalized, so a <b>half float</b> (16 bits, 11 significant bits) is plenty. A position delta is in the mesh's units, and a half float keeps about 3 digits: 0.03 m of error on a delta of 50 m. So positions stay 32-bit floats.</p>
+<p>How many bits does a delta need? A <b>half float</b> has 16 bits instead of 32, and keeps about 3 digits. The step between two of them grows with the number:</p>
 
 <div class="stats">
-  <div><b>24 B</b><span>one delta: position as 3 floats, normal and tangent as 6 half floats</span><small>12 + 6 · 2</small></div>
-  <div><b>9.1 · 10⁻⁵</b><span>largest half-float error of a normal delta in AnimatedMorphCube</span><small>deltas up to 0.705 long</small></div>
-  <div><b>1.2 · 10⁻⁵</b><span>what half-float positions would lose in MorphStressTest, a 4 unit model</span><small>it grows with the model's size</small></div>
+  <div><b>0.0005</b><span>the step for numbers from 0.5 to 1: a normal turns by 0.03°</span><small>2⁻¹ · 2⁻¹⁰</small></div>
+  <div><b>0.03 m</b><span>the step for a delta of 50 m in a large model</span><small>2⁵ · 2⁻¹⁰</small></div>
+  <div><b>24 B</b><span>a delta with a position of 3 floats and a normal and a tangent of 3 half floats each</span><small>3 · 4 + 6 · 2</small></div>
 </div>
+
+<p>A normal delta is at most 2 long, so half floats are enough for it. A position delta is in the units of the mesh and can be large, so it stays in 32-bit floats.</p>
 
 <h2 id="skin"><span class="n">5</span>Morph first, then skin</h2>
 
 <p>A character often has both: a skeleton for the body and targets for the face. The artist models the targets on the mesh in its bind pose, before any joint moves it. So the targets come first, and skinning moves the result:</p>
-
-<div class="formula">
-  <p class="eq">v′ = Σ sᵢ · Jᵢ · (v + Σ wₜ · Δₜ)</p>
-  <dl>
-    <dt>sᵢ, Jᵢ</dt><dd>the vertex's skin weights and joint matrices (<a href="skinning.html">skinning</a>)</dd>
-    <dt>wₜ, Δₜ</dt><dd>the morph weights and the vertex's deltas</dd>
-  </dl>
-</div>
 
 <div class="split">
   <div class="bad">
@@ -298,18 +301,47 @@
       <line x1="40" y1="110" x2="150" y2="110" class="arrow cpu thick"/>
       <line x1="150" y1="110" x2="230" y2="40" class="arrow shader thick"/>
       <line x1="190" y1="75" x2="162" y2="43" class="arrow ok" marker-end="url(#ah-ok)"/>
-      <text x="200" y="30" class="small t-ok">bulge turns with the arm</text>
+      <text x="316" y="30" class="end small t-ok">bulge turns with the arm</text>
     </svg>
     <h4>Morph, then skin</h4>
     <p>The delta is added in the bind pose, and the joint turns it with the rest of the vertex.</p>
   </div>
 </div>
 
+<div class="formula">
+  <p class="eq">v′ = Σ sᵢ · Jᵢ · (v + Σ wₜ · Δₜ)</p>
+  <dl>
+    <dt>sᵢ, Jᵢ</dt><dd>the vertex's skin weights and joint matrices (<a href="skinning.html">skinning</a>)</dd>
+    <dt>wₜ, Δₜ</dt><dd>the morph weights and the vertex's deltas</dd>
+  </dl>
+</div>
+
 <p>Like skinning, morphing is best done <b>once per frame</b>, in a compute pass that writes the posed vertices. Every view (the camera and each shadow map) then draws them. Morphing in the vertex shader repeats the loop over the targets in every view.</p>
 
 <h2 id="bounds"><span class="n">6</span>Bounds that grow with the weights</h2>
 
-<p>Culling needs a sphere that holds the mesh in this frame. The base mesh's sphere is not enough: a target can move vertices out of it. Measuring the posed vertices each frame costs a pass over them before culling. A cheaper bound needs only the weights:</p>
+<p>Culling needs a sphere that holds the mesh in this frame. The base mesh's sphere is not enough: a target can move vertices out of it. Measuring the posed vertices takes a pass over all of them before culling. A cheaper bound needs only the weights:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Left: a base circle with its bound, and one target whose longest delta r is an arrow out of the bound. Right: the shape at weight 0.6 inside a larger circle, whose radius is the base radius plus 0.6 times r.">
+    <text x="190" y="22" class="mid title">one target: its longest delta</text>
+    <circle cx="190" cy="120" r="50" class="gpu o-50"/>
+    <circle cx="190" cy="120" r="50" class="arrow dashed"/>
+    <line x1="190" y1="70" x2="190" y2="40" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="190" y1="120" x2="140" y2="120" class="arrow"/>
+    <circle cx="190" cy="120" r="3" class="solid"/>
+    <text x="132" y="124" class="end small">base radius</text>
+    <text x="202" y="54" class="small t-hot">r: the farthest that any vertex goes</text>
+    <text x="520" y="22" class="mid title">weight 0.6: the bound grows by 0.6 · r</text>
+    <circle cx="520" cy="120" r="68" class="arrow ok"/>
+    <ellipse cx="520" cy="120" rx="50" ry="68" class="gpu o-50"/>
+    <circle cx="520" cy="120" r="50" class="arrow dashed"/>
+    <line x1="570" y1="120" x2="588" y2="120" class="arrow hot thick"/>
+    <text x="600" y="124" class="small t-hot">+ 0.6 · r</text>
+    <circle cx="520" cy="120" r="3" class="solid"/>
+  </svg>
+  <figcaption>The bound does not know which way the target moves the vertices. So it grows on all sides.</figcaption>
+</figure>
 
 <div class="formula">
   <p class="eq">radius = base radius + Σ |wₜ| · rₜ</p>
@@ -321,27 +353,148 @@
 <p>No vertex moves more than <code class="lang-text">|wₜ| · rₜ</code> by target t, and the moves add up at most to the sum. So the bound is always safe. It is loose when the targets move different vertices: the sum adds their longest moves anyway. With a skeleton, grow each joint's sphere by the same amount before the joint matrix moves it.</p>
 
 <figure class="lab" data-lab="morph-bounds" data-title="Grow the bound with the weights">
-  <figcaption>Move the weights. The solid circle is the grown bound: it always holds every vertex. Set "tall" and "bump" together to see it get loose; set every weight to 0 to see no target read.</figcaption>
+  <figcaption>The base is a circle of 32 vertices. Orange lines are the moves of the vertices. The solid circle is the grown bound: it always holds every vertex.</figcaption>
 </figure>
 
 <h2 id="motion"><span class="n">7</span>Motion vectors of morphed vertices</h2>
 
-<p>TAA and motion blur need each vertex's place in the frame before. A morphed vertex moves in its object's own space, so the object's matrix of the frame before is not enough. Keep the posed vertices of the frame before too, and read the same vertex there.</p>
+<p><a href="taa.html">Temporal anti-aliasing</a> and motion blur need each vertex's place in the frame before. A morphed vertex moves in its object's own space, so the object's matrix of the frame before is not enough. Keep the posed vertices of the frame before too, and read the same vertex there.</p>
 
-<p>When the weights <b>jump</b> (a new clip starts, the application sets new weights out of nowhere), the frame before shows another shape. Then use this frame's vertex for both frames, so the jump makes no long motion vector. Weights that change a little each frame are normal motion.</p>
+<p>When the weights <b>jump</b> (a new clip starts, or the application sets very different weights), the frame before shows another shape. Then use this frame's vertex for both frames, so the jump makes no long motion vector. Weights that change a little each frame are normal motion.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: three vertices and two targets</h2>
 
-<dl class="pitfalls">
-  <div><dt>The shape is right, but its lighting is flat</dt><dd>The normal deltas were not added, or the sum was not normalized.</dd></div>
-  <div><dt>A target moves the wrong vertices</dt><dd>The base mesh's vertices were welded or reordered at import, but the deltas were not. Weld and reorder the deltas with the vertices, and compare deltas too when welding.</dd></div>
-  <div><dt>A face part disappears at the edge of the screen</dt><dd>The mesh was culled with its base sphere. Grow the bound by the weights.</dd></div>
-  <div><dt>A smile bulges sideways on a turned head</dt><dd>Skinning ran before morphing. Morph in the bind pose first.</dd></div>
-  <div><dt>Many targets cost as much at rest as in motion</dt><dd>The loop reads every target. Skip the targets at weight 0, and store the deltas target-major so a skipped target costs no memory traffic.</dd></div>
-  <div><dt>A large model shakes slightly as it morphs</dt><dd>Position deltas stored as half floats lose precision on big meshes. Keep positions as 32-bit floats.</dd></div>
-</dl>
+<p>Take the start values of <a href="#bounds">the lab</a>: a circle of radius 1, with "tall" at 0.6 and the other weights at 0. Then set "bump" to 1 as well. Follow three vertices: at the right, at 45°, and at the top.</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="Left: with tall at 0.6 the circle is an ellipse 1.36 high, and the bound has the radius 1.36. Right: with bump at 1 as well, the right side goes out to 1.80, and the bound has the radius 2.16.">
+    <circle cx="180" cy="122" r="61.2" class="arrow ok"/><circle cx="180" cy="122" r="45" class="ghost"/><path d="M225.0,122.0L224.1,110.1L221.6,98.6L217.4,88.0L211.8,78.7L205.0,71.1L197.2,65.5L188.8,62.0L180.0,60.8L171.2,62.0L162.8,65.5L155.0,71.1L148.2,78.7L142.6,88.0L138.4,98.6L135.9,110.1L135.0,122.0L135.9,133.9L138.4,145.4L142.6,156.0L148.2,165.3L155.0,172.9L162.8,178.5L171.2,182.0L180.0,183.2L188.8,182.0L197.2,178.5L205.0,172.9L211.8,165.3L217.4,156.0L221.6,145.4L224.1,133.9Z" class="gpu o-50"/><circle cx="225.0" cy="122.0" r="4" class="mem"/><path d="M211.8,90.2L211.8,78.7" class="arrow hot"/><circle cx="211.8" cy="78.7" r="4" class="mem"/><path d="M180.0,77.0L180.0,60.8" class="arrow hot"/><circle cx="180.0" cy="60.8" r="4" class="mem"/>
+    <circle cx="520" cy="122" r="97.2" class="arrow ok"/><circle cx="520" cy="122" r="45" class="ghost"/><path d="M601.0,122.0L595.6,103.8L582.3,90.0L567.3,81.4L555.0,75.5L545.6,70.2L537.3,65.4L528.8,62.0L520.0,60.8L511.2,62.0L502.8,65.5L495.0,71.1L488.2,78.7L482.6,88.0L478.4,98.6L475.9,110.1L475.0,122.0L475.9,133.9L478.4,145.4L482.6,156.0L488.2,165.3L495.0,172.9L502.8,178.5L511.2,182.0L520.0,183.2L528.8,182.0L537.3,178.6L545.6,173.8L555.0,168.5L567.3,162.6L582.3,154.0L595.6,140.2Z" class="gpu o-50"/><path d="M565.0,122.0L601.0,122.0" class="arrow hot"/><circle cx="601.0" cy="122.0" r="4" class="mem"/><path d="M551.8,90.2L555.0,75.5" class="arrow hot"/><circle cx="555.0" cy="75.5" r="4" class="mem"/><path d="M520.0,77.0L520.0,60.8" class="arrow hot"/><circle cx="520.0" cy="60.8" r="4" class="mem"/>
+    <text x="180" y="16" class="mid title">tall 0.6</text><text x="520" y="16" class="mid title">tall 0.6, bump 1</text>
+    <text x="217" y="126" class="end small">right</text><text x="205" y="100" class="end small">45°</text><text x="180" y="52" class="mid small">top</text>
+    <text x="180" y="208" class="mid small t-ok">bound 1.36, farthest vertex 1.36</text>
+    <text x="630" y="100" class="small t-ok">bound 2.16</text><text x="630" y="116" class="small">farthest vertex 1.80</text>
+  </svg>
+  <figcaption>Dashed: the base. Orange: the moves of the three vertices. Green circle: the bound.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>right</th><th>45°</th><th>top</th></tr>
+  <tr><td>base v</td><td>(1, 0)</td><td>(0.707, 0.707)</td><td>(0, 1)</td></tr>
+  <tr><td>Δ of "tall"</td><td>(0, 0)</td><td>(0, 0.424)</td><td>(0, 0.6)</td></tr>
+  <tr><td>Δ of "bump"</td><td>(0.8, 0)</td><td>(0.071, 0.071)</td><td>(0, 0)</td></tr>
+  <tr><td>v + 0.6 · tall</td><td>(1, 0)</td><td>(0.707, 0.962)</td><td>(0, 1.36)</td></tr>
+  <tr><td>and + 1 · bump</td><td>(1.8, 0)</td><td>(0.778, 1.032)</td><td>(0, 1.36)</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>1.36</b><span>the bound with "tall" alone: it touches the top vertex</span><small>1 + 0.6 · 0.6</small></div>
+  <div><b>2.16</b><span>the bound with both: 0.36 more than the farthest vertex needs</span><small>1 + 0.6 · 0.6 + 1 · 0.8</small></div>
+</div>
+
+<p>"Tall" moves the top and "bump" moves the right side. No vertex gets both long moves, but the bound adds them.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A bump on a surface. All normals still point straight up, also on its sides.">
+      <path d="M15,104H60C90,104 90,50 120,50C150,50 150,104 180,104H225" class="surface"/>
+      <line x1="36" y1="98" x2="36" y2="66" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="90" y1="76" x2="90" y2="40" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="120" y1="46" x2="120" y2="12" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="150" y1="76" x2="150" y2="40" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="204" y1="98" x2="204" y2="66" class="arrow bad" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>The shape is right, its light is flat</h4>
+    <p>The normals are still those of the base shape.</p>
+    <p class="cost"><b>Fix:</b> add the normal deltas, then normalize.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A square whose bottom left and top right corners were moved instead of its two top corners: a twisted shape.">
+      <rect x="75" y="20" width="90" height="90" class="ghost"/>
+      <polygon points="75,20 165,70 165,110 75,60" class="bad o-50"/>
+      <line x1="165" y1="22" x2="165" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="75" y1="108" x2="75" y2="68" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <circle cx="75" cy="20" r="4" class="mem"/><circle cx="165" cy="70" r="4" class="mem"/><circle cx="165" cy="110" r="4" class="mem"/><circle cx="75" cy="60" r="4" class="mem"/>
+    </svg>
+    <h4>The wrong vertices move</h4>
+    <p>The import merged or reordered the mesh's vertices, but not the deltas.</p>
+    <p class="cost"><b>Fix:</b> reorder both together. Merge two vertices only when their deltas are equal too.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The edge of the screen. The base sphere is outside it, but the stretched mesh reaches into the screen, where nothing is drawn.">
+      <rect x="10" y="12" width="130" height="106" class="paper"/>
+      <text x="20" y="30" class="small">the screen</text>
+      <ellipse cx="178" cy="68" rx="72" ry="24" class="bad o-25"/>
+      <circle cx="178" cy="68" r="28" class="arrow dashed"/>
+      <text x="178" y="112" class="mid small">base sphere</text>
+      <text x="74" y="98" class="mid small t-bad">missing here</text>
+      <line x1="92" y1="88" x2="122" y2="74" class="arrow bad" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>A part is missing at the screen's edge</h4>
+    <p>The mesh was culled by the sphere of its base shape.</p>
+    <p class="cost"><b>Fix:</b> grow the sphere with the weights.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A head turned on its side. Its nose, made longer by a target, grows up out of the cheek and not along the face.">
+      <circle cx="120" cy="74" r="38" class="solid o-50"/>
+      <path d="M158,66L176,74L158,82Z" class="solid"/>
+      <line x1="146" y1="46" x2="146" y2="14" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <line x1="178" y1="74" x2="212" y2="74" class="arrow ok dashed" marker-end="url(#ah-ok)"/>
+      <text x="138" y="18" class="end small t-bad">goes here</text>
+      <text x="206" y="94" class="mid small t-ok">should</text>
+    </svg>
+    <h4>A change points the wrong way</h4>
+    <p>Skinning turned the head first. The delta was added after that, in the direction of the bind pose.</p>
+    <p class="cost"><b>Fix:</b> morph first, then skin.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Twenty blocks of deltas. All are read, but only two have a weight that is not zero.">
+      <path d="M20,40h20v24h-20zM40,40h20v24h-20zM80,40h20v24h-20zM100,40h20v24h-20zM120,40h20v24h-20zM160,40h20v24h-20zM180,40h20v24h-20zM200,40h20v24h-20z" class="bad"/>
+      <path d="M60,40h20v24h-20zM140,40h20v24h-20z" class="ok"/>
+      <text x="70" y="30" class="mid small t-ok">w ≠ 0</text><text x="150" y="30" class="mid small t-ok">w ≠ 0</text>
+      <path d="M20,76V82H220V76" class="arrow bad"/>
+      <text x="120" y="102" class="mid small t-bad">all are read</text>
+    </svg>
+    <h4>A face at rest costs as much as a smile</h4>
+    <p>The loop reads the deltas of every target, also at weight 0.</p>
+    <p class="cost"><b>Fix:</b> list the targets in use once, and store the deltas target-major.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The path of a vertex over time: a smooth line, and the staircase that half floats make of it.">
+      <path d="M20,110L220,20" class="arrow ok dashed"/>
+      <path d="M20,110H42V92H82V74H122V56H162V38H202V20H220" class="arrow bad thick"/>
+      <text x="150" y="88" class="small t-bad">steps of 3 cm</text>
+    </svg>
+    <h4>A large model shakes as it changes</h4>
+    <p>The position deltas are half floats, and their steps are large for large moves.</p>
+    <p class="cost"><b>Fix:</b> 32-bit floats for positions.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A face has the targets "mouth open" and "shout", and both open the mouth by 3 cm. The game sets both to 1. What do you see, and how can an artist or the game prevent it?</summary>
+  <p>The mouth opens by 6 cm, farther than in any shape the artist made, and the chin may go through the neck. Deltas add up and know nothing of each other. The game can keep the sum of the two weights at 1 or less. Or the artist makes a third target that corrects the sum, with the product of the two weights as its weight.</p>
+</details>
+
+<details class="quiz">
+  <summary>A "blink" target closes an eyelid. At 0 and at 1 it looks right. At 0.5 the eyeball comes through the lid. Why, and what helps?</summary>
+  <p>The lid should go around the ball on an arc, but each vertex moves on a straight line from open to closed. The middle of that line is inside the ball. A second target made for the half-closed eye helps, with its largest weight in the middle of the blink. A joint that turns the lid helps too.</p>
+</details>
+
+<details class="quiz">
+  <summary>Two targets move the same vertices by 1 m in opposite directions, and both weights are 1. How much does the shape change? How much does the bound grow? Can it be smarter?</summary>
+  <p>The shape does not change at all, and the bound grows by 2 m. It knows one length per target and no direction, so it must take the worst case. To do better it needs more data, such as a box per target, or a look at the posed vertices.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>RASM morphs on the GPU, once per frame, in the same <code>Skin</code> pass that skins. The import puts each primitive's deltas into a morph stream of the geometry pool, target-major. The <code>Animate</code> pass writes every posed entity's weights and grows its bounds. The <code>Skin</code> pass adds the deltas of the targets whose weight is not 0, then applies the joints when the mesh has a skin. Every view draws the posed vertices.</p>
 
@@ -419,37 +572,31 @@ for (size_t i = 0; i &lt; names.size(); ++i)
 }
 engine.setMorphWeights(entity, weights.data(), static_cast&lt;uint32_t&gt;(weights.size()));</code></pre>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Deltas</td><td>position, normal, tangent</td><td><code>readMorphTargets</code> reads each target's <code>POSITION</code>, <code>NORMAL</code> and <code>TANGENT</code> (xyz) through <code>readFloatAccessor</code>, which fills in sparse accessors. A missing or malformed attribute moves nothing. A primitive keeps at most <code>MAX_MORPH_TARGETS</code> (256) targets, and one whose targets move nothing gets none. A primitive with no <code>NORMAL</code> is lit flat by the planes of its morphed triangles (<a href="normal-mapping.html#in-rasm">how</a>), and its targets' normal deltas are dropped.</td></tr>
-  <tr><td>Storage</td><td>dense, target-major</td><td>A <code>MorphDelta</code> of 24 B per vertex and target in the geometry pool's morph stream (<code>EngineConfig::geometryPoolMorphs</code>, 2<sup>20</sup>, 24 MiB). <code>GeometryData::morphOffset</code> (−1 for none) and <code>morphTargetCount</code> find it. MorphStressTest takes 282 KiB: 1504 vertices × 8 targets.</td></tr>
-  <tr><td>Precision</td><td>float positions, half normals</td><td><code>packMorphDelta</code>: the position as floats, the normal and the tangent's xyz as half floats, two per uint. The <code>Skin</code> pass decodes the halves with bit math, so the device needs no 16-bit types.</td></tr>
-  <tr><td>Rest weights</td><td>the node's, else the mesh's, else 0</td><td><code>importMorphWeights</code> gives each node that draws a morphed mesh its range of weights in <code>AnimationRaw::morphWeights</code>, with the names of <code>mesh.extras.targetNames</code> (else <code class="lang-text">target N</code>). An entity's weights are those of all such nodes of its mesh, one node after another.</td></tr>
-  <tr><td>Clips</td><td>a weights channel</td><td><code>importAnimations</code> splits a weights sampler into one sampler per target, its value in x, and adds one <code>AnimationPath::WEIGHTS</code> channel per weight. A clip's channel row has three channels per node, then one per weight. STEP, LINEAR and CUBICSPLINE sample as for a translation. Each split sampler keeps its own key times and a 16-byte value per key (<code>P20</code>).</td></tr>
-  <tr><td>The application</td><td>sets the weights</td><td><code>setMorphWeights</code> writes the morph weight override table through <code>GpuTable::setRow</code>, uploaded in <code>syncGpuScene</code>. The weights it does not set hold a quiet NaN, which the <code>Animate</code> pass compares by its bits, and there the clip's or the rest weight counts.</td></tr>
-  <tr><td>Where it morphs</td><td>once per frame, before skinning</td><td>The <code>Skin</code> pass, which also skins. A mesh with targets and no skin gets posed vertices too, and its node stays among the animated nodes, so it still follows that node.</td></tr>
-  <tr><td>Weight 0</td><td>skip the target</td><td>A group loads its sub-mesh's weights into shared memory, and one thread lists those that are not 0. The threads loop only over that list.</td></tr>
-  <tr><td>Bounds</td><td>grow by Σ |wₜ| · rₜ</td><td><code>getMorphRadii</code> at import (the rₜ, in the animation pool), <code>getMorphGrowth</code> in <code>animate.slang</code>. A mesh without a skin gets its geometry's sphere grown; a skinned one grows each joint's sphere before its joint matrix moves it.</td></tr>
-  <tr><td>Motion vectors</td><td>the posed vertex of the frame before</td><td>As for skinning: <code>InstanceTransform::skinnedMotion</code>. It is 0 in the frame an entity starts, a play jumps, the first <code>setMorphWeights</code> after none, a <code>clearMorphWeights</code>, or a growth of the buffers. Later <code>setMorphWeights</code> calls are motion.</td></tr>
-  <tr><td>At rest</td><td>the rest weights</td><td>An entity of a morphed mesh takes its animation row with its instance rows, like a skinned one (<code>poseAtRest</code>). With no clip, the rest row of channels has none, so every weight is its rest weight.</td></tr>
-  <tr><td>LODs</td><td>—</td><td>The LODs share the vertices, so every LOD is morphed. <code>weldVertices</code> welds two vertices only when their deltas match too, and moves the deltas with them. It compares at most 13 targets: a mesh with more gets no LODs. The simplification ignores the deltas (<code>D29</code>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Deltas</td><td><code>readMorphTargets</code> keeps at most <code>MAX_MORPH_TARGETS</code> (256) per primitive, as a <code>MorphDelta</code> of 24 B per vertex and target. They live in the geometry pool's morph stream (<code>EngineConfig::geometryPoolMorphs</code>: 2<sup>20</sup> of them, 24 MiB, made with the first mesh that has some). A primitive with no normals is lit flat (<a href="normal-mapping.html#in-rasm">how</a>), so its normal and tangent deltas are dropped.</td></tr>
+  <tr><td>Weights</td><td>An entity has the weights of every node of its mesh that draws a morphed mesh, one node after another. Their names come from the glTF mesh's <samp>extras.targetNames</samp>.</td></tr>
+  <tr><td>Clips</td><td>The import splits a weights sampler into one sampler per target, so the GPU samples a weight like a translation. Each has its own copy of the key times (<code>P20</code>).</td></tr>
+  <tr><td>The application</td><td><code>setMorphWeights</code> writes a table of overrides. A weight that is not set holds a NaN with fixed bits, and there the clip's weight or the rest weight counts.</td></tr>
+  <tr><td>Half floats</td><td>The <code>Skin</code> pass decodes them with bit math, so the device needs no 16-bit types.</td></tr>
+  <tr><td>Bounds</td><td><code>getMorphRadii</code> measures the longest deltas at import, and <code>getMorphGrowth</code> sums them in the <code>Animate</code> pass. With a skin, each joint's sphere grows before its joint moves it.</td></tr>
+  <tr><td>Motion vectors</td><td><code>InstanceTransform::skinnedMotion</code> is 0 for one frame after a start, a jump, the first <code>setMorphWeights</code> or a <code>clearMorphWeights</code>. Later <code>setMorphWeights</code> calls are motion.</td></tr>
+  <tr><td>LODs</td><td>They share the vertices, so every LOD is morphed. <code>weldVertices</code> compares the deltas of at most 13 targets: a mesh with more gets no LODs. The simplification does not look at the deltas (<code>D29</code>).</td></tr>
 </table>
 </div>
 
-<p>The cost, with <samp>--bench --crowd 1000 --active K</samp>: 1000 MorphStressTest share one mesh of 1504 morphed vertices and 8 targets, and K of the weights are 0.5, the others 0.</p>
+<p>The cost of the <code>Skin</code> pass for 1000 entities of one mesh with 1504 vertices and 8 targets, on an RTX 3060 (<code>examples/14_morph_targets</code> with <samp>--bench --crowd 1000 --active K</samp>):</p>
 
 <div class="stats">
-  <div><b>0.88 ms</b><span><code>Skin</code> with every weight at 0: the cost of writing 1.5M posed vertices</span><small>RTX 3060, 1080p</small></div>
-  <div><b>0.92 ms</b><span>with 4 of the 8 targets active</span><small>6.0M deltas read</small></div>
-  <div><b>1.11 ms</b><span>with all 8 active</span><small>2000 entities: 1.87 ms at 0, 2.11 ms at 8</small></div>
+  <div><b>0.88 ms</b><span>every weight at 0: the cost of writing 1.5 million vertices</span></div>
+  <div><b>0.92 ms</b><span>4 targets in use</span><small>6.0 million deltas read</small></div>
+  <div><b>1.11 ms</b><span>all 8 in use</span><small>12.0 million deltas read</small></div>
 </div>
 
-<p>A target at weight 0 costs nothing. The crowd shares one mesh, so its 282 KiB of deltas stay in the GPU's L2 cache; many different meshes would read their deltas from memory and cost more per active target.</p>
-
-<p>See also the <a href="../api/scene.html#morph-targets">API reference</a>, <a href="skinning.html">skinning</a>, <a href="keyframe-animation.html">keyframe animation</a> and <a href="vertex-pulling.html">vertex pulling</a>. <code>examples/14_morph_targets</code> plays MorphStressTest, AnimatedMorphCube and SimpleMorph, drives a cube's weight with a sine, and shows SimpleMorph at its rest weights; <samp>--crowd 1000</samp> adds a crowd and <samp>--active 2</samp> drives the crowd's weights.</p>
+<p>The entities share one mesh, so its 282 KiB of deltas stay in the GPU's cache. Many different meshes would cost more per target. See also the <a href="../api/scene.html#morph-targets">API reference</a> and <a href="vertex-pulling.html">vertex pulling</a>.</p>
 
 <h3>Where it lives in code</h3>
 
@@ -479,9 +626,9 @@ engine.setMorphWeights(entity, weights.data(), static_cast&lt;uint32_t&gt;(weigh
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Khronos Group, <i>glTF 2.0 Specification</i>, section 3.7.2.2 "Morph Targets" and 3.11 "Animations".</li>
-  <li>J. P. Lewis, Ken Anjyo, Taehyun Rhee, Mengjie Zhang, Fred Pighin and Zhigang Deng, <i>Practice and Theory of Blendshape Facial Models</i>, Eurographics 2014 State of the Art Reports.</li>
-  <li><a href="skinning.html">Skinning</a>, <a href="keyframe-animation.html">Keyframe animation</a>, <a href="taa.html">Temporal anti-aliasing</a>, <a href="frustum-culling.html">Frustum culling</a>.</li>
+  <li>The Khronos Group, <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#morph-targets">glTF 2.0 Specification</a>, section 3.7.2.2 "Morph Targets" (the sum, and morph before skin) and 3.11 "Animations" (the order of a weights channel).</li>
+  <li>J. P. Lewis, Ken Anjyo, Taehyun Rhee, Mengjie Zhang, Fred Pighin and Zhigang Deng, <a href="https://doi.org/10.2312/egst.20141042">Practice and Theory of Blendshape Facial Models</a>, Eurographics 2014: faces made of many targets, and targets that correct others.</li>
+  <li>Tristan Lorach, <a href="https://developer.nvidia.com/gpugems/gpugems3/part-i-geometry/chapter-3-directx-10-blend-shapes-breaking-limits">DirectX 10 Blend Shapes: Breaking the Limits</a>, GPU Gems 3, 2007: deltas in a buffer, and a loop over the targets in use.</li>
 </ul>
 
 </main>

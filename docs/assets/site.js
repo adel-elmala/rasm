@@ -142,7 +142,7 @@ const SECTIONS = [
             { path: "guides/gpu-particles.html",          title: "GPU particles",                       blurb: "Rings of slots, spawning from the clock, simulation, soft particles and sorting: fire, smoke and sparks." },
             { path: "guides/decals.html",                 title: "Decals",                              blurb: "Oriented boxes that paint surfaces: projection, the angle fade, mips from the position, normals in the box's frame, clustered lists.", bar: true },
             { path: "guides/skinning.html",              title: "Skinning",                            blurb: "Joints, weights and bind poses: a mesh that bends, skinned once per frame for every view.", bar: true },
-            { path: "guides/morph-targets.html",         title: "Morph targets",                       blurb: "Deltas and weights: a mesh that blends between shapes, morphed before skinning, once per frame." },
+            { path: "guides/morph-targets.html",         title: "Morph targets",                       blurb: "Deltas and weights: a mesh that blends between shapes, morphed before skinning, once per frame.", bar: true },
         ],
     },
     {

@@ -51,6 +51,9 @@
         const farOut = lab.readout("farthest vertex");
         const readOut = lab.readout("targets read per vertex");
         const note = lab.note();
+        const circleTask = lab.task("Use two targets to make a larger circle: as wide as it is high, with a radius of 1.4 or more.");
+        const flatTask = lab.task("Make the shape almost flat: lower than a tenth of the base.");
+        const looseTask = lab.task("Make the bound 1.0 larger than the farthest vertex needs.");
 
         const base = baseVertices();
         const radii = TARGETS.map(function (target) {
@@ -116,6 +119,12 @@
             lab.set(bound, { r: (radius * SCALE).toFixed(1) });
             lab.set(boundEdge, { r: (radius * SCALE).toFixed(1) });
 
+            // Without "bump", the shape is an ellipse: its half axes are the vertices at the right and at the top.
+            const right = Math.abs(posed[0].x);
+            const top = Math.max.apply(null, posed.map(function (q) { return Math.abs(q.y); }));
+            circleTask.reach(weights[2] === 0 && right >= 1.4 - 1e-9 && Math.abs(right - top) < 0.02);
+            flatTask.reach(top < 0.1);
+            looseTask.reach(radius - far >= 1 - 1e-9);
             boundOut.set(radius.toFixed(2), "ok");
             farOut.set(far.toFixed(2), far <= radius + 1e-6 ? "ok" : "bad");
             readOut.set(`${active} of ${TARGETS.length}`, active === 0 ? "ok" : "gpu");
