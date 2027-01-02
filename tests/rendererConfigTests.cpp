@@ -71,6 +71,8 @@ TEST_CASE("The config conversions copy every field")
     const rasm::RendererConfig defaults = {};
     const rasm::RendererConfig renderer = rasm::toRendererConfig(engine);
 
+    CHECK(defaults.preferredBackend == rasm::Backend::DEFAULT);
+    CHECK(rasm::EngineConfig{}.preferredBackend == rasm::Backend::DEFAULT);
     CHECK(renderer.appName == "config test");
     CHECK(renderer.windowWidth == 321);
     CHECK(renderer.windowHeight == 123);

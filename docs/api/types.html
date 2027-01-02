@@ -259,9 +259,9 @@ public:
 </div>
 
 <div class="api" id="Backend">
-  <pre class="sig">enum class Backend { VULKAN, DX12, METAL, WEBGPU };</pre>
+  <pre class="sig">enum class Backend { VULKAN, DX12, METAL, WEBGPU, DEFAULT };</pre>
   <div class="body">
-    <p><code>EngineConfig::preferredBackend</code>. <code>VULKAN</code> runs every feature, in every build but one with <code>RASM_VULKAN</code> off. <code>DX12</code> runs the engine on D3D12 in a build with <code>RASM_D3D12</code> (Windows): every example, the renderer's fallbacks where the device lacks a feature (<a href="../guides/d3d12.html">Direct3D 12</a>). <code>WEBGPU</code> runs every example on WebGPU in a build with <code>RASM_WEBGPU</code>, through Dawn (Windows and macOS) or the browser (a web page), the tier B way (<a href="../guides/webgpu.html">WebGPU</a>); the environment variable <samp>RASM_WEBGPU_BACKEND</samp> picks Dawn's backend (<samp>d3d12</samp>, <samp>vulkan</samp>, <samp>metal</samp> or <samp>null</samp>). <code>METAL</code> runs on Metal 4 in a build with <code>RASM_METAL</code> (macOS 26 and Apple silicon), every example, its scene by draw slots as on WebGPU (<a href="../guides/metal.html">Metal</a>), with mesh shaders and compute points. Without its option a backend logs one error. In each of those cases the engine does not start (<code>running</code> returns false). The examples, <code>rasm_image_tests</code> and <code>tools/image_tests.py</code> pick it with <samp>--backend vulkan|d3d12|metal|webgpu</samp>.</p>
+    <p><code>EngineConfig::preferredBackend</code>. <code>DEFAULT</code>, the default, is the system's own: of the backends in this build, the first that starts on this machine, in the order <code>METAL</code>, <code>VULKAN</code>, <code>DX12</code>, <code>WEBGPU</code>. That is Metal on a Mac, Vulkan on Windows and Linux, and WebGPU in a web page. One that does not start logs why, and the next is tried. <a href="low-level.html#getBackend"><code>RenderContext::getBackend</code></a> says which one runs. The others name one backend, and nothing else is tried. <code>VULKAN</code> runs every feature, in every build but one with <code>RASM_VULKAN</code> off. <code>DX12</code> runs the engine on D3D12 in a build with <code>RASM_D3D12</code> (Windows): every example, the renderer's fallbacks where the device lacks a feature (<a href="../guides/d3d12.html">Direct3D 12</a>). <code>WEBGPU</code> runs every example on WebGPU in a build with <code>RASM_WEBGPU</code>, through Dawn (Windows and macOS) or the browser (a web page), the tier B way (<a href="../guides/webgpu.html">WebGPU</a>); the environment variable <samp>RASM_WEBGPU_BACKEND</samp> picks Dawn's backend (<samp>d3d12</samp>, <samp>vulkan</samp>, <samp>metal</samp> or <samp>null</samp>). <code>METAL</code> runs on Metal 4 in a build with <code>RASM_METAL</code> (macOS 26 and Apple silicon), every example, its scene by draw slots as on WebGPU (<a href="../guides/metal.html">Metal</a>), with mesh shaders and compute points. Without its option a backend logs one error. In each of those cases the engine does not start (<code>running</code> returns false). The examples, <code>rasm_image_tests</code> and <code>tools/image_tests.py</code> pick it with <samp>--backend vulkan|d3d12|metal|webgpu</samp>.</p>
   </div>
 </div>
 
@@ -343,7 +343,7 @@ public:
     bool         enableValidation        = false;
     bool         enableSyncValidation    = false;
     bool         enableGpuValidation     = false;
-    Backend      preferredBackend        = Backend::VULKAN;
+    Backend      preferredBackend        = Backend::DEFAULT;
     std::string  assetRoot               = {};
     std::string  shaderDir               = {};
     std::string  cacheDir                = "cache";

@@ -18,7 +18,6 @@ struct rasm_engine
     explicit rasm_engine(const rasm::EngineConfig &config) : engine(config)
     {
         renderer.renderer = &engine;
-        renderer.backend = config.preferredBackend;
         loader.loader = &engine.getAssetLoader();
     }
 

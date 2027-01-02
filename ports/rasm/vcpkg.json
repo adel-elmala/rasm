@@ -40,6 +40,10 @@
   ],
   "default-features": [
     "imgui",
+    {
+      "name": "metal",
+      "platform": "osx"
+    },
     "slang"
   ],
   "features": {

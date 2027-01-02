@@ -327,7 +327,6 @@ int main(int argc, char **argv)
         .windowWidth = WIDTH,
         .windowHeight = HEIGHT,
         .enableValidation = true,
-        .preferredBackend = rasm::Backend::VULKAN,
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
         // The pools hold a little more than one window of tiles, so a leak would fill them within a long run.

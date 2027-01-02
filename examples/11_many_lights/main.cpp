@@ -231,7 +231,6 @@ int main(int argc, char **argv)
         .windowWidth = options.bench ? 1920 : 1280,
         .windowHeight = options.bench ? 1080 : 720,
         .enableValidation = !options.bench,
-        .preferredBackend = rasm::Backend::VULKAN,
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
         .maxLights = std::max(options.lights + 1, 1u << 14), // and the moon

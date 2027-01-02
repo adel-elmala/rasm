@@ -8,8 +8,9 @@ endif()
 # PROJECT_IS_TOP_LEVEL is project()'s.
 string(COMPARE EQUAL "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}" rasm_is_top_level)
 option(RASM_BUILD_EXAMPLES "Build the example applications" ${rasm_is_top_level})
-if (RASM_BUILD_EXAMPLES)
-    list(APPEND VCPKG_MANIFEST_FEATURES "examples")
+option(RASM_BUILD_GAME "Build the fox game (apps/fox_game), which needs miniaudio; not for a web page" ${rasm_is_top_level})
+if (RASM_BUILD_GAME)
+    list(APPEND VCPKG_MANIFEST_FEATURES "game")
 endif()
 option(RASM_BUILD_VIEWER "Build the point cloud viewer (apps/viewer), which needs RASM_IMGUI" ${rasm_is_top_level})
 if (RASM_BUILD_VIEWER AND RASM_IMGUI)
@@ -19,7 +20,7 @@ option(RASM_SLANG "Build with Slang, which compiles the shaders at run time; OFF
 if (RASM_SLANG)
     list(APPEND VCPKG_MANIFEST_FEATURES "slang")
 endif()
-# The Vulkan backend (src/rhi/vulkan/), EngineConfig::preferredBackend's default. OFF leaves out volk, vk-bootstrap and
+# The Vulkan backend (src/rhi/vulkan/), Backend::DEFAULT's on Windows and Linux. OFF leaves out volk, vk-bootstrap and
 # VMA, for a RASM that runs on another backend only, as in a browser.
 option(RASM_VULKAN "Build the Vulkan backend; OFF needs another backend (RASM_D3D12, RASM_METAL or RASM_WEBGPU)" ON)
 if (RASM_VULKAN)
@@ -39,9 +40,14 @@ if (RASM_WEBGPU)
     list(APPEND VCPKG_MANIFEST_FEATURES "webgpu")
 endif()
 # The Metal backend (src/rhi/metal/, development plan phase 6) through Metal 4 and Apple's metal-cpp, chosen at run time
-# like D3D12. macOS only; the device needs macOS 26 and an Apple GPU (M1 or later), and the MSL shader target compiles
-# with no other tool (the Metal framework compiles MSL at run time).
-option(RASM_METAL "Build the Metal 4 backend (macOS), with the MSL shader target" OFF)
+# like D3D12, and Backend::DEFAULT's on a Mac. macOS only; the device needs macOS 26 and an Apple GPU (M1 or later), and
+# the MSL shader target compiles with no other tool (the Metal framework compiles MSL at run time). On by default on a Mac,
+# but not inside another project, which would have to bring metal-cpp.
+set(rasm_metal_default OFF)
+if (APPLE AND rasm_is_top_level)
+    set(rasm_metal_default ON)
+endif()
+option(RASM_METAL "Build the Metal 4 backend (macOS), with the MSL shader target" ${rasm_metal_default})
 if (RASM_METAL)
     list(APPEND VCPKG_MANIFEST_FEATURES "metal")
 endif()
@@ -70,7 +76,7 @@ option(RASM_EXAMPLE_DXIL_PACK "With RASM_D3D12: cook example 34's DXIL shader pa
 # The WGSL one takes 16 s of an M4 Pro in Release. CI cooks it in windows-release only.
 option(RASM_EXAMPLE_WGSL_PACK "With RASM_WEBGPU: cook example 34's WGSL shader pack in the build" ON)
 # For tools/package_examples.py: the examples look for assets/, shaders/ and their libraries beside themselves, not in this
-# repository, and start on Metal on macOS, where most machines have no Vulkan driver.
+# repository.
 option(RASM_EXAMPLE_PORTABLE "Build the examples to run from a folder of their own (tools/package_examples.py)" OFF)
 option(RASM_C_IMGUI_EXAMPLE "Draw a Dear ImGui window from C in 33_c_render_graph, through a cimgui built for it (downloaded)" OFF)
 if (RASM_C_IMGUI_EXAMPLE AND NOT (RASM_C_API AND RASM_IMGUI AND RASM_BUILD_EXAMPLES))
@@ -139,6 +145,10 @@ include(RasmCook)
 
 if (RASM_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+if (RASM_BUILD_GAME AND NOT EMSCRIPTEN)
+    add_subdirectory(apps/fox_game)
 endif()
 
 # Its web page links with the options of the examples' pages.

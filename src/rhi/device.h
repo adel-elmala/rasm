@@ -368,6 +368,7 @@ namespace rasm::rhi
         DeviceFacts                     facts;
     };
 
-    std::unique_ptr<Device>             createDevice(Backend backend, const DeviceDesc& desc);
+    // Backend::DEFAULT becomes the backend that started.
+    std::unique_ptr<Device>             createDevice(Backend& backend, const DeviceDesc& desc);
 }
 // clang-format on

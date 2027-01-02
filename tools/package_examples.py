@@ -1,15 +1,16 @@
-"""Build the examples and the viewer as two folders that run on their own, and pack each into a zip for the release page.
+"""Build the examples, the viewer and the fox game as three folders that run on their own, and pack each into a zip for the
+release page.
 
-    python3 tools/package_examples.py --version 0.2.0       # writes build/rasm-examples-0.2.0-<system>.zip
-                                      [--no-test]           # and build/rasm-viewer-0.2.0-<system>.zip
+    python3 tools/package_examples.py --version 0.2.0       # writes build/rasm-examples-0.2.0-<system>.zip, and the
+                                      [--no-test]           # same for rasm-viewer and rasm-fox-game
                                                             # --no-test: do not run the packed programs
 
 It builds the Release preset in a build folder of its own (build/<preset>-package) with RASM_EXAMPLE_PORTABLE, every
 backend of this system (on macOS without WebGPU) and no Tracy, whose client opens a network port. The examples' zip holds them, the shared libraries
 they load, shaders/, assets/ and cooked/, the licenses of what is inside, test_report.py and a README. The viewer's holds
-the program (apps/viewer), its libraries, shaders/, the licenses and a README. Then it runs test_report.py on an unpacked
-copy of the first and opens a small scan with an unpacked copy of the second, in temporary folders away from this
-repository.
+the program (apps/viewer), its libraries, shaders/, the licenses and a README, and so does the game's (apps/fox_game), with
+its assets. Then it runs test_report.py on an unpacked copy of the first, opens a small scan with the viewer and plays a
+moment of the game's demo, in temporary folders away from this repository.
 
 The package has assets/ without cartoon-character, whose license is not known (LEFT_OUT).
 """
@@ -34,6 +35,7 @@ elif sys.platform == "darwin":
     PRESET, SYSTEM, BACKENDS = "macOS-release", "macos-" + platform.machine(), ["-DRASM_METAL=ON"]
 else:
     PRESET, SYSTEM, BACKENDS = "linux-release", "linux-x64", []
+GAME_ASSETS = ["models/gltf/Fox"]
 LEFT_OUT = ["models/gltf/cartoon-character", "generated"]
 
 NEEDS = {
@@ -108,6 +110,33 @@ RASM and its viewer are under the MIT license. licenses/ holds it and the licens
 """
 
 
+GAME_README = """RASM Fox Game %(version)s
+https://github.com/adel-elmala/rasm/tree/main/apps/fox_game
+
+A small game. A fox wakes in walled ruins before dawn: light all five lanterns to open the gate to the morning, and run
+from the shades that hunt you. Start rasm_fox_game.
+
+    W A S D       run (hold Shift to walk)
+    Space         jump
+    mouse         turn the camera; Tab lets go of the mouse and takes it again
+    R             start over
+    M             sound off and on
+    Escape        quit
+
+Keep the files of this folder together: the program needs them. The first start compiles the shaders and takes a few
+seconds longer.
+
+You need
+--------
+%(needs)s
+
+Licenses
+--------
+RASM and the game are under the MIT license. licenses/ holds it and the licenses of the libraries inside. The fox's
+license is beside it in assets/.
+"""
+
+
 def run(command, **options):
     print("+ " + " ".join(command), flush=True)
     subprocess.run(command, cwd=ROOT, check=True, **options)
@@ -173,6 +202,13 @@ def make_viewer(build, folder, version):
     write_text(folder, "README.txt", VIEWER_README % {"version": version, "needs": NEEDS.get(SYSTEM, MAC_NEEDS), "program": program})
 
 
+def make_game(build, folder, version):
+    copy_programs(build, os.path.join(build, "apps", "fox_game"), folder, lambda name: name == "rasm_fox_game", False)
+    for path in GAME_ASSETS:
+        shutil.copytree(os.path.join(ROOT, "assets", *path.split("/")), os.path.join(folder, "assets", *path.split("/")), ignore=shutil.ignore_patterns(".DS_Store"))
+    write_text(folder, "README.txt", GAME_README % {"version": version, "needs": NEEDS.get(SYSTEM, MAC_NEEDS)})
+
+
 def write_zip(folder, out):
     # Not shutil.make_archive, which loses the executables' permissions on some Python versions.
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -229,6 +265,21 @@ def test_viewer(out, name):
         return 0 if passed else 1
 
 
+def test_game(out, name):
+    """Plays a moment of the demo with the game of the unpacked zip, without a window."""
+    with tempfile.TemporaryDirectory() as folder:
+        unpack(out, folder)
+        image = os.path.join(ROOT, "build", name + ".png")
+        if os.path.exists(image):
+            os.remove(image)
+        program = os.path.join(folder, name, "rasm_fox_game.exe" if WINDOWS else "rasm_fox_game")
+        result = subprocess.run([program, "--headless", "--wait-for-loads", "--skip", "20", "--frames", "60", "--out", image], cwd=folder,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        passed = result.returncode == 0 and os.path.exists(image)
+        print(("The game played: look at %s." % image) if passed else result.stdout + "\nThe game failed (exit code %d)." % result.returncode)
+        return 0 if passed else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--version", required=True, help="the release's version, such as 0.2.0, for the names and VERSION.txt")
@@ -236,11 +287,11 @@ def main():
     args = parser.parse_args()
 
     build = os.path.join(ROOT, "build", PRESET + "-package")
-    run(["cmake", "--preset", PRESET, "-B", build, "-DRASM_EXAMPLE_PORTABLE=ON", "-DRASM_TRACY=OFF", "-DRASM_BUILD_TESTS=OFF", "-DRASM_BUILD_VIEWER=ON"] + BACKENDS)
+    run(["cmake", "--preset", PRESET, "-B", build, "-DRASM_EXAMPLE_PORTABLE=ON", "-DRASM_TRACY=OFF", "-DRASM_BUILD_TESTS=OFF", "-DRASM_BUILD_VIEWER=ON", "-DRASM_BUILD_GAME=ON"] + BACKENDS)
     run(["cmake", "--build", build])
 
     failed = 0
-    for package, make, test in [("viewer", make_viewer, test_viewer), ("examples", make_examples, test_examples)]:
+    for package, make, test in [("viewer", make_viewer, test_viewer), ("fox-game", make_game, test_game), ("examples", make_examples, test_examples)]:
         name = "rasm-%s-%s-%s" % (package, args.version, SYSTEM)
         folder = os.path.join(ROOT, "build", name)
         shutil.rmtree(folder, ignore_errors=True)

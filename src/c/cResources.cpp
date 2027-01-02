@@ -246,7 +246,7 @@ try
         !c::checkEnum(values.type, RASM_PIPELINE_TYPE_COMPUTE + 1, __func__, "desc->type") || !c::checkEnum(values.blend_mode, RASM_BLEND_MODE_ADDITIVE_COLOR + 1, __func__, "desc->blend_mode") ||
         !c::checkEnum(values.topology, RASM_PRIMITIVE_TOPOLOGY_LINE_STRIP + 1, __func__, "desc->topology"))
         return {};
-    if (values.source == nullptr && renderer->backend != Backend::VULKAN)
+    if (values.source == nullptr && r->getRenderContext().getBackend() != Backend::VULKAN)
     {
         c::reportError(__func__, "desc has no source, and only the Vulkan backend takes SPIR-V: set source to Slang code, which every backend compiles.");
         return {};

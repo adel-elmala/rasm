@@ -34,7 +34,8 @@ addresses, and GFXR only dumps buffers bound through descriptors.
 Put captures and dumps in the scratchpad directory, never in the repo (`.rdc` ≈ 200 MB, `.gfxr` ≈ 100 MB).
 
 Captures need a window. RenderDoc and GFXR cut frames at `vkQueuePresentKHR`, and a headless run (`--headless`) never
-presents, so capture the example windowed (it opens a window until frame N). To only look at frame N, or to check
+presents, so capture the example windowed (it opens a window until frame N). Both see Vulkan only: on a Mac, where the examples
+start on Metal, pass the program `--backend vulkan`. To only look at frame N, or to check
 validation, run it headless instead: `<exe> --fixed-step --wait-for-loads --headless --frames 60 --out shot.png`.
 
 Before capturing, make sure the build is current: a stale exe against newer shaders

@@ -132,7 +132,7 @@
     <text x="430" y="270" class="small">An interface: what every graphics API can do,</text>
     <text x="430" y="286" class="small">with no name of one of them.</text>
   </svg>
-  <figcaption>A <b>render graph</b> is the list of a frame's passes (steps such as "draw the shadows"). <code>render()</code> runs one that <code>Renderer</code> keeps. A program can also build its own (<a href="render-graphs.html">Render graphs</a>). A build can hold several backends; <code>EngineConfig::preferredBackend</code> picks one when the program starts. Vulkan is the default.</figcaption>
+  <figcaption>A <b>render graph</b> is the list of a frame's passes (steps such as "draw the shadows"). <code>render()</code> runs one that <code>Renderer</code> keeps. A program can also build its own (<a href="render-graphs.html">Render graphs</a>). A build can hold several backends; <code>EngineConfig::preferredBackend</code> picks one when the program starts. By default it is the system's own: Metal on a Mac, Vulkan on Windows and Linux, WebGPU in a web page.</figcaption>
 </figure>
 
 <p>Not every call goes all the way down. In the lab, a program makes a crate and draws it. Follow each call and see where it stops.</p>
@@ -756,7 +756,7 @@ renderer.render(scene, camera);</code></pre>
   <tr><td><code>35_scene_file</code></td><td>a level saved to a file and loaded again</td><td><a href="scene-files.html">Scene files</a></td></tr>
   <tr><td><code>40_web_model</code></td><td>one glTF model, in a window or in a web page</td><td><a href="webgpu.html">WebGPU</a></td></tr>
   <tr><td><code>41_sky</code></td><td>a day in a valley, under a computed sky, with fog in it</td><td><a href="sky-atmosphere.html">A sky from physics</a>, <a href="fog.html">Fog</a></td></tr>
-  <tr><td><code>42_fox_game</code></td><td>a small game with sound: a fox, a ruin at dawn, and shades that hunt it</td><td><a href="character-movement.html">A character and its camera</a>, <a href="enemy-behavior.html">Enemies</a>, <a href="game-sound.html">Sound</a>, <a href="environment-shadows.html">Environment shadows</a></td></tr>
+  <tr><td><samp>apps/fox_game</samp></td><td>a small game with sound: a fox, a ruin at dawn, and shades that hunt it</td><td><a href="character-movement.html">A character and its camera</a>, <a href="enemy-behavior.html">Enemies</a>, <a href="game-sound.html">Sound</a>, <a href="environment-shadows.html">Environment shadows</a></td></tr>
   <tr><td><code>43_guide_labs</code></td><td>the road, the lights and the wires that run inside three guides</td><td><a href="cascaded-shadows.html#splits">Cascaded shadow maps</a>, <a href="clustered-lighting.html#real">Clustered lighting</a>, <a href="msaa.html#real">MSAA</a></td></tr>
 </table>
 </div>

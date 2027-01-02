@@ -26,7 +26,7 @@
  * couple of frames later; a headless run whose pick hit nothing exits with 1. At the end it prints the frame and pool stats.
  *
  * Flags, as the C++ examples take them: --headless, --frames N (60), --out <file.png> (frame.png), --fixed-step,
- * --wait-for-loads, --no-cache, --transfer-queue on|off, --backend vulkan|d3d12|metal|webgpu, --no-shadows, and --bench (no validation and no UI; prints the
+ * --wait-for-loads, --no-cache, --transfer-queue on|off, --backend default|vulkan|d3d12|metal|webgpu, --no-shadows, and --bench (no validation and no UI; prints the
  * average CPU and GPU frame times after 120 frames). A headless run copies frame N back into a rasm_image, writes it as
  * a PNG and exits, with code 1 when the frame was not written.
  */
@@ -42,10 +42,6 @@
 
 #define BENCH_WARMUP 120u
 
-#if !defined(RASM_EXAMPLE_BACKEND)
-#define RASM_EXAMPLE_BACKEND (-1) /* cmake/RasmExample.cmake: a build without Vulkan and a macOS package start on another */
-#endif
-
 typedef struct ExampleArgs
 {
     int headless;
@@ -55,14 +51,14 @@ typedef struct ExampleArgs
     int bench;
     int transferQueue; /* 1 on, 0 off, -1 the default */
     int shadows;
-    int backend; /* a rasm_backend, -1 the default */
+    rasm_backend backend;
     unsigned frames;
     const char *out;
 } ExampleArgs;
 
 static ExampleArgs parseArgs(int argc, char **argv)
 {
-    ExampleArgs args = {0, 0, 0, 0, 0, -1, 1, RASM_EXAMPLE_BACKEND, 60, "frame.png"};
+    ExampleArgs args = {0, 0, 0, 0, 0, -1, 1, RASM_BACKEND_DEFAULT, 60, "frame.png"};
     int i;
     for (i = 1; i < argc; ++i)
     {
@@ -90,15 +86,14 @@ static ExampleArgs parseArgs(int argc, char **argv)
         else if (i + 1 < argc && strcmp(argv[i], "--backend") == 0)
         {
             /* rasm_backend's order */
-            static const char *const backends[] = {"vulkan", "d3d12", "metal", "webgpu"};
-            int b;
+            static const char *const backends[] = {"vulkan", "d3d12", "metal", "webgpu", "default"};
             ++i;
-            args.backend = -1;
-            for (b = 0; b < 4; ++b)
-                args.backend = strcmp(argv[i], backends[b]) == 0 ? b : args.backend;
-            if (args.backend < 0)
+            args.backend = 0;
+            while (args.backend < 5 && strcmp(argv[i], backends[args.backend]) != 0)
+                ++args.backend;
+            if (args.backend == 5)
             {
-                fprintf(stderr, "--backend %s: the backends are vulkan, d3d12, metal and webgpu.\n", argv[i]);
+                fprintf(stderr, "--backend %s: the backends are default, vulkan, d3d12, metal and webgpu.\n", argv[i]);
                 exit(1);
             }
         }
@@ -411,8 +406,7 @@ int main(int argc, char **argv)
         rendererConfig.cache_dir = NULL;
     if (args.transferQueue >= 0)
         rendererConfig.transfer_queue = args.transferQueue == 1 ? RASM_TRUE : RASM_FALSE;
-    if (args.backend >= 0)
-        rendererConfig.preferred_backend = (rasm_backend)args.backend;
+    rendererConfig.preferred_backend = args.backend;
     rasm_asset_loader_config_init(&loaderConfig, sizeof(loaderConfig));
     loaderConfig.asset_root = RASM_EXAMPLE_ASSET_ROOT;
     rasm_engine_config_init(&engineConfig, sizeof(engineConfig));

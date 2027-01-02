@@ -42,16 +42,13 @@
 //                      name timed several times in a frame, once per view, adds up), for tools/perf_compare.py --timers
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
-//   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (each runs every example; a backend this RASM
-//                      was built without, RASM_VULKAN, RASM_D3D12, RASM_METAL or RASM_WEBGPU off, stops the run with
-//                      one error)
+//   --backend default|vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend: the system's own (the default), or one
+//                      of the four, which each run every example. A backend this RASM was built without (RASM_VULKAN,
+//                      RASM_D3D12, RASM_METAL or RASM_WEBGPU off) stops the run with one error
 //   --ao on|off        EngineConfig::ambientOcclusion, for the examples that draw with render(...)
 //   --environment-shadows on|off  EngineConfig::environmentShadows, the same way
 //   --present-mode fifo|mailbox|immediate  EngineConfig::presentMode: vsync, or its two ways off
 // main returns exampleExit(args): a headless run that did not write its frame fails.
-#if !defined(RASM_EXAMPLE_BACKEND)
-#define RASM_EXAMPLE_BACKEND -1 // cmake/RasmExample.cmake: a build without Vulkan and a macOS package start on another
-#endif
 struct ExampleArgs
 {
     bool                    fixedStep       = false;
@@ -66,7 +63,7 @@ struct ExampleArgs
     const char*             shaderPack      = nullptr;
     bool                    shaderPackOnly  = false;
     const char*             shaderRecord    = nullptr;
-    int                     backend         = RASM_EXAMPLE_BACKEND; // a rasm::Backend, -1 the example's own
+    rasm::Backend           backend         = rasm::Backend::DEFAULT;
     int                     presentMode     = -1;       // a rasm::PresentMode, -1 the example's own
     const char*             stats           = nullptr;
     uint32_t                statsWarmup     = 200;
@@ -119,15 +116,14 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
         else if (i + 1 < argc && std::strcmp(argv[i], "--backend") == 0)
         {
             const char* name = argv[++i];
-            const char* names[] = {"vulkan", "d3d12", "metal", "webgpu"}; // rasm::Backend's order
-            args.backend = -1;
-            for (int b = 0; b < 4; ++b)
-                args.backend = std::strcmp(name, names[b]) == 0 ? b : args.backend;
-            if (args.backend < 0)
+            const char* names[] = {"vulkan", "d3d12", "metal", "webgpu", "default"}; // rasm::Backend's order
+            const auto* found = std::find_if(std::begin(names), std::end(names), [&](const char* known) { return std::strcmp(name, known) == 0; });
+            if (found == std::end(names))
             {
-                std::fprintf(stderr, "--backend %s: the backends are vulkan, d3d12, metal and webgpu.\n", name);
+                std::fprintf(stderr, "--backend %s: the backends are default, vulkan, d3d12, metal and webgpu.\n", name);
                 std::exit(1);
             }
+            args.backend    = static_cast<rasm::Backend>(found - std::begin(names));
         }
         else if (i + 1 < argc && std::strcmp(argv[i], "--present-mode") == 0)
         {
@@ -174,8 +170,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.shaderPackOnly   = true;
     if (args.shaderRecord != nullptr)
         config.shaderRecord     = args.shaderRecord;
-    if (args.backend >= 0)
-        config.preferredBackend = static_cast<rasm::Backend>(args.backend);
+    if (args.backend != rasm::Backend::DEFAULT)
+        config.preferredBackend = args.backend;
     if (args.presentMode >= 0)
         config.presentMode      = static_cast<rasm::PresentMode>(args.presentMode);
     if (args.stats != nullptr && args.headless)
@@ -208,8 +204,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.shaderPackOnly   = true;
     if (args.shaderRecord != nullptr)
         config.shaderRecord     = args.shaderRecord;
-    if (args.backend >= 0)
-        config.preferredBackend = static_cast<rasm::Backend>(args.backend);
+    if (args.backend != rasm::Backend::DEFAULT)
+        config.preferredBackend = args.backend;
     if (args.presentMode >= 0)
         config.presentMode      = static_cast<rasm::PresentMode>(args.presentMode);
     if (args.stats != nullptr && args.headless)
@@ -236,7 +232,7 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
         // Frame 0 and the frames before the first readback have no times yet. WebGPU on a Mac and in a page has no GPU
         // timers (D82), so there the list of GPU times stays empty.
 #if defined(__APPLE__) || defined(__EMSCRIPTEN__)
-        const bool hasGpuTimers = args.backend != static_cast<int>(rasm::Backend::WEBGPU);
+        const bool hasGpuTimers = engine.getRenderContext().getBackend() != rasm::Backend::WEBGPU;
 #else
         const bool hasGpuTimers = true;
 #endif

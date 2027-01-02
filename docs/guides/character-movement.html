@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A Character and Its Camera · RASM</title>
-<meta name="description" content="How a game character runs, stops at walls, climbs stairs and jumps, and how a camera follows it: short steps, a circle against boxes, step height, the numbers of a jump, keys that come early or late, feet that do not slide, a ray that keeps the camera out of walls, easing that is the same at every frame rate, pitfalls, a worked example. Then how the game in examples/42_fox_game does it.">
-<meta name="rasm-sources" content="examples/42_fox_game/main.cpp examples/42_fox_game/game.cpp examples/42_fox_game/game.h examples/42_fox_game/level.cpp examples/42_fox_game/level.h examples/42_fox_game/followCamera.cpp examples/42_fox_game/followCamera.h examples/42_fox_game/scenery.cpp tests/foxGameTests.cpp include/rasm/renderer.h include/rasm/input.h include/rasm/animation.h">
+<meta name="description" content="How a game character runs, stops at walls, climbs stairs and jumps, and how a camera follows it: short steps, a circle against boxes, step height, the numbers of a jump, keys that come early or late, feet that do not slide, a ray that keeps the camera out of walls, easing that is the same at every frame rate, pitfalls, a worked example. Then how the game in apps/fox_game does it.">
+<meta name="rasm-sources" content="apps/fox_game/main.cpp apps/fox_game/game.cpp apps/fox_game/game.h apps/fox_game/level.cpp apps/fox_game/level.h apps/fox_game/followCamera.cpp apps/fox_game/followCamera.h apps/fox_game/scenery.cpp tests/foxGameTests.cpp include/rasm/renderer.h include/rasm/input.h include/rasm/animation.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -425,7 +425,7 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>RASM draws. It has no rules for characters, and it does not want to own your game's. The example <samp>examples/42_fox_game</samp> shows both sides: a small game whose rules know nothing of the engine, and one file that brings the two together.</p>
+<p>RASM draws. It has no rules for characters, and it does not want to own your game's. The game in <samp>apps/fox_game</samp> shows both sides: a small game whose rules know nothing of the engine, and one file that brings the two together.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 270" role="img" aria-label="Input events go into the rules. The rules hold the level's boxes, the fox, the lanterns and the camera. From them, one file moves entities, sets animation weights, lights and the sky, and renders. The unit test plays the same rules without an engine.">
@@ -480,11 +480,11 @@
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The fox's rules</td><td><code>updateGame</code>, <code>getFloor</code> in <code>examples/42_fox_game/game.cpp</code>, <code>pushOutOfWalls</code> in <code>level.cpp</code></td></tr>
-  <tr><td>The level</td><td><code>makeLevel</code> and <code>castRay</code> in <code>examples/42_fox_game/level.cpp</code></td></tr>
-  <tr><td>The camera</td><td><code>updateFollowCamera</code> in <code>examples/42_fox_game/followCamera.cpp</code></td></tr>
-  <tr><td>Its look</td><td><code>createScenery</code> in <code>examples/42_fox_game/scenery.cpp</code>: stone, grass and hills made in code</td></tr>
-  <tr><td>Both together</td><td><code>animateFox</code> and <code>main</code> in <code>examples/42_fox_game/main.cpp</code></td></tr>
+  <tr><td>The fox's rules</td><td><code>updateGame</code>, <code>getFloor</code> in <code>apps/fox_game/game.cpp</code>, <code>pushOutOfWalls</code> in <code>level.cpp</code></td></tr>
+  <tr><td>The level</td><td><code>makeLevel</code> and <code>castRay</code> in <code>apps/fox_game/level.cpp</code></td></tr>
+  <tr><td>The camera</td><td><code>updateFollowCamera</code> in <code>apps/fox_game/followCamera.cpp</code></td></tr>
+  <tr><td>Its look</td><td><code>createScenery</code> in <code>apps/fox_game/scenery.cpp</code>: stone, grass and hills made in code</td></tr>
+  <tr><td>Both together</td><td><code>animateFox</code> and <code>main</code> in <code>apps/fox_game/main.cpp</code></td></tr>
   <tr><td>The tests</td><td><code>tests/foxGameTests.cpp</code></td></tr>
 </table>
 </div>

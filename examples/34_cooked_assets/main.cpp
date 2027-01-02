@@ -66,7 +66,12 @@ int main(int argc, char **argv)
         .showStats = true,
         .ui = true};
 #if defined(RASM_EXAMPLE_SHADER_PACK)
-    if (!noPack && args.backend != static_cast<int>(rasm::Backend::METAL))
+#if defined(__APPLE__)
+    const bool metal = args.backend == rasm::Backend::METAL || args.backend == rasm::Backend::DEFAULT;
+#else
+    const bool metal = false;
+#endif
+    if (!noPack && !metal) // the build cooks none for Metal: it would take 300 MB
         config.shaderPack = RASM_EXAMPLE_SHADER_PACK;
 #endif
 

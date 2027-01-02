@@ -315,6 +315,7 @@ namespace rasm
     struct RenderContext::Impl
     {
         std::unique_ptr<rhi::Device>                                                                                            device;
+        Backend                                                                                                                 backend = Backend::DEFAULT; // the one that runs, once the device is made
         WindowSwapchain                                                                                                         windows[MAX_WINDOWS];
         rhi::Sampler*                                                                                                           samplers[static_cast<size_t>(SamplerType::COUNT)] = {};
         bool                                                                                                                    headless        = false;    // windows get offscreen swapchains
@@ -659,15 +660,16 @@ namespace rasm
         impl->headless = desc.headless;
         impl->presentMode = desc.presentMode;
         impl->sampledDepth = desc.sampledDepth;
-        impl->device = rhi::createDevice(desc.backend, {.appName = desc.appName,
-                                                        .window = desc.headless ? nullptr : &window.native,
-                                                        .enableValidation = desc.enableValidation,
-                                                        .enableSyncValidation = desc.enableSyncValidation,
-                                                        .enableGpuValidation = desc.enableGpuValidation,
-                                                        .asyncCompute = desc.asyncCompute,
-                                                        .transferQueue = desc.transferQueue,
-                                                        .hostImageCopy = desc.hostImageCopy,
-                                                        .cacheDir = desc.cacheDir});
+        impl->backend = desc.backend;
+        impl->device = rhi::createDevice(impl->backend, {.appName = desc.appName,
+                                                         .window = desc.headless ? nullptr : &window.native,
+                                                         .enableValidation = desc.enableValidation,
+                                                         .enableSyncValidation = desc.enableSyncValidation,
+                                                         .enableGpuValidation = desc.enableGpuValidation,
+                                                         .asyncCompute = desc.asyncCompute,
+                                                         .transferQueue = desc.transferQueue,
+                                                         .hostImageCopy = desc.hostImageCopy,
+                                                         .cacheDir = desc.cacheDir});
         if (!impl->device)
             return false;
 
@@ -1945,6 +1947,11 @@ namespace rasm
                 impl->passStorageSlots.push_back(slots[i]);
         }
         addPassTextures(commandBuffer, nullptr, 0);
+    }
+
+    Backend RenderContext::getBackend() const
+    {
+        return impl->backend;
     }
 
     uint64_t RenderContext::getMaxStorageBufferSize() const

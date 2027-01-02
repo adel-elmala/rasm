@@ -63,17 +63,6 @@ rasm_add_example(38_particles)
 rasm_add_example(39_decals)
 rasm_add_example(40_web_model)
 rasm_add_example(41_sky)
-# A game in parts: the rules and the level, which tests/foxGameTests.cpp also plays, its camera and its look.
-rasm_add_example(42_fox_game)
-target_sources(42_fox_game PRIVATE 42_fox_game/effects.cpp 42_fox_game/followCamera.cpp 42_fox_game/game.cpp 42_fox_game/gameSounds.cpp 42_fox_game/level.cpp 42_fox_game/miniaudioImpl.cpp 42_fox_game/scenery.cpp 42_fox_game/shades.cpp 42_fox_game/synth.cpp)
-# miniaudio mixes and plays the game's sounds. It is this example's own: RASM has no sound. It loads the system's audio
-# library at run time, so there is nothing to link but the threads and the math it calls on Linux. MA_NO_NULL: without a device the
-# game says so, in place of a pretended one that takes the sound.
-find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
-find_package(Threads REQUIRED)
-target_include_directories(42_fox_game SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
-target_compile_definitions(42_fox_game PRIVATE MA_NO_DECODING MA_NO_GENERATION MA_NO_NULL)
-target_link_libraries(42_fox_game PRIVATE Threads::Threads ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Linux>:m>)
 rasm_add_example(43_guide_labs)
 # Loads a package its build cooks with rasm-cook (rasm_cook_assets): build/<preset>/examples/cooked, which any example
 # also loads with --cooked <dir>. QUALITY fast keeps the cook short; a game ships with the default quality.

@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    8
+#define RASM_C_API_VERSION_MINOR    9
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -100,6 +100,7 @@ enum
     RASM_BACKEND_DX12               = 1,
     RASM_BACKEND_METAL              = 2,
     RASM_BACKEND_WEBGPU             = 3,
+    RASM_BACKEND_DEFAULT            = 4,                                       /* the system's own: Metal on a Mac, Vulkan on Windows and Linux (2.9); rasm_get_backend says which runs */
 };
 
 typedef uint32_t                    rasm_format;
@@ -1616,7 +1617,7 @@ typedef uint32_t                    rasm_pipeline_stage;
 #define RASM_PIPELINE_STAGE_HOST        4u
 
 /* A shader stage: an entry point of the desc's Slang source, or of its own SPIR-V when the desc has no source. SPIR-V is
- * for RASM_BACKEND_VULKAN alone: on another backend rasm_create_pipeline refuses a desc without source. */
+ * for RASM_BACKEND_VULKAN alone: on another backend (rasm_get_backend) rasm_create_pipeline refuses a desc without source. */
 typedef struct rasm_shader_stage
 {
     const char*                     entry_point;                               /* NULL: vertMain, fragMain or compMain in source; main in SPIR-V */
@@ -2603,6 +2604,9 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_camera_environment_shadows(rasm_r
 #define RASM_SCENE_EFFECT_AMBIENT_OCCLUSION     1u
 #define RASM_SCENE_EFFECT_ENVIRONMENT_SHADOWS   2u
 RASM_C_API rasm_result      RASM_CALL rasm_render_graph_add_scene_passes_with_effects(rasm_render_graph* graph, rasm_scene scene, rasm_camera camera, rasm_render_target target, const rasm_shadow* shadows, uint32_t shadow_count, const rasm_render_target* sampled, uint32_t sampled_count, uint32_t effects);
+
+/* The backend that runs (both libraries), never RASM_BACKEND_DEFAULT but for a renderer that is not valid. */
+RASM_C_API rasm_backend     RASM_CALL rasm_get_backend(rasm_renderer* renderer);
 
 #ifdef __cplusplus
 }

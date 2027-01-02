@@ -726,7 +726,7 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>RASM has a thin RHI with virtual interfaces and four backends. Each is a build option, and each runs every example: Vulkan 1.4 (<code>RASM_VULKAN</code>, on by default), <a href="d3d12.html">Direct3D 12</a> (<code>RASM_D3D12</code>), <a href="metal.html">Metal 4</a> (<code>RASM_METAL</code>) and <a href="webgpu.html">WebGPU</a> (<code>RASM_WEBGPU</code>). Above the RHI sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call.</p>
+<p>RASM has a thin RHI with virtual interfaces and four backends. Each is a build option, and each runs every example: Vulkan 1.4 (<code>RASM_VULKAN</code>, on by default), <a href="d3d12.html">Direct3D 12</a> (<code>RASM_D3D12</code>), <a href="metal.html">Metal 4</a> (<code>RASM_METAL</code>, on by default on a Mac) and <a href="webgpu.html">WebGPU</a> (<code>RASM_WEBGPU</code>). Above the RHI sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 416" role="img" aria-label="The application calls Engine and RenderGraph. They call RenderContext, which maps handles to rhi pointers, checks arguments, deduplicates shaders and pipelines, owns render targets, tracks texture states, batches uploads and, with no window, makes an OffscreenSwapchain from plain Device textures. Below it is the rhi interface in src/rhi/device.h: Device, CommandBuffer, Queue and Swapchain with virtual functions. createDevice makes one of four devices: VulkanDevice, D3D12Device, MetalDevice or WebGPUDevice.">
@@ -779,7 +779,7 @@
     <text x="665" y="368" class="mid small">src/rhi/webgpu/</text>
     <text x="665" y="386" class="mid small">RASM_WEBGPU</text>
   </svg>
-  <figcaption><code>EngineConfig::preferredBackend</code> picks the backend when the engine starts. A backend that was not built logs an error, and the engine does not start.</figcaption>
+  <figcaption><code>EngineConfig::preferredBackend</code> picks the backend when the engine starts. <code>Backend::DEFAULT</code> takes the system's own: the first of Metal, Vulkan, D3D12 and WebGPU that was built and starts here. A backend you name that was not built logs an error, and the engine does not start.</figcaption>
 </figure>
 
 <p>One buffer, from creation to use. The handle lives above the line, the native buffer below it:</p>

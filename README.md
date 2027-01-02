@@ -98,16 +98,16 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 | macOS 26 on Apple silicon | Apple Clang | Vulkan 1.4 through KosmicKrisp, Metal 4, WebGPU (Dawn) | Supported, built and unit-tested in CI |
 | Linux x64 | Clang | Vulkan 1.4 | Built and image-tested in CI on a software GPU (Ubuntu 26.04). Not tried on a real GPU or in a window yet |
 
-Vulkan is the default backend. The others are build options, picked at run time with `EngineConfig::preferredBackend` (the examples take `--backend`):
+RASM picks the system's own backend when it starts: Metal on a Mac, Vulkan on Windows and Linux, WebGPU in a web page. To name one yourself, set `EngineConfig::preferredBackend`, or give an example `--backend vulkan`. Each backend is a build option:
 
 | Backend | Build option | Needs |
 |---|---|---|
 | Vulkan | on by default (`-DRASM_VULKAN=OFF` leaves it out) | A driver with Vulkan 1.4 |
 | Direct3D 12 | `-DRASM_D3D12=ON` | Windows, and a GPU with shader model 6.6, resource binding tier 3 and enhanced barriers |
-| Metal | `-DRASM_METAL=ON` | macOS 26 or newer on Apple silicon |
+| Metal | on by default on a Mac (`-DRASM_METAL=OFF` leaves it out) | macOS 26 or newer on Apple silicon |
 | WebGPU | `-DRASM_WEBGPU=ON` | Windows or macOS, through [Dawn](https://dawn.googlesource.com/dawn). In a browser, it runs in Chrome and Safari (tried on a Mac): [a live map](https://adel-elmala.github.io/rasm/live/24_map_tiles.html) |
 
-On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal, which draws a frame 1.6 to 4.7 times as fast there, and more with very many objects (`P65`). RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
+On a Mac, Metal needs nothing more, and draws a frame 1.6 to 4.7 times as fast as Vulkan there, and more with very many objects (`P65`). To try Vulkan too, take its driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home). RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
 
 RASM is developed on an NVIDIA GPU and on Apple silicon, and has not been tested on AMD or Intel GPUs.
 
@@ -142,6 +142,8 @@ Every example can also run without a window and save a frame as a PNG:
 ```sh
 ./build/x64-debug/examples/02_gltf --headless --frames 120 --out frame.png
 ```
+
+**Want to play?** `./build/x64-debug/apps/fox_game/rasm_fox_game` is [a small game](apps/fox_game): a fox lights five lanterns in a ruin until the sun rises, and runs from the shades that hunt it, which you hear before you see them.
 
 **Have a LiDAR scan of your own?** `./build/x64-debug/apps/viewer/rasm_viewer scan.laz` opens it, or drop the file on its window. It also takes the web address of a COPC file, shows the scan on OpenStreetMap's map with its hills, and runs [in your browser](https://adel-elmala.github.io/rasm/live/rasm_viewer.html). The viewer is [just starting](apps/viewer/README.md).
 
@@ -231,7 +233,6 @@ The [`examples/`](examples) folder has 44 programs, each built around one featur
 | [`30_glyphs`](examples/30_glyphs) | A vector field drawn with instanced arrows and streamlines |
 | [`40_web_model`](examples/40_web_model) | A glTF model you can turn, in a window or in a web page that fetches it |
 | [`41_sky`](examples/41_sky) | A day in a valley, under a sky computed from the sun's direction, with fog |
-| [`42_fox_game`](examples/42_fox_game) | A small game: a fox lights five lanterns in a ruin until the sun rises, and runs from the shades that hunt it, which you hear before you see them |
 | [`43_guide_labs`](examples/43_guide_labs) | The scenes that run inside the guides: [shadows](https://adel-elmala.github.io/rasm/guides/cascaded-shadows.html#splits), [lights](https://adel-elmala.github.io/rasm/guides/clustered-lighting.html#real), [anti-aliasing](https://adel-elmala.github.io/rasm/guides/msaa.html#real) |
 
 ## Documentation

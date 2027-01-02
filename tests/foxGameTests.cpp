@@ -12,7 +12,7 @@
 #include <cmath>
 #include <random>
 
-// The rules of examples/42_fox_game, which need no GPU.
+// The rules of apps/fox_game, which need no GPU.
 
 namespace
 {

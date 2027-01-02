@@ -10,7 +10,6 @@ int main(int argc, char **argv)
         .windowWidth = 1920,
         .windowHeight = 1080,
         .enableValidation = true,
-        .preferredBackend = rasm::Backend::VULKAN,
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
         .ui = true};

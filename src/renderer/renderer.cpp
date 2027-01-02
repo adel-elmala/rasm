@@ -155,7 +155,8 @@ namespace rasm
             spdlog::error("Failed to initialize render context.");
             return;
         }
-        // getConfig gives the slots the set has, lowered to the device's limit.
+        // getConfig gives the backend that runs, and the slots the set has, lowered to the device's limit.
+        this->config.preferredBackend = ctx.getBackend();
         this->config.maxBindlessTextures = ctx.getBindlessTextureCapacity();
         // The point pool is one buffer: some devices (WebGPU's default is 128 MiB) allow less than a large scan asks for.
         const uint64_t largestPointPool = ctx.getMaxStorageBufferSize() / POINT_UNIT_BYTES;
@@ -195,7 +196,7 @@ namespace rasm
                 spdlog::warn("Failed to create the compute fence; compute passes run on the graphics queue.");
         }
 
-        auto shaderTarget = getShaderCompilerTarget(config.preferredBackend);
+        auto shaderTarget = getShaderCompilerTarget(ctx.getBackend());
         // Half the hardware threads, at most MAX_SHADER_THREADS, by default: each takes a Slang global session of about
         // 100 MB while a cold cache's compiles run, about 1 s at startup.
         // An application's own count is kept to the hardware threads.

@@ -507,7 +507,7 @@
 
 <h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
 
-<p>RASM's Metal backend is <code>src/rhi/metal/</code>, built with the CMake option <samp>RASM_METAL</samp> (macOS) and picked by <code>EngineConfig::preferredBackend</code> (<samp>--backend metal</samp>). Every example and every image test runs on it. Vulkan stays the default on macOS.</p>
+<p>RASM's Metal backend is <code>src/rhi/metal/</code>, built with the CMake option <samp>RASM_METAL</samp>, which is on by default on macOS. It is what <code>Backend::DEFAULT</code> gives on a Mac, because Vulkan there is a layer over Metal and far slower. A Mac without Metal 4 logs why and tries Vulkan. <code>EngineConfig::preferredBackend</code> (<samp>--backend metal</samp>) names it. Every example and every image test runs on it.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="RASM's Metal backend. MetalDevice owns the MTL device, one MTL4 command queue, one residency set every buffer and texture joins, and the MTL4 compiler. MetalCommandBuffer owns an allocator, a command buffer, a render and a compute argument table and the constant ring. MetalQueue commits the residency changes, waits for the drawables and fences, commits, signals the drawables and the fence. MetalSwapchain keeps the layer's drawables in slots.">

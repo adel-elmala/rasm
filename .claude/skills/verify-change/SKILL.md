@@ -28,7 +28,7 @@ python $V run           # AFTER: same checks + pixel diff against the baseline
 | Option | Use |
 |---|---|
 | `--preset x64-debug` | Build preset (also `x64-release`, `macOS`, `macOS-release`, and the sanitizer presets `x64-asan`, `macOS-asan`, `macOS-tsan`). Each preset has its own baseline. |
-| `--examples 00_hello_scene,02_gltf` | Only these (default: every `rasm_add_example` in `examples/CMakeLists.txt`). |
+| `--examples 00_hello_scene,02_gltf` | Only these (default: every `rasm_add_example` in `examples/CMakeLists.txt`, and the game, `rasm_fox_game`). |
 | `--frame 60` | Frame to screenshot. Keep it the same for baseline and run. |
 | `--tolerance 2` | Max per-channel difference (0-255) still counted as "same". |
 | `--no-build`, `--no-tests` | Skip steps you just ran. |
@@ -66,6 +66,7 @@ Look at the diff and the new screenshot with Read.
 
 ## Rules
 
+- **On a Mac the examples run on Metal** (`Backend::DEFAULT`), with Metal's own validation. Vulkan's messages need a second run with `--args "--backend vulkan"`, against a baseline of its own.
 - **Take the baseline first**, on the unchanged code. If you forgot and the work is uncommitted, ask the user before `git stash` to make one.
 - **DIFF is not automatically bad.** For a refactor it is a bug. For a visual change, look at the screenshot and the diff and judge it. Tell the user what changed and where (bbox), then run `baseline` again once they accept it.
 - **Any new error or warning means not done.** If a warning was already in the baseline, say so instead of hiding it.
