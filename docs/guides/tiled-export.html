@@ -358,7 +358,7 @@
 <p><a href="../api/engine.html#exportView"><code>Renderer::exportView</code></a> starts an export of a <a href="multiple-views.html">view</a>. It runs in the frames of <code>Renderer::render</code>, after the application's views: each frame draws one sample of one tile. The application keeps running and polls <a href="../api/engine.html#getExportProgress"><code>getExportProgress</code></a>.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 210" role="img" aria-label="The phases of an export over frames: settle, survey (one frame per tile), drain (two frames), tiles (samples frames per tile), flush. Below, what one tile frame draws: the scene passes into the render rect, the MSAA resolve and bloom if the view has them, then the Export pass, which tone maps, sums the sample and on the last one writes the tile out.">
+  <svg viewBox="0 0 760 210" role="img" aria-label="The phases of an export over frames: settle, survey (one frame per tile), drain (two frames), tiles (samples frames per tile), flush. Below, what one tile frame draws: the view's shadow maps for the whole image, the scene passes into the render rect, the MSAA resolve and bloom if the view has them, then the Export pass, which tone maps, sums the sample and on the last one writes the tile out.">
     <rect x="20" y="30" width="110" height="40" class="box cpu"/><text x="75" y="55" class="mid small">settle</text>
     <rect x="140" y="30" width="130" height="40" class="box gpu"/><text x="205" y="55" class="mid small">survey: 1 / tile</text>
     <rect x="280" y="30" width="80" height="40" class="box"/><text x="320" y="55" class="mid small">drain: 2</text>
@@ -367,17 +367,19 @@
     <text x="20" y="20" class="small t-faint">loads, streams quiet</text>
     <text x="142" y="20" class="small t-faint">only for labels, weighted</text>
     <text x="640" y="20" class="small t-faint">last bands written</text>
-    <rect x="20" y="110" width="170" height="40" class="box gpu"/><text x="105" y="135" class="mid small">scene passes, render rect</text>
-    <rect x="210" y="110" width="140" height="40" class="box gpu"/><text x="280" y="135" class="mid small">MSAA resolve, bloom</text>
-    <rect x="370" y="110" width="170" height="40" class="box shader"/><text x="455" y="135" class="mid small">Export pass: AgX, sum</text>
-    <rect x="560" y="110" width="180" height="40" class="box mem"/><text x="650" y="135" class="mid small">output buffer (last sample)</text>
-    <path d="M190,130 H208" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <path d="M350,130 H368" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <path d="M540,130 H558" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="20" y="110" width="130" height="40" class="box gpu"/><text x="85" y="128" class="mid small">shadow maps,</text><text x="85" y="142" class="mid small">whole image</text>
+    <rect x="170" y="110" width="130" height="40" class="box gpu"/><text x="235" y="128" class="mid small">scene passes,</text><text x="235" y="142" class="mid small">render rect</text>
+    <rect x="320" y="110" width="120" height="40" class="box gpu"/><text x="380" y="128" class="mid small">MSAA resolve,</text><text x="380" y="142" class="mid small">bloom</text>
+    <rect x="460" y="110" width="120" height="40" class="box shader"/><text x="520" y="128" class="mid small">Export pass:</text><text x="520" y="142" class="mid small">AgX, sum</text>
+    <rect x="600" y="110" width="140" height="40" class="box mem"/><text x="670" y="128" class="mid small">output buffer</text><text x="670" y="142" class="mid small">(last sample)</text>
+    <path d="M150,130 H168" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M300,130 H318" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M440,130 H458" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M580,130 H598" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <text x="20" y="180" class="small">one frame of the tiles phase; its scene view takes the tile's clip matrix and jitter</text>
     <text x="20" y="198" class="small">the output buffer is read two frames later, after the frame's fence, into the band</text>
   </svg>
-  <figcaption>An export is a hidden view in the view graph, with a copy of the camera made when it starts and a target of one render rect. Exports run one after another. The survey and the drain are skipped when the view has no labels and no weighted see-through draws. An export does not draw the view's shadows yet (<code>D58</code>), and it has no <a href="ambient-occlusion.html">ambient occlusion</a> and no <a href="environment-shadows.html">environment shadows</a>.</figcaption>
+  <figcaption>An export is a hidden view in the view graph, with a copy of the camera made when it starts and a target of one render rect. Exports run one after another. The survey and the drain are skipped when the view has no labels and no weighted see-through draws. It draws the view's shadows, but has no <a href="ambient-occlusion.html">ambient occlusion</a> and no <a href="environment-shadows.html">environment shadows</a>.</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>
@@ -400,6 +402,7 @@
   <tr><td>Guard band</td><td><code>EXPORT_GUARD</code> (64) without bloom, <code>EXPORT_BLOOM_GUARD</code> (384) with it: the bloom reaches 189 pixels down its 6 levels and 186 back up.</td></tr>
   <tr><td>Rays and pixel sizes</td><td>An export's view has its own variant of the shaded pipelines (<code>EXPORT_VIEW_DEFINE</code>). In it, <code>shaders/passes/sky.slang</code> and <code>grid.slang</code> add the projection's shift to their rays, and sizes in pixels are multiplied by <code>getPixelScale</code>. The shaded pipelines of other views do not have this code.</td></tr>
   <tr><td>For the whole image</td><td><code>placeViewLabels</code> gets the image's size. The survey tests each anchor in its own tile (<code>getExportLabelProbe</code>). The weighted depth range is the union over the survey (<code>gatherExportWeightedWords</code>).</td></tr>
+  <tr><td>Shadows</td><td>The view's shadows, in maps of the export's own. Every tile fits the cascades to the whole image's view, and picks the casters' LODs by the whole image's size. So two tiles draw the same maps, and a shadow does not break at their border.</td></tr>
   <tr><td>A still scene</td><td>The camera is copied at the start. With <a href="auto-exposure.html">auto exposure</a>, all tiles use the one exposure it has found when the settle phase ends. A <a href="tile-streaming.html"><code>TileStreamer</code></a> loads what the export needs, then keeps the drawn set of all its scenes until the last tile (<code>isExportFrozen</code>). The application must hold its own animation still.</td></tr>
   <tr><td>Samples</td><td><code>ExportDesc::samples</code> (16): <code>getExportJitter</code> gives a 4 × 4 grid, and the Export pass sums into 32-bit floats. TAA is off, and MSAA too unless <code>ExportDesc::msaa</code>.</td></tr>
   <tr><td>Pixel scale</td><td><code>ExportDesc::pixelScale</code>: lines, text, points, the grid's lines, label cells and LODs. Bloom keeps its reach in output pixels (<code>D55</code>).</td></tr>

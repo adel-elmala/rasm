@@ -299,6 +299,25 @@ namespace rasm
     ExportJob::ExportJob() = default;
     ExportJob::~ExportJob() = default;
 
+    // Before the file is opened: a shadow that cannot be drawn must not cost the file that was there.
+    bool Renderer::checkExportShadows(const View &view, CameraHandle camera)
+    {
+        for (uint32_t i = 0; i < view.shadowCount; ++i)
+        {
+            if (!checkShadow(view.shadows[i], camera))
+                return false;
+            for (uint32_t j = 0; j < i; ++j)
+            {
+                if (view.shadows[j].light == view.shadows[i].light)
+                {
+                    spdlog::error("An export's view has two shadows of one light.");
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     // The export starts with the next frame of Renderer::render, after the exports before it. Its camera is copied
     // there, so the application's camera may move; what the view's scene draws must hold still.
     ExportHandle Renderer::exportView(const View &view, const ExportDesc &desc)
@@ -313,6 +332,13 @@ namespace rasm
             spdlog::error("exportView: the size must not be 0, samples must be 1 to {}, and pixelScale above 0.", MAX_EXPORT_SAMPLES);
             return {};
         }
+        if (view.shadowCount > MAX_VIEW_SHADOWS)
+        {
+            spdlog::error("exportView: a view has at most {} shadows (MAX_VIEW_SHADOWS), not {}.", MAX_VIEW_SHADOWS, view.shadowCount);
+            return {};
+        }
+        if (!checkExportShadows(view, view.camera))
+            return {};
         if (!desc.toneMap && (desc.format == ExportFormat::PNG8 || desc.format == ExportFormat::PNG16))
         {
             spdlog::error("exportView: toneMap false writes the scene's linear HDR color, which only an EXR format (EXR_HALF, EXR_FLOAT) holds.");
@@ -430,6 +456,11 @@ namespace rasm
         const uint64_t pixels = static_cast<uint64_t>(layout.tileSize) * layout.tileSize;
         job.accum = ctx.createBuffer({.name = "Export Sum", .usage = BufferUsage::STORAGE, .size = pixels * EXPORT_PIXEL_BYTES});
         bool created = job.target.isValid() && job.accum.isValid();
+        for (uint32_t i = 0; i < job.view.shadowCount && created; ++i)
+        {
+            job.shadowMaps[i] = createRenderTarget(getShadowMapDesc(registry.lights[job.view.shadows[i].light.index].type, job.view.shadows[i]));
+            created = job.shadowMaps[i].isValid();
+        }
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT && created; ++i)
         {
             job.outputs[i] = ctx.createBuffer({.name = "Export Output " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = pixels * getOutputBytes(getExportOutput(desc)), .hostVisible = true, .hostReadable = true});
@@ -453,6 +484,12 @@ namespace rasm
             destroyCamera(job.camera);
         if (job.target.isValid())
             destroyRenderTarget(job.target);
+        for (RenderTargetHandle &map : job.shadowMaps)
+        {
+            if (map.isValid())
+                destroyRenderTarget(map);
+            map = {};
+        }
         if (job.accum.isValid())
             destroyBuffer(job.accum);
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
@@ -492,6 +529,25 @@ namespace rasm
             if (!isLive(job->view.camera))
             {
                 failExport(*job, "its camera was destroyed before it started.");
+                return;
+            }
+            if (!checkExportShadows(job->view, job->view.camera))
+            {
+                failExport(*job, "a shadow of its view can no longer be drawn.");
+                return;
+            }
+            uint32_t neededViews = 1;
+            for (uint32_t i = 0; i < job->view.shadowCount; ++i)
+                neededViews += getShadowViewCount(registry.lights[job->view.shadows[i].light.index].type, job->view.shadows[i]);
+            const auto freeViews = static_cast<uint32_t>(std::count_if(std::begin(gpuScene->views), std::end(gpuScene->views), [](const SceneView &view)
+                                                                       { return view.graphs == 0; }));
+            if (freeViews < neededViews)
+            {
+                // The export before it may still hold its views: this frame's graph lets go of them.
+                if (++job->startTries <= MAX_FRAMES_IN_FLIGHT)
+                    return;
+                spdlog::error("Export {} needs {} free scene views, one for its view and one for each map of its shadows, and {} of {} are free.", job->handle.index, neededViews, freeViews, MAX_SCENE_VIEWS);
+                failExport(*job, "too few scene views are free.");
                 return;
             }
             if (!startExport(*job))
@@ -581,8 +637,8 @@ namespace rasm
         view.textureLodBias = jittered && job->desc.samples > 1 ? TAA_TEXTURE_LOD_BIAS : 0.0f;
     }
 
-    // The running export's view: its scene passes into its render rect, the MSAA resolve and the bloom as the view has
-    // them, and the Export pass.
+    // The running export's view: its shadows (fitted to the whole image, prepareSceneView), its scene passes into its render
+    // rect, the MSAA resolve and the bloom as the view has them, and the Export pass.
     bool Renderer::addExportPasses(RenderGraph &graph, const RenderTargetHandle *sampled, uint32_t sampledCount)
     {
         ExportJob *job = getRunningJob(*exports);
@@ -590,7 +646,18 @@ namespace rasm
             return true;
         // A view that can't be added (all MAX_SCENE_VIEWS scene views in use, a failed allocation) fails the export, so
         // the ones after it run.
-        const bool added = addScenePasses(graph, job->view.scene, job->camera, job->target, nullptr, 0, sampled, sampledCount);
+        bool added = true;
+        SceneShadow shadows[MAX_VIEW_SHADOWS] = {};
+        for (uint32_t i = 0; added && i < job->view.shadowCount; ++i)
+        {
+            const ShadowDesc &desc = job->view.shadows[i];
+            // A light that is gone or of another type now has no use for the map.
+            added = isLive(desc.light) && ctx.getRenderTargetDesc(job->shadowMaps[i]) == getShadowMapDesc(registry.lights[desc.light.index].type, desc);
+            if (added)
+                shadows[i] = addShadowPasses(graph, job->view.scene, job->camera, desc, job->shadowMaps[i]);
+            added = added && shadows[i].map.isValid();
+        }
+        added = added && addScenePasses(graph, job->view.scene, job->camera, job->target, shadows, job->view.shadowCount, sampled, sampledCount);
         RenderTargetHandle resolved = job->target;
         if (added && ctx.getRenderTarget(job->target).samples > 1)
             resolved = addMsaaResolvePass(graph, job->target, job->camera);

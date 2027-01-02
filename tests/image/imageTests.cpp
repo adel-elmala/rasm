@@ -2685,6 +2685,8 @@ namespace
         {.name = "export_points_single", .build = buildPoints, .sameAs = "export_points", .exportTile = 4096},
         {.name = "export_grid",   .build = buildGrid,          .exportTile = 128},
         {.name = "export_grid_single", .build = buildGrid,     .sameAs = "export_grid", .exportTile = 4096},
+        {.name = "export_shadows", .build = buildSoftShadows,  .viewShadows = true, .exportTile = 128},
+        {.name = "export_shadows_single", .build = buildSoftShadows, .viewShadows = true, .sameAs = "export_shadows", .exportTile = 4096},
         {.name = "export_far_labels", .build = buildLabels,    .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "export_labels", .exportTile = 128},
     };
     // clang-format on
@@ -3161,8 +3163,15 @@ namespace
             {.scene = content->scene, .camera = content->map, .output = {.rect = {.x = 0.75f, .y = 0.0f, .width = 0.25f, .height = 0.44f}}, .bloom = rasm::ViewToggle::OFF},
             {.scene = content->scene, .camera = content->security, .output = {.window = content->window}, .shadows = {sunShadow}, .shadowCount = shadowCount},
         };
-        // An export test draws the camera's view alone through Engine::render, with no anti-aliasing of its own.
-        const rasm::View exported{.scene = content->scene, .camera = camera, .bloom = rasm::ViewToggle::OFF, .antiAliasing = rasm::AntiAliasing::NONE};
+        // An export test draws the camera's view alone through Engine::render, with no anti-aliasing of its own. With
+        // viewShadows it has the shadows of the sun and of the local lights.
+        rasm::View exported{.scene = content->scene, .camera = camera, .bloom = rasm::ViewToggle::OFF, .antiAliasing = rasm::AntiAliasing::NONE};
+        if (test.viewShadows)
+        {
+            exported.shadows[exported.shadowCount++] = {.light = content->sun, .cascadeCount = 4, .size = 1024, .distance = content->sunDistance, .lightSize = content->sunSize};
+            for (uint32_t i = 0; i < content->localCount; ++i)
+                exported.shadows[exported.shadowCount++] = {.light = content->local[i], .size = 1024, .distance = 30.0f, .lightSize = content->localSizes[i]};
+        }
         rasm::RenderGraph graph = engine.createRenderGraph();
         rasm::RenderTargetHandle sceneTarget;
         // A picking test picks a 5 x 5 rect under the centre every frame, so the steady frames count its allocations too.

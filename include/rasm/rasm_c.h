@@ -2032,8 +2032,8 @@ RASM_C_API rasm_result      RASM_CALL rasm_build_glyph_shape(rasm_glyph_shape sh
 RASM_C_API rasm_quat        RASM_CALL rasm_get_glyph_orientation(rasm_vec3 direction);
 RASM_C_API rasm_result      RASM_CALL rasm_vector_add_data_lines(rasm_vector_geometry* geometry, rasm_dvec3 origin, const rasm_dvec3* points, const uint32_t* line_sizes, uint32_t line_count, const rasm_line_shape* shape, const rasm_vector_placement* placement, const uint32_t* feature_ids, const uint32_t* colors, const float* scalars);
 
-/* Offscreen export at any size. rasm_export_view starts a still of the view (its scene, camera, bloom and
- * anti-aliasing) at desc->width x desc->height: it is drawn in tiles, one jittered sample a frame, in the frames of
+/* Offscreen export at any size. rasm_export_view starts a still of the view (its scene, camera, shadows,
+ * bloom and anti-aliasing) at desc->width x desc->height: it is drawn in tiles, one jittered sample a frame, in the frames of
  * rasm_render_views after the application's views, and written to desc->path as it goes, so neither the device's
  * largest image nor memory bounds it. The camera is copied when it starts; the scene must hold still. Poll
  * rasm_get_export_progress; it never waits. rasm_take_export gives a DONE export's image (one kept in memory; image may
