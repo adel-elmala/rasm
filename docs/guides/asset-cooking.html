@@ -832,8 +832,8 @@
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>One pack per backend</td><td><samp>--target spirv</samp> (Vulkan, the default), <samp>dxil</samp> (D3D12), <samp>wgsl</samp> (<a href="webgpu.html#web-page">WebGPU, web pages</a>) or <samp>msl</samp> (<a href="metal.html#in-rasm">Metal</a>). A renderer refuses a pack of another target. <code>{target}</code> in the pack's path becomes the backend's name, so one setting serves all.</td></tr>
-  <tr><td>Which shaders</td><td><code>listPackShaders</code>: the list of the <a href="shader-warmup.html#in-rasm">warm-up</a> for every set of device features. That is 956 shaders and 39 MB for SPIR-V. The WGSL pack has 564 shaders: 150 MB of text.</td></tr>
-  <tr><td>Effects you never use</td><td><samp>--without fog</samp> and <samp>--without occlusion</samp> leave their shaders out. With both, the WGSL pack is 80 MB, and 5.8 MB to download. RASM's web pages use this one.</td></tr>
+  <tr><td>Which shaders</td><td><code>listPackShaders</code>: the list of the <a href="shader-warmup.html#in-rasm">warm-up</a> for every set of device features. That is 1121 shaders and 46 MB for SPIR-V. The WGSL pack has 648 shaders: 178 MB of text.</td></tr>
+  <tr><td>Effects you never use</td><td><samp>--without fog</samp>, <samp>--without occlusion</samp> and <samp>--without soft-shadows</samp> leave their shaders out. With all three, the WGSL pack is 80 MB, and 5.8 MB to download. RASM's web pages use this one.</td></tr>
   <tr><td>The application's shaders</td><td><samp>--list</samp> names a file with one line per shader. <samp>--record</samp> takes what a run with <code>RendererConfig::shaderRecord</code> wrote.</td></tr>
   <tr><td>No compiler in the game</td><td>The CMake option <samp>RASM_SLANG=OFF</samp> builds RASM without Slang. Then a pack is a must. A web page is always built like this.</td></tr>
   <tr><td>No shader text in the game</td><td><code>RendererConfig::shaderPackOnly</code> finds shaders by the <a href="#no-text">second key</a>. At start it checks the engine version and the struct layouts of the pack.</td></tr>

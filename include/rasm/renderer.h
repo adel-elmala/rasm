@@ -604,6 +604,7 @@ namespace rasm
         uint32_t                                                    warmedClipVariants                      = 0;
         uint32_t                                                    warmedOcclusionVariants                 = 0;
         uint32_t                                                    warmedFogVariants                       = 0;
+        uint32_t                                                    warmedSoftShadowVariants                = 0;
         bool                                                        clipPlanesUsed                          = false;    // a camera has had clip planes
         bool                                                        fogUsed                                 = false;    // a scene has had fog
 
@@ -618,6 +619,7 @@ namespace rasm
         void                        warmDebugPipelines(bool motion);
         void                        warmClipPipelines();
         void                        warmFogPipelines();
+        void                        warmSoftShadowPipelines(bool motion, bool multisampled, bool exported);
         const Light*                findSun(const Scene& scene) const;
         void                        warmOcclusionPipelines(bool motion, bool multisampled);
         bool                        hasMeshShaderPipelines() const;

@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    6
+#define RASM_C_API_VERSION_MINOR    7
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -1509,6 +1509,7 @@ typedef struct rasm_shadow_desc
     uint32_t                        map_size;                                  /* pixels; 2048 by default */
     float                           distance;                                  /* from the camera (directional) or the light; 50 by default */
     float                           split_lambda;                              /* directional lights; 0.7 by default */
+    float                           light_size;                                /* above 0: softer away from what casts it, as under a light this large: a directional light's angle in radians (the sun: 0.0093), the others' diameter; 0 by default: the same narrow edge everywhere (2.7) */
 } rasm_shadow_desc;
 
 /* Where the tone-map pass draws (ViewOutput in C++). */

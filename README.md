@@ -56,7 +56,7 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 
 **Rendering**
 - Physically based materials (glTF metallic-roughness with alpha modes, texture transforms and vertex colors) and image-based lighting from HDR environments or a sky computed for any hour, with ambient and specular occlusion, and fog by distance and height.
-- Cascaded shadow maps for directional lights, and shadows for spot and point lights.
+- Cascaded shadow maps for directional lights, and shadows for spot and point lights. Soft edges that grow with the distance to the caster, per light.
 - Clustered forward lighting: 16K lights by default, and more if you raise the limit.
 - HDR rendering with AgX tone mapping, exposure (set, or found from the image), bloom, MSAA and TAA.
 - Order-independent transparency (weighted blended), GPU particles and projected decals.

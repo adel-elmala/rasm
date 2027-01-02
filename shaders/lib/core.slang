@@ -504,7 +504,8 @@ struct SceneData
     uint32_t                   fogFromSky;
     float3                     fogSunDirection;                   // render space: to the sun, the scene's brightest directional light
     float3                     fogSunLight;                       // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
-    uint32_t                   fogPadding[3];
+    float                      shadowLightSizes[MAX_VIEW_SHADOWS]; // per shadowed light: 0, or its width one unit away (directional), or its diameter (shadow.slang)
+    uint32_t                   padding[3];
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL
@@ -517,6 +518,7 @@ static const uint SCENE_RUN_CHUNK_FIRST_OFFSET     = 1928;
 static const uint SCENE_RUN_MESHLET_FIRST_OFFSET   = 1968;
 static const uint SCENE_RUN_MESHLET_BUDGET_OFFSET  = 2008;
 static const uint SCENE_CLIP_PLANES_OFFSET         = 2520;
+static const uint SCENE_SHADOW_LIGHT_SIZES_OFFSET  = 2780;
 
 // Output pixels per pixel of a size given in pixels. Only an export's pipelines (RASM_EXPORT_VIEW) and the compute passes
 // every view shares (RASM_PIXEL_SCALE) read it; every other view's is 1, which the compiler folds away, so their shaders

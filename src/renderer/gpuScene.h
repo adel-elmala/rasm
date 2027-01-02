@@ -251,6 +251,7 @@ namespace rasm
         OcclusionTargets                occlusionTargets                                                    = {};   // of the graph that runs
         bool                            occluded                                                            = false;    // drawn with the RASM_OCCLUSION variants: its graph has the occlusion passes, and nothing turns them off this frame
         bool                            fogged                                                              = false;    // its scene has fog: rasm.slang's, the sky's and the particles' pipelines are the RASM_FOG variants
+        bool                            softShadows                                                         = false;    // one of its shadows has a lightSize: drawn with the RASM_SOFT_SHADOWS variants
         bool                            ambientOcclusion                                                    = false;    // this frame finds its occlusion and shades with it
         uint32_t                        preparedSync                                                        = UINT32_MAX;   // GpuScene::syncCount of the frame prepareSceneView last ran in
     };
@@ -267,8 +268,9 @@ namespace rasm
         OCCLUDED,
         FOGGED,
         FOGGED_OCCLUDED,
+        SOFT_SHADOWS,                   // with fog and ambient occlusion too, each where the view has it
     };
-    constexpr uint32_t                  SURFACE_VARIANTS                                                    = static_cast<uint32_t>(SurfaceVariant::FOGGED_OCCLUDED) + 1;
+    constexpr uint32_t                  SURFACE_VARIANTS                                                    = static_cast<uint32_t>(SurfaceVariant::SOFT_SHADOWS) + 1;
 
     struct DebugPipelines
     {

@@ -208,7 +208,7 @@ class ViewRect(Structure):
 
 class ShadowDesc(Structure):
     _fields_ = [("size", c_uint32), ("light", Handle), ("cascade_count", c_uint32), ("map_size", c_uint32),
-                ("distance", c_float), ("split_lambda", c_float)]
+                ("distance", c_float), ("split_lambda", c_float), ("light_size", c_float)]
 
 
 class View(Structure):

@@ -55,7 +55,7 @@ namespace
         "                           Slang (a build with RASM_D3D12); wgsl: WebGPU's; msl: Metal's\n"
         "  --check                  with wgsl or msl: no pack, --out gets a report of every shader through Slang and the\n"
         "                           backend's compiler (a build with RASM_WEBGPU or RASM_METAL)\n"
-        "  --without <effect>       occlusion or fog: no shaders for it. For a game with shaderPackOnly that never turns it\n"
+        "  --without <effect>       occlusion, fog or soft-shadows: no shaders for it. For a game with shaderPackOnly that never turns it\n"
         "                           on: a view that does is not drawn\n"
         "  --shard <i>/<n>          only every n-th shader, from the i-th (0 to n - 1), so n processes share a cook\n"
         "  --from <file.rpak>       a pack whose shaders are kept like the --out pack's (dxil_check.py merges its shards)\n"
@@ -135,9 +135,11 @@ namespace
                     options.effects.occlusion = false;
                 else if (std::strcmp(effect, "fog") == 0)
                     options.effects.fog = false;
+                else if (std::strcmp(effect, "soft-shadows") == 0)
+                    options.effects.softShadows = false;
                 else
                 {
-                    spdlog::error("rasm-cook shaders: --without {}: expected occlusion or fog.", effect);
+                    spdlog::error("rasm-cook shaders: --without {}: expected occlusion, fog or soft-shadows.", effect);
                     return 2;
                 }
             }

@@ -275,6 +275,8 @@ namespace rasm
                     listOcclusionShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, caps, requests);
                 if (effects.fog)
                     listFogShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, false, caps, requests);
+                if (effects.softShadows)
+                    listSoftShadowShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
                 if (kind < 4 && effects.fog && effects.occlusion)
                     listFogShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, false, true, caps, requests);
             }
@@ -362,6 +364,12 @@ namespace rasm
         addParticleShaders(requests, readShaderFile(config, "passes/particles.slang"), defines, caps);
     }
 
+    // What a view with a soft shadow draws with in place of any of the surfaces above but a clipped view's.
+    void listSoftShadowShaders(const RendererConfig &config, bool motion, bool multisampled, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    {
+        addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), getTargetDefine(motion, exported) + SOFT_SHADOWS_DEFINE, multisampled, caps);
+    }
+
     // Queued once per kind of scene target, at startup for the configured anti-aliasing and when a view of another kind is
     // made, then first, since that view draws in this frame.
     void Renderer::warmScenePipelines(bool motion, bool multisampled, bool exported, bool first)
@@ -423,6 +431,21 @@ namespace rasm
         warmedFogVariants |= kinds;
         if (!requests.empty())
             shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
+    }
+
+    // The same for the views with a soft shadow, queued with the first one of a kind.
+    void Renderer::warmSoftShadowPipelines(bool motion, bool multisampled, bool exported)
+    {
+        ZoneScoped;
+
+        const uint32_t variant = 1u << ((exported ? 4u : 0u) + (motion ? 2u : 0u) + (multisampled ? 1u : 0u));
+        if ((warmedSoftShadowVariants & variant) != 0)
+            return;
+        warmedSoftShadowVariants |= variant;
+
+        std::vector<ShaderCompiler::Request> requests;
+        listSoftShadowShaders(config, motion, multisampled, exported, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 
     // Queued once per kind of scene target, at startup with RendererConfig::ambientOcclusion, else first when the first

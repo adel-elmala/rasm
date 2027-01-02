@@ -155,6 +155,7 @@
     uint32_t    size         = 2048;
     float       distance     = 50.0f;
     float       splitLambda  = 0.7f;
+    float       lightSize    = 0.0f;
 
     bool        operator==(const ShadowDesc&amp;) const = default;
 };</pre>
@@ -166,6 +167,7 @@
       <dt>size</dt><dd>Width and height of each cascade, spot map or cube face in texels. 2048 × 2048 texels of 32-bit depth are 16 MiB; a 1024 cube is 24 MiB. The cascades share one texture, two in a row, so with more than one a cascade is at most half as wide as the GPU's largest texture.</dd>
       <dt>distance</dt><dd>How far the shadow reaches, in world units. Directional light: from the camera, beyond its near plane; farther points are lit, faded in over the last tenth. Spot and point light: from the light, finite and above 0; it is the map's far plane, and its near plane is <samp>distance / 200</samp>.</dd>
       <dt>splitLambda</dt><dd>Directional lights only. Where the slices end: 0 splits the distance evenly, 1 logarithmically (each slice the same factor longer than the one before), in between a mix. Higher values give the near cascades more detail.</dd>
+      <dt>lightSize</dt><dd>How large the light is. 0: every edge has the same narrow width. Above 0 the shadow has <a href="../guides/soft-shadows.html">soft edges</a> that grow with the distance to what casts it: sharp where a pole stands, soft where its shadow ends. For a directional light it is an angle in radians, under half pi: the real sun is <samp>glm::radians(0.53f)</samp>. For a spot or point light it is its diameter in world units. An edge gets at most 8 % of the map's width, or of a cascade's. It costs several times a plain shadow's reads. A view with clip planes or a debug view draws the narrow edge.</dd>
     </dl>
   </div>
 </div>
@@ -178,6 +180,7 @@
     uint32_t           cascadeCount = 0;
     float              distance     = 0.0f;
     float              splitLambda  = 0.0f;
+    float              lightSize    = 0.0f;
 
     bool operator==(const SceneShadow&amp;) const = default;
 };</pre>
@@ -188,6 +191,7 @@
       <dt>map</dt><dd>The depth-only target (<code>D32_SFLOAT</code>, no color), invalid when <code>addShadowPasses</code> failed. It holds a directional light's cascades as tiles of <code>ShadowDesc::size</code>, nearest first: two in a row, and a second row from three cascades on. For a spot light it is its one map, for a point light its cube (<a href="render-graph.html#RenderTargetDesc"><code>RenderTargetDesc::cube</code></a>). A pass of yours can read it with <code>readDepth</code>, as the inset of <code>examples/06_shadows</code> does. A cascade is complete only for its own slice of the camera's view: a caster whose shadow falls beside the slice is left out.</dd>
       <dt>cascadeCount</dt><dd>The cascades in the map; 1 for a spot or a point light.</dd>
       <dt>distance, splitLambda</dt><dd>From the <code>ShadowDesc</code>; every view of the shadow builds the maps' matrices with them each frame.</dd>
+      <dt>lightSize</dt><dd>The light's width as the shaders need it: a directional light's angle is now 2 · tan(angle / 2).</dd>
     </dl>
   </div>
 </div>

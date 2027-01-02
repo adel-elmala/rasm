@@ -321,6 +321,10 @@ float4 toTarget(float4 color, float coverage)
 #if defined(RASM_FOG)
 float4 addFog(float4 color, float3 position)
 {
+#if defined(RASM_SOFT_SHADOWS)
+    if ((*pc.scene).fogDensity == 0.0)
+        return color;
+#endif
 #if defined(RASM_ADDITIVE)
     return float4(applyFog(pc.scene, color.rgb, position, 0.0), color.a);
 #elif defined(RASM_ALPHA_BLEND)

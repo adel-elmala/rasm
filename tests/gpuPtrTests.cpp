@@ -64,6 +64,7 @@ TEST_CASE("core.slang's field offsets, which DXIL stores and atomics use, are th
         {"SCENE_CLIP_PLANES_OFFSET", offsetof(SceneData, clipPlanes)},
         {"SCENE_RUN_FIRST_OFFSET", offsetof(SceneData, runFirst)},
         {"SCENE_SHADOWED_LIGHTS_OFFSET", offsetof(SceneData, shadowedLights)},
+        {"SCENE_SHADOW_LIGHT_SIZES_OFFSET", offsetof(SceneData, shadowLightSizes)},
         {"SCENE_RUN_CHUNK_FIRST_OFFSET", offsetof(SceneData, runChunkFirst)},
         {"SCENE_RUN_MESHLET_FIRST_OFFSET", offsetof(SceneData, runMeshletFirst)},
         {"SCENE_RUN_MESHLET_BUDGET_OFFSET", offsetof(SceneData, runMeshletBudget)},

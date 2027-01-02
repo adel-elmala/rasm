@@ -134,15 +134,15 @@ namespace rasm::c
     rasm_shadow_desc getShadowDescDefaults()
     {
         const ShadowDesc shadow = {};
-        return {.size = sizeof(rasm_shadow_desc), .cascade_count = shadow.cascadeCount, .map_size = shadow.size, .distance = shadow.distance, .split_lambda = shadow.splitLambda};
+        return {.size = sizeof(rasm_shadow_desc), .cascade_count = shadow.cascadeCount, .map_size = shadow.size, .distance = shadow.distance, .split_lambda = shadow.splitLambda, .light_size = shadow.lightSize};
     }
 
     bool readShadowDesc(const rasm_shadow_desc *desc, ShadowDesc &shadow, const char *function, const char *name)
     {
         rasm_shadow_desc values = getShadowDescDefaults();
-        if (!readSized(desc, sizeof(rasm_shadow_desc), &values, sizeof(values), function, name) || !checkHandle(values.light.id, function, (std::string(name) + "->light").c_str()))
+        if (!readSized(desc, SHADOW_DESC_MIN_SIZE, &values, sizeof(values), function, name) || !checkHandle(values.light.id, function, (std::string(name) + "->light").c_str()))
             return false;
-        shadow = {.light = toCpp(values.light), .cascadeCount = values.cascade_count, .size = values.map_size, .distance = values.distance, .splitLambda = values.split_lambda};
+        shadow = {.light = toCpp(values.light), .cascadeCount = values.cascade_count, .size = values.map_size, .distance = values.distance, .splitLambda = values.split_lambda, .lightSize = values.light_size};
         return true;
     }
 }

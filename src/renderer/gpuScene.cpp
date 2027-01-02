@@ -78,6 +78,7 @@ namespace rasm
         constexpr uint32_t MESHLET_RUN_SHIFT = 4;                    // the meshlet dispatches' argument: the phase, and the run above it (cull.slang)
         constexpr uint32_t MESHLET_ARGS_SIZE = 4 * sizeof(uint32_t); // a run's dispatch group counts and its chunk count
         constexpr float SHADOW_LOOKUP_TEXELS = 8.0f;                 // how far from its surface a shadow lookup reads, at most: the offset (4) and the filter (3) of shadow.slang
+        constexpr float SOFT_SHADOW_SHARE = 0.04f;                   // and a soft shadow's wider filter, of the map's width: MAX_FILTER_SHARE of shadow.slang
         constexpr uint32_t MESHLET_CHUNK_GROUP = 64;                 // chunks per sum of cull.slang's chunkSumsPtr; each run's chunks start at a multiple
 
         DrawSlotOffsets getDrawSlotOffsets(uint32_t capacity, uint32_t drawStride)
@@ -274,6 +275,11 @@ namespace rasm
         bool sameShadowMaps(const SceneShadow &a, const SceneShadow &b)
         {
             return a.light == b.light && a.cascadeCount == b.cascadeCount && a.map == b.map;
+        }
+
+        bool isSoftShadow(const SceneShadow &shadow)
+        {
+            return shadow.lightSize > 0.0f;
         }
 
         bool holdsShadow(const SceneView &view, const SceneShadow &shadow)
@@ -600,6 +606,8 @@ namespace rasm
         SurfaceVariant variant = view.occluded ? SurfaceVariant::OCCLUDED : SurfaceVariant::PLAIN;
         if (view.clipped)
             variant = SurfaceVariant::CLIPPED;
+        else if (view.softShadows)
+            variant = SurfaceVariant::SOFT_SHADOWS;
         else if (view.fogged)
             variant = view.occluded ? SurfaceVariant::FOGGED_OCCLUDED : SurfaceVariant::FOGGED;
         ShadedPipelines *shaded = gpuScene.shaded[static_cast<uint32_t>(variant)];
@@ -628,6 +636,8 @@ namespace rasm
     // with ambient occlusion reads it.
     std::string getSurfaceDefines(RenderContext &ctx, const SceneView &view)
     {
+        if (view.softShadows)
+            return std::string(getMotionDefine(ctx, view)) + SOFT_SHADOWS_DEFINE;
         return getFoggedDefines(ctx, view) + (view.clipped ? CLIP_DEFINE : (view.occluded ? OCCLUSION_DEFINE : ""));
     }
 
@@ -1510,7 +1520,13 @@ namespace rasm
             return {};
         }
 
-        SceneShadow shadow = {.light = desc.light, .map = map, .cascadeCount = directional ? desc.cascadeCount : 1, .distance = desc.distance, .splitLambda = directional ? desc.splitLambda : 0.0f};
+        if (!(desc.lightSize >= 0.0f) || (directional ? desc.lightSize >= glm::half_pi<float>() : std::isinf(desc.lightSize)))
+        {
+            spdlog::error("addShadowPasses needs a lightSize of 0 or more: under half pi radians for a directional light, finite for the others.");
+            return {};
+        }
+
+        SceneShadow shadow = {.light = desc.light, .map = map, .cascadeCount = directional ? desc.cascadeCount : 1, .distance = desc.distance, .splitLambda = directional ? desc.splitLambda : 0.0f, .lightSize = directional ? 2.0f * std::tan(0.5f * desc.lightSize) : desc.lightSize};
 
         // Each cascade, and each face of a cube, is a view, so check for room before adding any, and leave no map without a
         // reader. A view another graph holds already (the same maps) needs none.
@@ -1592,6 +1608,11 @@ namespace rasm
         {
             const RenderTarget &target = ctx.getRenderTarget(renderTarget);
             warmOcclusionPipelines(target.colorCount == 2, target.samples > 1);
+        }
+        if (!depthOnly && std::any_of(shadows, shadows + shadowCount, isSoftShadow))
+        {
+            const RenderTarget &target = ctx.getRenderTarget(renderTarget);
+            warmSoftShadowPipelines(target.colorCount == 2, target.samples > 1, exports && isExportView(*exports, scene, camera, renderTarget));
         }
         // Every view of the graph draws the animated sub-meshes with the matrices of one Animate pass.
         addAnimationPass(graph);
@@ -2124,12 +2145,13 @@ namespace rasm
         const ExportViewFrame *exportFrame = exports ? getExportViewFrame(*exports, view.scene, view.camera, view.renderTarget) : nullptr;
         view.exported = exportFrame != nullptr;
         view.clipped = !view.depthOnly && registry.cameras[view.camera.index].clipPlanes.count > 0;
-        // A debug view shows no light, and a cut of the clip planes would not open the depth, so what they cut away would
-        // still hide light.
-        view.occluded = view.occlusionTargets.depth.isValid() && !view.clipped && debugView == DebugView::NONE;
+        // A debug view shows no light (an export is drawn without it), and a cut of the clip planes would not open the
+        // depth, so what they cut away would still hide light.
+        const bool lit = !view.depthOnly && !view.clipped && (debugView == DebugView::NONE || view.exported);
+        view.occluded = lit && view.occlusionTargets.depth.isValid();
         // An orthographic camera is at no distance from what it shows, and a cut is a drawing.
-        view.fogged = registry.scenes[view.scene.index].fog.enabled && !view.depthOnly && !view.clipped && debugView == DebugView::NONE &&
-                      registry.cameras[view.camera.index].projection.type != CameraProjection::Type::ORTHOGRAPHIC;
+        view.fogged = lit && registry.scenes[view.scene.index].fog.enabled && registry.cameras[view.camera.index].projection.type != CameraProjection::Type::ORTHOGRAPHIC;
+        view.softShadows = lit && std::any_of(view.shadows, view.shadows + view.shadowCount, isSoftShadow);
         if (exportFrame != nullptr && exportFrame->idle)
             return;
         if (drawList.draws.empty() || (drawList.staleSlots & (1u << frame)) != 0)
@@ -2626,7 +2648,11 @@ namespace rasm
             {
                 const bool orthographic = cameraProjection[3][3] != 0.0f;
                 const float texel = 2.0f / (sceneData.projection[0][0] * static_cast<float>(width));
-                sceneData.clipPlaneCount = getCasterPlanes(cameraProjection, cameraView, light.direction, i < 2 || orthographic ? getNearZ(cameraRef) : splits[0][i - 2], splits[0][i], SHADOW_LOOKUP_TEXELS * texel, sceneData.clipPlanes);
+                float margin = SHADOW_LOOKUP_TEXELS * texel;
+                // A soft shadow's filter is as wide as a caster at the map's near end needs, up to its largest size.
+                if (isSoftShadow(view.shadows[0]))
+                    margin += std::min(SOFT_SHADOW_SHARE * static_cast<float>(width) * texel, 0.5f * view.shadows[0].lightSize / std::abs(sceneData.projection[2][2]));
+                sceneData.clipPlaneCount = getCasterPlanes(cameraProjection, cameraView, light.direction, i < 2 || orthographic ? getNearZ(cameraRef) : splits[0][i - 2], splits[0][i], margin, sceneData.clipPlanes);
             }
         }
         view.mirrored = glm::determinant(glm::mat3(sceneData.view)) < 0.0f;
@@ -2733,6 +2759,7 @@ namespace rasm
                 continue;
             const SceneShadow &shadow = view.shadows[s];
             const bool cube = registry.lights[shadow.light.index].type == LightType::POINT;
+            sceneData.shadowLightSizes[sceneData.shadowedLightCount] = shadow.lightSize;
             sceneData.shadowedLights[sceneData.shadowedLightCount++] = {.light = static_cast<uint32_t>(shadow.light.index), .firstMap = mapCount, .mapCount = shadow.cascadeCount};
             for (uint32_t i = 0; i < shadow.cascadeCount; ++i)
             {

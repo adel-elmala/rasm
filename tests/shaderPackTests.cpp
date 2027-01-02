@@ -244,7 +244,10 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
             for (uint32_t kind = 0; kind < 4; ++kind)
                 rasm::listOcclusionShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, shaderCaps, requests);
             for (uint32_t kind = 0; kind < 8; ++kind)
+            {
                 rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, false, shaderCaps, requests);
+                rasm::listSoftShadowShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
+            }
             for (uint32_t kind = 0; kind < 4; ++kind)
                 rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, false, true, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
@@ -257,10 +260,11 @@ TEST_CASE("a pack can leave an effect's shaders out, and keeps every other")
     std::vector<rasm::ShaderCompiler::Request> all;
     std::vector<rasm::ShaderCompiler::Request> without;
     rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::WGSL, {}, all);
-    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::WGSL, {.occlusion = false, .fog = false}, without);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::WGSL, {.occlusion = false, .fog = false, .softShadows = false}, without);
     const auto usesEffect = [](const rasm::ShaderCompiler::Request &request)
     {
         return request.source.find(rasm::OCCLUSION_DEFINE) != std::string::npos || request.source.find(rasm::FOG_DEFINE) != std::string::npos ||
+               request.source.find(rasm::SOFT_SHADOWS_DEFINE) != std::string::npos ||
                request.outputPath.find("ambientOcclusion") == 0;
     };
     CHECK(std::none_of(without.begin(), without.end(), usesEffect));
@@ -309,7 +313,10 @@ TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, an
             for (uint32_t kind = 0; kind < 4; ++kind)
                 rasm::listOcclusionShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, shaderCaps, requests);
             for (uint32_t kind = 0; kind < 8; ++kind)
+            {
                 rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, false, shaderCaps, requests);
+                rasm::listSoftShadowShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
+            }
             for (uint32_t kind = 0; kind < 4; ++kind)
                 rasm::listFogShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, false, true, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)

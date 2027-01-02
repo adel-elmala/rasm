@@ -355,7 +355,7 @@ rasm_result RASM_CALL rasm_shadow_desc_init(rasm_shadow_desc *desc, uint32_t siz
 try
 {
     const rasm_shadow_desc defaults = c::getShadowDescDefaults();
-    return c::initSized(desc, size, sizeof(rasm_shadow_desc), &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, c::SHADOW_DESC_MIN_SIZE, &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 

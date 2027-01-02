@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soft Shadows · RASM</title>
+<meta name="description" content="Why a shadow is sharp where it starts and soft where it ends: a light with a size, the soft edge it makes and its length from three numbers, and how percentage-closer soft shadows find it in a plain shadow map. Two labs and a worked example. Then how RASM does it.">
+<meta name="rasm-sources" content="include/rasm/scene.h shaders/lib/shadow.slang shaders/lib/pbr.slang src/renderer/gpuScene.cpp src/renderer/pipelineWarmup.h src/renderer/pipelineWarmup.cpp examples/06_shadows/main.cpp examples/07_lights/main.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/soft-shadows.js"></script>
+</head>
+<body data-root="../" data-page="guides/soft-shadows.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Soft shadows</h1>
+<p class="lead">Look at the shadow of a street sign. At the foot of its pole the edge is sharp. At the sign's own shadow, some meters away, the edge is soft. This is not a flaw: every real light has a <b>size</b>. A plain shadow map has a light without one, and gives every edge the same width. One more look into the same map finds the right width.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How soft is the edge of a shadow at this place, and how does a shader find out?</p>
+  <p><b>Read first</b> <a href="shadow-mapping.html">Shadow mapping</a>: the depth from the light, and how an average of several tests makes an edge soft. <a href="local-light-shadows.html">Spot and point light shadows</a>: maps with a perspective.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>A light with a size is hidden <b>part by part</b>. The soft edge is the place from where you see some of it.</li>
+    <li>The edge is as wide as the light, times <b>how far the caster is from the ground</b>, divided by how far it is from the light.</li>
+    <li>The shader looks into the shadow map twice: first to find <b>how far the caster is</b>, then to make the average <b>as wide as it must be</b>.</li>
+    <li>48 reads of a pattern that each pixel turns its own way look like hundreds.</li>
+    <li>It costs several times a plain shadow. So you ask for it per light.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>One width does not fit</h2>
+
+<p>A plain shadow map's edge is some texels wide, and it is the same everywhere. You can only choose which half of the picture is wrong:</p>
+
+<div class="vgrid">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A pole stands on the ground and its shadow goes to the right. The shadow's edges are sharp over its whole length.">
+      <rect x="10" y="10" width="220" height="110" class="lit"/><polygon points="50,98 200,44 212,56 62,106" class="shade"/>
+      <rect x="44" y="20" width="12" height="84" class="solid"/>
+      <text x="220" y="112" class="end small">sharp everywhere</text>
+    </svg>
+    <h4>A narrow edge</h4>
+    <p>Right at the foot. At the far end it looks like a cut in paper.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same pole. The shadow is soft over its whole length, also at the foot, where it no longer touches the pole.">
+      <rect x="10" y="10" width="220" height="110" class="lit"/><polygon points="46,92 196,34 218,66 68,114" class="shade o-25"/><polygon points="50,97 198,40 214,60 64,109" class="shade o-25"/><polygon points="56,100 200,47 208,54 62,104" class="shade o-50"/>
+      <rect x="44" y="20" width="12" height="84" class="solid"/>
+      <text x="220" y="116" class="end small">soft everywhere</text>
+    </svg>
+    <h4>A wide edge</h4>
+    <p>Right at the far end. At the foot the pole seems to float.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same pole. The shadow is sharp at the foot and grows softer toward its far end.">
+      <rect x="10" y="10" width="220" height="110" class="lit"/><polygon points="50,98 196,34 218,66 62,106" class="shade o-25"/><polygon points="50,98 198,40 214,60 62,106" class="shade o-25"/><polygon points="50,98 200,47 208,54 62,106" class="shade o-50"/>
+      <rect x="44" y="20" width="12" height="84" class="solid"/>
+      <text x="220" y="112" class="end small">sharp, then soft</text>
+    </svg>
+    <h4>An edge that grows</h4>
+    <p>The eye reads from it where the pole stands, and how high the thing is that casts.</p>
+  </div>
+</div>
+
+<h2 id="size"><span class="n">2</span>A light that is hidden part by part</h2>
+
+<p>Lie down on the street, near the edge of the sign's shadow, and look up at the lamp. The sign hides half of it. So you get half of its light. Three kinds of places follow:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 120" role="img" aria-label="Looking up: the whole round lamp is in view, and the sign is beside it.">
+      <circle cx="140" cy="56" r="34" class="light"/><rect x="20" y="20" width="70" height="72" class="solid"/>
+      <text x="120" y="112" class="mid small">you see all of the lamp</text>
+    </svg>
+    <h4>In the light</h4>
+    <p>The whole lamp is in view.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 120" role="img" aria-label="Looking up: the sign covers the left half of the lamp.">
+      <circle cx="140" cy="56" r="34" class="light"/><rect x="50" y="20" width="90" height="72" class="solid"/>
+      <text x="120" y="112" class="mid small">you see half of it</text>
+    </svg>
+    <h4>In the soft edge</h4>
+    <p>A part of the lamp is in view. This zone is the <b>penumbra</b> (Latin: almost shadow).</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 120" role="img" aria-label="Looking up: the sign covers all of the lamp.">
+      <circle cx="140" cy="56" r="34" class="light"/><rect x="60" y="14" width="124" height="82" class="solid"/>
+      <text x="120" y="112" class="mid small">you see nothing of it</text>
+    </svg>
+    <h4>In full shadow</h4>
+    <p>The sign hides all of the lamp. This zone is the <b>umbra</b> (Latin: shadow).</p>
+  </div>
+</div>
+
+<p>Now from the side. Two lines cross at the edge of the sign, one from each end of the lamp. They make two triangles with the same shape, one above the sign and one below it:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="A lamp of width L at the top. Two lines go from its two ends over one edge of a sign and on to the street, where they mark the soft edge, w wide. Above the sign the triangle is b high, below it a high.">
+    <rect x="300" y="20" width="120" height="10" class="light"/>
+    <polygon points="300,30 420,30 380,190" class="light o-50"/>
+    <polygon points="380,190 352.5,300 435,300" class="shade o-50"/>
+    <polygon points="120,190 380,190 352.5,300 30,300" class="shade"/>
+    <rect x="120" y="186" width="260" height="8" class="solid"/>
+    <line x1="420" y1="30" x2="352.5" y2="300" class="arrow light"/><line x1="300" y1="30" x2="435" y2="300" class="arrow light"/>
+    <line x1="20" y1="300" x2="740" y2="300" class="surface"/>
+    <line x1="352.5" y1="312" x2="435" y2="312" class="arrow hot thick"/><text x="394" y="328" class="mid t-hot">w</text>
+    <text x="360" y="14" class="mid">L, the width of the lamp</text>
+    <line x1="480" y1="28" x2="480" y2="188" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="492" y="112">b: from the lamp to the sign</text>
+    <line x1="480" y1="192" x2="480" y2="298" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="492" y="250">a: from the sign to the street</text>
+    <text x="250" y="180" class="mid small">the sign</text><text x="200" y="254" class="mid small">full shadow</text>
+    <text x="600" y="292" class="small">the street, in the light</text>
+  </svg>
+  <figcaption>The upper triangle is L wide and b high. The lower one is a high, so it is a / b times as wide.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq"><var>w</var> = <var>L</var> · <var>a</var> / <var>b</var></p>
+  <dl>
+    <dt>w</dt><dd>the width of the soft edge</dd>
+    <dt>L</dt><dd>the width of the light</dd>
+    <dt>a</dt><dd>from the caster to the surface that gets the shadow</dd>
+    <dt>b</dt><dd>from the light to the caster</dd>
+  </dl>
+</div>
+
+<p>At the foot of a pole a is 0, so w is 0: sharp. Nothing else is needed for the picture that the last section asked for.</p>
+
+<figure class="lab" data-lab="soft-penumbra" data-title="A lamp, a sign and its shadow">
+  <figcaption>Drag the sign up and down, and change the lamp. The strip at the bottom is the light that each place of the street gets.</figcaption>
+</figure>
+
+<h2 id="sun"><span class="n">3</span>The sun has an angle, not a width</h2>
+
+<p>The sun is so far away that a and b have no use: b is always 150 million kilometers. But from every place on the earth the sun fills the same angle of the sky, 0.53°. The formula becomes shorter:</p>
+
+<div class="formula">
+  <p class="eq"><var>w</var> = <var>a</var> · 2 · tan(<var>angle</var> / 2)</p>
+  <dl>
+    <dt>a</dt><dd>from the caster to the surface, along the light</dd>
+    <dt>angle</dt><dd>how large the light is in the sky: 0.53° is 0.0093 in radians, and 2 · tan(0.0093 / 2) is 0.0093 too</dd>
+  </dl>
+</div>
+
+<div class="stats">
+  <div><b>0.9 cm</b><span>a hand 1 m above the ground</span><small>1 · 0.0093</small></div>
+  <div><b>9 cm</b><span>a roof 10 m up</span><small>10 · 0.0093</small></div>
+  <div><b>93 cm</b><span>the top of a tower, 100 m up</span><small>100 · 0.0093</small></div>
+</div>
+
+<p>A thin cloud makes the bright place in the sky larger, and the shadows softer. A light of 3° to 5° looks like a day with haze.</p>
+
+<h2 id="steps"><span class="n">4</span>Two looks into one map</h2>
+
+<p>The shader knows L, and it knows how far its own pixel is from the light. It does not know where the caster is. But the shadow map does: it holds the nearest thing in every direction. So the method, <b>percentage-closer soft shadows</b> (PCSS), asks the map first:</p>
+
+<div class="stepper">
+  <div class="step"><h4>Search</h4>
+    <svg viewBox="0 0 760 220" role="img" aria-label="A part of the shadow map. A wide circle around the pixel's place. 16 points in it: some hit a near caster, the others the ground.">
+      <rect x="110" y="10" width="200" height="200" class="lit"/><rect x="232" y="10" width="30" height="200" class="shade"/><rect x="110" y="10" width="40" height="200" class="shade"/>
+      <circle cx="210" cy="110" r="88" class="ghost"/><circle cx="211.2" cy="110.5" r="5" class="ok"/><circle cx="203.8" cy="112.2" r="5" class="ok"/><circle cx="215.5" cy="99.6" r="5" class="ok"/><circle cx="214.3" cy="126.5" r="5" class="ok"/><circle cx="191.3" cy="97.9" r="5" class="ok"/><circle cx="237.2" cy="105.4" r="5" class="bad"/><circle cx="189.8" cy="135.9" r="5" class="ok"/><circle cx="207.0" cy="72.1" r="5" class="ok"/><circle cx="241.7" cy="139.5" r="5" class="bad"/><circle cx="161.4" cy="109.6" r="5" class="ok"/><circle cx="250.0" cy="74.0" r="5" class="bad"/><circle cx="204.3" cy="168.8" r="5" class="ok"/><circle cx="171.3" cy="58.6" r="5" class="ok"/><circle cx="278.4" cy="122.7" r="5" class="ok"/><circle cx="146.5" cy="149.6" r="5" class="bad"/><circle cx="231.4" cy="32.9" r="5" class="ok"/><circle cx="210" cy="110" r="6" class="mem"/>
+      <text x="350" y="60" class="title">1. Search</text>
+      <text x="350" y="86">Read depths in a wide circle around the place.</text>
+      <text x="350" y="108">Keep only those that are nearer to the light</text>
+      <text x="350" y="130">than the surface: the <tspan class="t-bad">casters</tspan>.</text>
+      <text x="350" y="166" class="small">No caster at all: the pixel is lit, and we stop.</text>
+      <text x="350" y="184" class="small">Only casters: full shadow, and we stop.</text>
+    </svg>
+    <p>Most pixels of an image stop here. Only a pixel near an edge goes on.</p>
+  </div>
+  <div class="step"><h4>Measure</h4>
+    <svg viewBox="0 0 760 220" role="img" aria-label="From the side: the average depth of the casters, and the triangles that give the width of the soft edge.">
+      <rect x="170" y="16" width="80" height="8" class="light"/><line x1="130" y1="100" x2="210" y2="100" class="surface"/><line x1="170" y1="24" x2="248" y2="196" class="arrow light"/><line x1="250" y1="24" x2="172" y2="196" class="arrow light"/>
+      <line x1="90" y1="196" x2="320" y2="196" class="surface"/><line x1="172" y1="208" x2="248" y2="208" class="arrow hot thick"/>
+      <line x1="112" y1="24" x2="112" y2="98" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="100" y="66" class="end small">b</text><line x1="112" y1="102" x2="112" y2="194" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="100" y="152" class="end small">a</text>
+      <text x="350" y="60" class="title">2. Measure</text>
+      <text x="350" y="86">The average depth of the casters is b.</text>
+      <text x="350" y="108">The depth of the pixel minus b is a.</text>
+      <text x="350" y="130">The formula gives w, and the map's size turns it</text>
+      <text x="350" y="152">from meters into texels.</text>
+    </svg>
+    <p>The ground's own depths are not in the average. With them, b would be too large and the edge too narrow.</p>
+  </div>
+  <div class="step"><h4>Filter</h4>
+    <svg viewBox="0 0 760 220" role="img" aria-label="The same part of the shadow map. A smaller circle around the place, as wide as the soft edge, with 32 points. The share of points in the light is the result.">
+      <rect x="110" y="10" width="200" height="200" class="lit"/><rect x="232" y="10" width="30" height="200" class="shade"/><rect x="110" y="10" width="40" height="200" class="shade"/>
+      <circle cx="210" cy="110" r="43" class="ghost"/><circle cx="214.6" cy="111.9" r="4" class="ok"/><circle cx="201.8" cy="112.9" r="4" class="ok"/><circle cx="215.2" cy="100.1" r="4" class="ok"/><circle cx="213.3" cy="122.8" r="4" class="ok"/><circle cx="197.4" cy="101.8" r="4" class="ok"/><circle cx="226.4" cy="107.3" r="4" class="ok"/><circle cx="198.9" cy="124.2" r="4" class="ok"/><circle cx="208.5" cy="90.7" r="4" class="ok"/><circle cx="225.1" cy="124.1" r="4" class="ok"/><circle cx="188.2" cy="109.8" r="4" class="ok"/><circle cx="227.0" cy="94.7" r="4" class="ok"/><circle cx="207.7" cy="133.9" r="4" class="ok"/><circle cx="195.0" cy="90.0" r="4" class="ok"/><circle cx="235.5" cy="114.7" r="4" class="bad"/><circle cx="187.2" cy="124.3" r="4" class="ok"/><circle cx="217.5" cy="83.2" r="4" class="ok"/><circle cx="223.0" cy="135.6" r="4" class="ok"/><circle cx="182.3" cy="99.6" r="4" class="ok"/><circle cx="238.2" cy="98.6" r="4" class="bad"/><circle cx="196.5" cy="138.2" r="4" class="ok"/><circle cx="200.7" cy="79.4" r="4" class="ok"/><circle cx="238.2" cy="126.7" r="4" class="bad"/><circle cx="177.2" cy="116.9" r="4" class="ok"/><circle cx="230.0" cy="82.1" r="4" class="ok"/><circle cx="214.2" cy="144.7" r="4" class="ok"/><circle cx="182.9" cy="86.8" r="4" class="ok"/><circle cx="246.4" cy="108.8" r="4" class="bad"/><circle cx="183.5" cy="135.9" r="4" class="ok"/><circle cx="212.1" cy="72.3" r="4" class="ok"/><circle cx="234.4" cy="139.7" r="4" class="bad"/><circle cx="171.3" cy="104.5" r="4" class="ok"/><circle cx="242.8" cy="87.6" r="4" class="bad"/>
+      <text x="350" y="60" class="title">3. Filter</text>
+      <text x="350" y="86">Test points in a circle that is w wide.</text>
+      <text x="350" y="108">The share that is lit is the light of the pixel.</text>
+      <text x="350" y="144" class="small">This is the filter of a plain shadow map (PCF),</text>
+      <text x="350" y="162" class="small">but its width is not the same for every pixel.</text>
+    </svg>
+    <p>Near the caster the circle is as small as a texel or two, and the edge is sharp.</p>
+  </div>
+</div>
+
+<h3>How wide to search?</h3>
+
+<p>The search comes before we know w, so it must be wide enough for the widest edge possible. A caster close to the light makes that very wide. Every method sets a limit here:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Two maps from above. On the left a search circle of a good size. On the right a search circle so wide that the 16 points miss a thin pole between them.">
+    <rect x="60" y="20" width="250" height="160" class="lit"/><rect x="200" y="20" width="10" height="160" class="shade"/><circle cx="185" cy="100" r="44" class="ghost"/>
+    <circle cx="185.2" cy="100.6" r="4" class="ok"/><circle cx="181.9" cy="98.5" r="4" class="ok"/><circle cx="190.9" cy="98.3" r="4" class="ok"/><circle cx="180.4" cy="107.6" r="4" class="ok"/><circle cx="182.7" cy="88.5" r="4" class="ok"/><circle cx="196.6" cy="108.5" r="4" class="ok"/><circle cx="167.9" cy="101.9" r="4" class="ok"/><circle cx="198.2" cy="85.0" r="4" class="bad"/><circle cx="185.5" cy="122.7" r="4" class="ok"/><circle cx="167.4" cy="81.6" r="4" class="ok"/><circle cx="213.1" cy="101.9" r="4" class="ok"/><circle cx="160.8" cy="119.3" r="4" class="ok"/><circle cx="190.2" cy="66.7" r="4" class="ok"/><circle cx="205.2" cy="130.3" r="4" class="bad"/><circle cx="147.0" cy="90.6" r="4" class="ok"/><circle cx="221.8" cy="79.9" r="4" class="ok"/>
+    <text x="185" y="200" class="mid small t-ok">some points hit the pole</text>
+    <rect x="450" y="20" width="250" height="160" class="lit"/><rect x="624.5" y="20" width="4" height="160" class="shade"/><circle cx="575" cy="100" r="78" class="ghost"/>
+    <circle cx="580.0" cy="112.9" r="4" class="ok"/><circle cx="553.6" cy="89.4" r="4" class="ok"/><circle cx="604.6" cy="91.4" r="4" class="ok"/><circle cx="556.1" cy="131.2" r="4" class="ok"/><circle cx="567.0" cy="59.4" r="4" class="ok"/><circle cx="611.9" cy="127.1" r="4" class="ok"/><circle cx="525.6" cy="105.4" r="4" class="ok"/><circle cx="610.3" cy="59.9" r="4" class="ok"/><circle cx="576.2" cy="156.8" r="4" class="ok"/><circle cx="533.5" cy="56.5" r="4" class="ok"/><circle cx="638.0" cy="104.2" r="4" class="ok"/><circle cx="523.4" cy="141.3" r="4" class="ok"/><circle cx="585.6" cy="31.9" r="4" class="ok"/><circle cx="614.7" cy="159.6" r="4" class="ok"/><circle cx="502.9" cy="82.2" r="4" class="ok"/><circle cx="642.4" cy="63.2" r="4" class="ok"/>
+    <text x="575" y="200" class="mid small t-bad">the points are too far apart</text>
+  </svg>
+  <figcaption>A search that is too wide for its points finds a thin caster at one pixel and misses it at the next: white dots in the shadow. So the circle gets a largest size, and the points lie closer together in its middle.</figcaption>
+</figure>
+
+<h2 id="taps"><span class="n">5</span>A few points that look like many</h2>
+
+<p>A soft edge of 80 texels has 5000 texels in its circle. We read 32. Where should they be? A <b>spiral</b> fills a disc evenly with any number of points: each one turns by the golden angle, 137.5°, from the last, and its radius grows with the square root of its number.</p>
+
+<p>But if all pixels use the same points, all of them make the same error. Neighbours change from one shade to the next together, and the eye sees <b>bands</b>. The cure costs almost nothing: each pixel turns the spiral by its own angle.</p>
+
+<figure class="lab" data-lab="soft-taps" data-title="Bands, noise, and the average of frames">
+  <figcaption>The picture is the edge of one shadow: sharp at the left, soft at the right. The disc shows the points of one pixel. Turn the two switches on, one after the other.</figcaption>
+</figure>
+
+<p>The angle is not random. It comes from a formula in which near pixels get angles that are far apart (<b>interleaved gradient noise</b>). So every small block of pixels holds many different angles, and its average is right. With <a href="taa.html">TAA</a> each frame uses other angles too, and the history averages them.</p>
+
+<h2 id="slopes"><span class="n">6</span>A wide circle on a slope</h2>
+
+<p>The plain test compares the map with the depth of <b>one</b> point, the pixel's own. In a wide circle that goes wrong as soon as the surface is not flat to the light: on the near side of the circle, the surface itself is closer to the light than the pixel is.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 150" role="img" aria-label="A slope under the light. A level line goes through the pixel. Half of the points on the slope are above the line and count as casters.">
+      <line x1="20" y1="130" x2="300" y2="40" class="surface"/><line x1="50" y1="85" x2="270" y2="85" class="arrow bad dashed"/>
+      <circle cx="80" cy="110.7" r="5" class="ok"/><circle cx="120" cy="97.9" r="5" class="ok"/><circle cx="160" cy="85" r="6" class="mem"/><circle cx="200" cy="72.1" r="5" class="bad"/><circle cx="240" cy="59.3" r="5" class="bad"/>
+      <line x1="240" y1="6" x2="240" y2="34" class="arrow light" marker-end="url(#ah-light)"/>
+      <text x="20" y="28" class="small t-bad">the slope hides itself</text>
+    </svg>
+    <h4>One depth for all points</h4>
+    <p>Half of the circle "blocks" the light. The open slope goes dark.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 150" role="img" aria-label="The same slope. The comparison line now lies along the slope, a little above it. No point is above the line.">
+      <line x1="20" y1="130" x2="300" y2="40" class="surface"/><line x1="50" y1="113" x2="270" y2="42" class="arrow ok dashed"/>
+      <circle cx="80" cy="110.7" r="5" class="ok"/><circle cx="120" cy="97.9" r="5" class="ok"/><circle cx="160" cy="85" r="6" class="mem"/><circle cx="200" cy="72.1" r="5" class="ok"/><circle cx="240" cy="59.3" r="5" class="ok"/>
+      <line x1="240" y1="6" x2="240" y2="34" class="arrow light" marker-end="url(#ah-light)"/>
+      <text x="20" y="28" class="small t-ok">each point has its own depth</text>
+    </svg>
+    <h4>The depth of the surface at each point</h4>
+    <p>The surface's normal says how the depth changes per texel. Each test uses the depth under its own point.</p>
+  </div>
+</div>
+
+<h2 id="example"><span class="n">7</span>A worked example</h2>
+
+<p>This is the start of the first lab. A lamp is 0.5&nbsp;m wide and hangs 8&nbsp;m over the street. A sign hangs 3&nbsp;m above the street, so 5&nbsp;m under the lamp. The lamp's shadow map is a square of 2048 texels with a view of 60°.</p>
+
+<div class="stats">
+  <div><b>0.30 m</b><span>soft edge of the sign</span><small>0.5 · 3 / 5</small></div>
+  <div><b>4.5 mm</b><span>one texel on the street</span><small>2 · 8 · tan 30° / 2048</small></div>
+  <div><b>33 texels</b><span>radius of the filter</span><small>0.30 / 2 / 0.0045</small></div>
+</div>
+
+<p>Now the foot of the sign's pole, 10 cm above the street:</p>
+
+<div class="stats">
+  <div><b>6.3 mm</b><span>soft edge at the foot</span><small>0.5 · 0.1 / 7.9</small></div>
+  <div><b>0.7 texels</b><span>radius of the filter</span><small>0.0063 / 2 / 0.0045</small></div>
+  <div><b>1.5 texels</b><span>what the shader uses</span><small>less would show the texels</small></div>
+</div>
+
+<p>The same lamp, the same map: the edge at the sign is 47 times as wide as the one at the foot.</p>
+
+<h2 id="kinds"><span class="n">8</span>Four ways to a soft shadow</h2>
+
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="A caster and a shadow with an edge of the same width everywhere.">
+      <rect shape-rendering="crispEdges" x="30.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="33.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="36.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="39.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="42.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="45.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="48.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="51.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="54.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="57.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="60.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="63.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="66.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="69.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="72.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="75.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="78.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="81.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="84.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="87.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="90.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="93.0" y="20" width="3.4" height="24" fill="rgb(61,60,60)"/><rect shape-rendering="crispEdges" x="96.0" y="20" width="3.4" height="24" fill="rgb(93,92,88)"/><rect shape-rendering="crispEdges" x="99.0" y="20" width="3.4" height="24" fill="rgb(125,123,117)"/><rect shape-rendering="crispEdges" x="102.0" y="20" width="3.4" height="24" fill="rgb(157,154,146)"/><rect shape-rendering="crispEdges" x="105.0" y="20" width="3.4" height="24" fill="rgb(190,185,175)"/><rect shape-rendering="crispEdges" x="108.0" y="20" width="3.4" height="24" fill="rgb(222,216,204)"/><rect shape-rendering="crispEdges" x="111.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="114.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="117.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="120.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="123.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="126.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="129.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="132.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="135.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="138.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="141.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="144.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="147.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="150.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="153.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="156.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="159.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="162.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="165.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="168.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="171.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="174.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="177.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="180.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="183.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="186.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="189.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="192.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="195.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="198.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="201.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="204.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="207.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="30.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="33.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="36.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="39.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="42.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="45.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="48.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="51.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="54.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="57.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="60.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="63.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="66.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="69.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="72.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="75.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="78.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="81.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="84.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="87.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="90.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="93.0" y="54" width="3.4" height="24" fill="rgb(61,60,60)"/><rect shape-rendering="crispEdges" x="96.0" y="54" width="3.4" height="24" fill="rgb(93,92,88)"/><rect shape-rendering="crispEdges" x="99.0" y="54" width="3.4" height="24" fill="rgb(125,123,117)"/><rect shape-rendering="crispEdges" x="102.0" y="54" width="3.4" height="24" fill="rgb(157,154,146)"/><rect shape-rendering="crispEdges" x="105.0" y="54" width="3.4" height="24" fill="rgb(190,185,175)"/><rect shape-rendering="crispEdges" x="108.0" y="54" width="3.4" height="24" fill="rgb(222,216,204)"/><rect shape-rendering="crispEdges" x="111.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="114.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="117.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="120.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="123.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="126.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="129.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="132.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="135.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="138.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="141.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="144.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="147.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="150.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="153.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="156.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="159.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="162.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="165.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="168.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="171.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="174.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="177.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="180.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="183.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="186.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="189.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="192.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="195.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="198.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="201.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="204.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="207.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><text x="120" y="100" class="mid small">near and far: the same</text>
+    </svg>
+    <h4>A filter with one width (PCF)</h4>
+    <p>Removes the stairs of the map's texels. It says nothing about the light.</p>
+    <p class="cost"><b>Cost:</b> 4 to 9 reads</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 110" role="img" aria-label="Two edges: a narrow one near the caster and a wide one far from it.">
+      <rect shape-rendering="crispEdges" x="30.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="33.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="36.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="39.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="42.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="45.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="48.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="51.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="54.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="57.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="60.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="63.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="66.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="69.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="72.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="75.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="78.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="81.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="84.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="87.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="90.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="93.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="96.0" y="20" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="99.0" y="20" width="3.4" height="24" fill="rgb(96,95,91)"/><rect shape-rendering="crispEdges" x="102.0" y="20" width="3.4" height="24" fill="rgb(177,173,163)"/><rect shape-rendering="crispEdges" x="105.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="108.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="111.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="114.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="117.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="120.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="123.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="126.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="129.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="132.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="135.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="138.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="141.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="144.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="147.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="150.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="153.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="156.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="159.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="162.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="165.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="168.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="171.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="174.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="177.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="180.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="183.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="186.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="189.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="192.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="195.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="198.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="201.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="204.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="207.0" y="20" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="30.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="33.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="36.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="39.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="42.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="45.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="48.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="51.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="54.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="57.0" y="54" width="3.4" height="24" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="60.0" y="54" width="3.4" height="24" fill="rgb(56,55,55)"/><rect shape-rendering="crispEdges" x="63.0" y="54" width="3.4" height="24" fill="rgb(61,61,60)"/><rect shape-rendering="crispEdges" x="66.0" y="54" width="3.4" height="24" fill="rgb(66,66,65)"/><rect shape-rendering="crispEdges" x="69.0" y="54" width="3.4" height="24" fill="rgb(72,71,69)"/><rect shape-rendering="crispEdges" x="72.0" y="54" width="3.4" height="24" fill="rgb(77,76,74)"/><rect shape-rendering="crispEdges" x="75.0" y="54" width="3.4" height="24" fill="rgb(83,81,79)"/><rect shape-rendering="crispEdges" x="78.0" y="54" width="3.4" height="24" fill="rgb(88,87,84)"/><rect shape-rendering="crispEdges" x="81.0" y="54" width="3.4" height="24" fill="rgb(93,92,89)"/><rect shape-rendering="crispEdges" x="84.0" y="54" width="3.4" height="24" fill="rgb(99,97,93)"/><rect shape-rendering="crispEdges" x="87.0" y="54" width="3.4" height="24" fill="rgb(104,102,98)"/><rect shape-rendering="crispEdges" x="90.0" y="54" width="3.4" height="24" fill="rgb(109,107,103)"/><rect shape-rendering="crispEdges" x="93.0" y="54" width="3.4" height="24" fill="rgb(115,113,108)"/><rect shape-rendering="crispEdges" x="96.0" y="54" width="3.4" height="24" fill="rgb(120,118,113)"/><rect shape-rendering="crispEdges" x="99.0" y="54" width="3.4" height="24" fill="rgb(125,123,117)"/><rect shape-rendering="crispEdges" x="102.0" y="54" width="3.4" height="24" fill="rgb(131,128,122)"/><rect shape-rendering="crispEdges" x="105.0" y="54" width="3.4" height="24" fill="rgb(136,133,127)"/><rect shape-rendering="crispEdges" x="108.0" y="54" width="3.4" height="24" fill="rgb(142,139,132)"/><rect shape-rendering="crispEdges" x="111.0" y="54" width="3.4" height="24" fill="rgb(147,144,137)"/><rect shape-rendering="crispEdges" x="114.0" y="54" width="3.4" height="24" fill="rgb(152,149,141)"/><rect shape-rendering="crispEdges" x="117.0" y="54" width="3.4" height="24" fill="rgb(158,154,146)"/><rect shape-rendering="crispEdges" x="120.0" y="54" width="3.4" height="24" fill="rgb(163,159,151)"/><rect shape-rendering="crispEdges" x="123.0" y="54" width="3.4" height="24" fill="rgb(168,165,156)"/><rect shape-rendering="crispEdges" x="126.0" y="54" width="3.4" height="24" fill="rgb(174,170,161)"/><rect shape-rendering="crispEdges" x="129.0" y="54" width="3.4" height="24" fill="rgb(179,175,165)"/><rect shape-rendering="crispEdges" x="132.0" y="54" width="3.4" height="24" fill="rgb(184,180,170)"/><rect shape-rendering="crispEdges" x="135.0" y="54" width="3.4" height="24" fill="rgb(190,185,175)"/><rect shape-rendering="crispEdges" x="138.0" y="54" width="3.4" height="24" fill="rgb(195,191,180)"/><rect shape-rendering="crispEdges" x="141.0" y="54" width="3.4" height="24" fill="rgb(201,196,185)"/><rect shape-rendering="crispEdges" x="144.0" y="54" width="3.4" height="24" fill="rgb(206,201,189)"/><rect shape-rendering="crispEdges" x="147.0" y="54" width="3.4" height="24" fill="rgb(211,206,194)"/><rect shape-rendering="crispEdges" x="150.0" y="54" width="3.4" height="24" fill="rgb(217,211,199)"/><rect shape-rendering="crispEdges" x="153.0" y="54" width="3.4" height="24" fill="rgb(222,217,204)"/><rect shape-rendering="crispEdges" x="156.0" y="54" width="3.4" height="24" fill="rgb(227,222,209)"/><rect shape-rendering="crispEdges" x="159.0" y="54" width="3.4" height="24" fill="rgb(233,227,213)"/><rect shape-rendering="crispEdges" x="162.0" y="54" width="3.4" height="24" fill="rgb(238,232,218)"/><rect shape-rendering="crispEdges" x="165.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="168.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="171.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="174.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="177.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="180.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="183.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="186.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="189.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="192.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="195.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="198.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="201.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="204.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="207.0" y="54" width="3.4" height="24" fill="rgb(240,234,220)"/><text x="120" y="100" class="mid small">near: sharp, far: soft</text>
+    </svg>
+    <h4>Search, then filter (PCSS)</h4>
+    <p>This page. It works with any shadow map, and needs no other data.</p>
+    <p class="cost"><b>Cost:</b> 16 to 64 reads</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="A shadow map that is blurred before use. Under two casters a bright stripe of light leaks through.">
+      <rect shape-rendering="crispEdges" x="30.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="33.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="36.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="39.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="42.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="45.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="48.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="51.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="54.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="57.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="60.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="63.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="66.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="69.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="72.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="75.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="78.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="81.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="84.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="87.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="90.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="93.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="96.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="99.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="102.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="105.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="108.0" y="30" width="3.4" height="40" fill="rgb(116,114,109)"/><rect shape-rendering="crispEdges" x="111.0" y="30" width="3.4" height="40" fill="rgb(135,132,126)"/><rect shape-rendering="crispEdges" x="114.0" y="30" width="3.4" height="40" fill="rgb(135,132,126)"/><rect shape-rendering="crispEdges" x="117.0" y="30" width="3.4" height="40" fill="rgb(116,114,109)"/><rect shape-rendering="crispEdges" x="120.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="123.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="126.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="129.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="132.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="135.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="138.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="141.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="144.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="147.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="150.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="153.0" y="30" width="3.4" height="40" fill="rgb(53,53,53)"/><rect shape-rendering="crispEdges" x="156.0" y="30" width="3.4" height="40" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="159.0" y="30" width="3.4" height="40" fill="rgb(61,60,60)"/><rect shape-rendering="crispEdges" x="162.0" y="30" width="3.4" height="40" fill="rgb(72,71,70)"/><rect shape-rendering="crispEdges" x="165.0" y="30" width="3.4" height="40" fill="rgb(83,82,80)"/><rect shape-rendering="crispEdges" x="168.0" y="30" width="3.4" height="40" fill="rgb(94,93,90)"/><rect shape-rendering="crispEdges" x="171.0" y="30" width="3.4" height="40" fill="rgb(105,104,100)"/><rect shape-rendering="crispEdges" x="174.0" y="30" width="3.4" height="40" fill="rgb(117,114,110)"/><rect shape-rendering="crispEdges" x="177.0" y="30" width="3.4" height="40" fill="rgb(128,125,120)"/><rect shape-rendering="crispEdges" x="180.0" y="30" width="3.4" height="40" fill="rgb(139,136,130)"/><rect shape-rendering="crispEdges" x="183.0" y="30" width="3.4" height="40" fill="rgb(150,147,140)"/><rect shape-rendering="crispEdges" x="186.0" y="30" width="3.4" height="40" fill="rgb(161,158,150)"/><rect shape-rendering="crispEdges" x="189.0" y="30" width="3.4" height="40" fill="rgb(172,169,160)"/><rect shape-rendering="crispEdges" x="192.0" y="30" width="3.4" height="40" fill="rgb(184,179,170)"/><rect shape-rendering="crispEdges" x="195.0" y="30" width="3.4" height="40" fill="rgb(195,190,180)"/><rect shape-rendering="crispEdges" x="198.0" y="30" width="3.4" height="40" fill="rgb(206,201,190)"/><rect shape-rendering="crispEdges" x="201.0" y="30" width="3.4" height="40" fill="rgb(217,212,200)"/><rect shape-rendering="crispEdges" x="204.0" y="30" width="3.4" height="40" fill="rgb(228,223,210)"/><rect shape-rendering="crispEdges" x="207.0" y="30" width="3.4" height="40" fill="rgb(240,234,220)"/><text x="120" y="100" class="mid small">light leaks between two casters</text>
+    </svg>
+    <h4>Blur the map itself</h4>
+    <p>Store the mean and the square of the depth (a variance map), then blur it like an image. Wide edges cost little, but light leaks.</p>
+    <p class="cost"><b>Cost:</b> a blur per map, and more memory</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="Rays from a place on the ground to several points of a lamp. Some hit a caster.">
+      <rect x="70" y="12" width="100" height="8" class="light"/><rect x="40" y="48" width="80" height="6" class="solid"/>
+      <line x1="140" y1="90" x2="80" y2="22" class="arrow bad"/><line x1="140" y1="90" x2="108" y2="22" class="arrow bad"/><line x1="140" y1="90" x2="136" y2="22" class="arrow ok"/><line x1="140" y1="90" x2="164" y2="22" class="arrow ok"/>
+      <line x1="20" y1="90" x2="220" y2="90" class="surface"/>
+    </svg>
+    <h4>Rays to the light</h4>
+    <p>Shoot rays to points on the light. This is the real thing, with no map at all.</p>
+    <p class="cost"><b>Cost:</b> ray tracing hardware, and a filter for the noise</p>
+  </div>
+</div>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid two">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 120" role="img" aria-label="A soft edge that is made of five flat bands.">
+      <rect shape-rendering="crispEdges" x="16.0" y="14" width="12.0" height="90" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="27.6" y="14" width="12.0" height="90" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="39.1" y="14" width="12.0" height="90" fill="rgb(50,50,50)"/><rect shape-rendering="crispEdges" x="50.7" y="14" width="12.0" height="90" fill="rgb(88,86,84)"/><rect shape-rendering="crispEdges" x="62.2" y="14" width="12.0" height="90" fill="rgb(88,86,84)"/><rect shape-rendering="crispEdges" x="73.8" y="14" width="12.0" height="90" fill="rgb(88,86,84)"/><rect shape-rendering="crispEdges" x="85.3" y="14" width="12.0" height="90" fill="rgb(126,123,118)"/><rect shape-rendering="crispEdges" x="96.9" y="14" width="12.0" height="90" fill="rgb(126,123,118)"/><rect shape-rendering="crispEdges" x="108.4" y="14" width="12.0" height="90" fill="rgb(126,123,118)"/><rect shape-rendering="crispEdges" x="120.0" y="14" width="12.0" height="90" fill="rgb(164,160,152)"/><rect shape-rendering="crispEdges" x="131.6" y="14" width="12.0" height="90" fill="rgb(164,160,152)"/><rect shape-rendering="crispEdges" x="143.1" y="14" width="12.0" height="90" fill="rgb(164,160,152)"/><rect shape-rendering="crispEdges" x="154.7" y="14" width="12.0" height="90" fill="rgb(202,197,186)"/><rect shape-rendering="crispEdges" x="166.2" y="14" width="12.0" height="90" fill="rgb(202,197,186)"/><rect shape-rendering="crispEdges" x="177.8" y="14" width="12.0" height="90" fill="rgb(202,197,186)"/><rect shape-rendering="crispEdges" x="189.3" y="14" width="12.0" height="90" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="200.9" y="14" width="12.0" height="90" fill="rgb(240,234,220)"/><rect shape-rendering="crispEdges" x="212.4" y="14" width="12.0" height="90" fill="rgb(240,234,220)"/>
+    </svg>
+    <h4>Bands in the soft edge</h4>
+    <p>All pixels use the same points.</p>
+    <p class="cost"><b>Fix:</b> turn the points per pixel (section 5)</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 120" role="img" aria-label="A dark stripe with bright dots in it.">
+      <rect x="16" y="14" width="208" height="90" class="lit"/><rect x="16" y="44" width="208" height="30" class="shade"/>
+      <rect x="40" y="52" width="4" height="4" fill="rgb(240,234,220)"/><rect x="66" y="62" width="4" height="4" fill="rgb(240,234,220)"/><rect x="98" y="50" width="4" height="4" fill="rgb(240,234,220)"/><rect x="120" y="66" width="4" height="4" fill="rgb(240,234,220)"/><rect x="152" y="56" width="4" height="4" fill="rgb(240,234,220)"/><rect x="186" y="62" width="4" height="4" fill="rgb(240,234,220)"/><rect x="204" y="48" width="4" height="4" fill="rgb(240,234,220)"/>
+    </svg>
+    <h4>Bright dots in a thin shadow</h4>
+    <p>The search is too wide, and its points miss the thin caster.</p>
+    <p class="cost"><b>Fix:</b> a limit for the search, and points that lie closer in the middle (section 4)</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 120" role="img" aria-label="A hill under a low sun. Its open side has gray spots all over it.">
+      <path d="M16,104L224,34V104z" class="lit"/><line x1="16" y1="104" x2="224" y2="34" class="surface"/>
+      <path d="M46,94l18,-6v8zM92,79l20,-7v9zM140,63l20,-7v9zM186,47l20,-6v8z" class="shade"/>
+    </svg>
+    <h4>A slope in its own shadow</h4>
+    <p>One depth for the whole circle.</p>
+    <p class="cost"><b>Fix:</b> follow the slope of the surface (section 6)</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 120" role="img" aria-label="Two casters over the ground: a low one and a high one. Where their shadows meet, the edge is wrong.">
+      <rect x="40" y="18" width="70" height="6" class="solid"/><rect x="100" y="76" width="60" height="6" class="solid"/><line x1="16" y1="104" x2="224" y2="104" class="surface"/>
+      <line x1="120" y1="24" x2="120" y2="74" class="arrow hot dashed"/><text x="128" y="50" class="small">their average:</text><text x="128" y="64" class="small">nothing is there</text>
+    </svg>
+    <h4>A wrong width where two shadows meet</h4>
+    <p>The search averages a low and a high caster, and gets a height between them.</p>
+    <p class="cost"><b>Fix:</b> none in this method. It is small, and few people see it.</p>
+  </div>
+</div>
+
+<h2 id="quiz"><span class="n">10</span>Check yourself</h2>
+
+<details class="quiz"><summary>You hang the lamp twice as high, and leave the sign where it is. Does the soft edge grow or shrink?</summary>
+<p>It shrinks. a stays 3 m, and b grows from 5 m to 13 m. The edge goes from 0.30 m to 0.12 m. From farther away the lamp looks smaller, and a small light gives a sharp shadow.</p></details>
+<details class="quiz"><summary>An airplane flies high over you in the sun. Why do you never see its shadow on the ground?</summary>
+<p>At 10 km the soft edge is 10 000 · 0.0093 = 93 m wide. The airplane is smaller than that, so it never hides the whole sun: there is no full shadow, only a place that is a little darker.</p></details>
+<details class="quiz"><summary>The search finds no caster, and the pixel is called lit. When is this wrong?</summary>
+<p>When a caster lies between the points, or outside the circle because the circle has a largest size. Then the outer part of a very wide edge is missing.</p></details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>Give the shadow of a light its size. 0, the default, is the plain shadow with one narrow edge:</p>
+
+<pre><code>// The real sun: 0.53 degrees. A street lamp: 0.5 m wide.
+const rasm::ShadowDesc sunShadow = {.light = sun, .lightSize = glm::radians(0.53f)};
+const rasm::ShadowDesc lampShadow = {.light = lamp, .distance = 30.0f, .lightSize = 0.5f};
+const rasm::SceneShadow shadows[] = {
+    engine.addShadowPasses(graph, scene, camera, sunShadow),
+    engine.addShadowPasses(graph, scene, camera, lampShadow),
+};</code></pre>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="ShadowDesc's lightSize goes into SceneData, beside the same shadow map as before. The soft shadow variant of the surface shader reads both: 16 reads search, 32 reads filter, and the result is the share of the light.">
+    <rect x="16" y="26" width="140" height="50" rx="6" class="cpu"/><text x="86" y="47" class="mid small">ShadowDesc</text><text x="86" y="63" class="mid small">lightSize</text>
+    <rect x="16" y="118" width="140" height="50" rx="6" class="gpu"/><text x="86" y="139" class="mid small">shadow passes</text><text x="86" y="155" class="mid small">as for a plain shadow</text>
+    <rect x="216" y="26" width="140" height="50" rx="6" class="mem"/><text x="286" y="47" class="mid small">SceneData</text><text x="286" y="63" class="mid small">shadowLightSizes</text>
+    <rect x="216" y="118" width="140" height="50" rx="6" class="mem"/><text x="286" y="147" class="mid small">shadow map</text>
+    <rect x="416" y="58" width="140" height="78" rx="6" class="shader"/><text x="486" y="84" class="mid small">rasm.slang</text><text x="486" y="102" class="mid small">16 reads: search</text><text x="486" y="120" class="mid small">32 reads: filter</text>
+    <rect x="616" y="72" width="128" height="50" rx="6" class="box"/><text x="680" y="93" class="mid small">share of the</text><text x="680" y="109" class="mid small">light: 0 to 1</text>
+    <line x1="156" y1="51" x2="214" y2="51" class="arrow cpu" marker-end="url(#ah-cpu)"/><line x1="156" y1="143" x2="214" y2="143" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M356,51C390,51 390,80 414,82" class="arrow mem" marker-end="url(#ah-mem)"/><path d="M356,143C390,143 390,114 414,112" class="arrow mem" marker-end="url(#ah-mem)"/><line x1="556" y1="97" x2="614" y2="97" class="arrow" marker-end="url(#ah)"/>
+  </svg>
+  <figcaption>No new pass and no new image. Only the shader that reads the map is another one.</figcaption>
+</figure>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>The size</td><td><code>ShadowDesc::lightSize</code>: an angle in radians for a directional light, a diameter in world units for a spot or point light. Each light of a view has its own, and one view can mix soft and plain shadows.</td></tr>
+  <tr><td>Search</td><td>16 points, each a gather of 4 texels. For a directional light the circle is as wide as a caster at the near end of the map needs. For the others it has the largest size.</td></tr>
+  <tr><td>Filter</td><td>32 points, each with bilinear weights. The radius is 1.5 texels or more (<code>MIN_FILTER_TEXELS</code>), and 4 % of the map's width or less (<code>MAX_FILTER_SHARE</code>). So the widest edge is 8 % of the map. A wider one needs a shorter <code>distance</code>, or, for the sun, it stays narrower in the near cascades.</td></tr>
+  <tr><td>Turn per pixel</td><td>Interleaved gradient noise. With TAA the frame's jitter changes it, so the noise goes away after some frames. Without TAA a fine grain stays.</td></tr>
+  <tr><td>Slopes</td><td>The depth under each point follows the surface's own normal, in a cube too: there a point may lie on the next face.</td></tr>
+  <tr><td>Off</td><td>Soft shadows are a variant of the surface shaders (<code>RASM_SOFT_SHADOWS</code>). A view without them runs the same code as before. The first view with them compiles the variant in the background. A shader pack can leave it out (<samp>--without soft-shadows</samp>).</td></tr>
+  <tr><td>Cost</td><td>On an M4 Pro at 1920 × 1080, per frame: 0.5 ms more for the real sun in <code>06_shadows</code>, 0.7 ms for a sun of 4°, and 2.1 ms for the moon, the lamp and the lantern of <code>07_lights</code> together. A caster that fills the image with edges costs the most; a place in full light or full shadow stops after the search.</td></tr>
+  <tr><td>Plain edges</td><td>A view with clip planes or with a debug view draws every shadow with the narrow edge.</td></tr>
+</table>
+</div>
+
+<h3>Code map</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Where</th><th>What</th></tr>
+  <tr><td><code>include/rasm/scene.h</code></td><td><a href="../api/scene.html#ShadowDesc"><code>ShadowDesc::lightSize</code></a></td></tr>
+  <tr><td><code>src/renderer/gpuScene.cpp</code></td><td><code>addShadowPasses</code> checks the size and turns the angle into 2 · tan(angle / 2). <code>SurfaceVariant::SOFT_SHADOWS</code> picks the shaders.</td></tr>
+  <tr><td><code>shaders/lib/shadow.slang</code></td><td><code>sampleSoftShadowMap</code> and <code>sampleSoftShadowCube</code> (section 4), <code>getSpiralStart</code> (section 5), <code>getDepthSlope</code> (section 6)</td></tr>
+  <tr><td><code>examples/06_shadows</code></td><td>The sun. <samp>--sun-size 0.53</samp> is the real one, in degrees.</td></tr>
+  <tr><td><code>examples/07_lights</code></td><td>A moon, a lamp and a lantern. <samp>--soft 1</samp> gives all three a size.</td></tr>
+</table>
+</div>
+
+<h3>Rules to keep</h3>
+<ul>
+  <li>Code that only a soft shadow needs is behind <code>RASM_SOFT_SHADOWS</code>. Its presence alone made every other view's frame slower, also when no light used it.</li>
+  <li>The variant also holds fog and ambient occlusion, and asks for both while it runs. So three effects do not become eight sets of shaders.</li>
+  <li>A change of the points must be looked at on a thin shadow under a large light, without TAA: that is where the dots show.</li>
+</ul>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Randima Fernando, <a href="https://developer.download.nvidia.com/shaderlibrary/docs/shadow_PCSS.pdf">Percentage-Closer Soft Shadows</a> (NVIDIA, 2005): the method.</li>
+  <li>Jorge Jimenez, <a href="https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/">Next Generation Post Processing in Call of Duty: Advanced Warfare</a> (SIGGRAPH 2014): interleaved gradient noise.</li>
+  <li>William Donnelly and Andrew Lauritzen, <a href="https://doi.org/10.1145/1111411.1111440">Variance Shadow Maps</a> (I3D 2006): the blurred map of section 8, and its leaks.</li>
+  <li><a href="https://en.wikipedia.org/wiki/Angular_diameter">Angular diameter</a>: how large the sun and the moon are in the sky.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

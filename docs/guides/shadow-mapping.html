@@ -580,7 +580,7 @@ lit    = d is not behind stored
   <figcaption>A plain 3x3 average of 9 texels gives soft edges, but they still step texel by texel. Weighting the outer row and column by the point's position inside its texel makes the edge move smoothly. GPUs can do the 2x2 bilinear part in hardware with a comparison sampler.</figcaption>
 </figure>
 
-<p>A wider kernel gives a softer edge at more reads per pixel. Real penumbrae grow with the distance between the caster and the receiver; techniques like <b>PCSS</b> (percentage-closer soft shadows) estimate that distance first and widen the kernel to match.</p>
+<p>A wider kernel gives a softer edge at more reads per pixel. Real penumbrae grow with the distance between the caster and the receiver; <b>percentage-closer soft shadows</b> (PCSS) estimate that distance first and widen the kernel to match. <a href="soft-shadows.html">Soft shadows</a> shows how.</p>
 
 <h2 id="resolution"><span class="n">7</span>Resolution, coverage and cascades</h2>
 
