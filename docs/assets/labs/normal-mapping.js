@@ -23,6 +23,8 @@ RasmLab.register("lit-normal-map", function (lab) {
     const darkOut = lab.readout("n · l, darkest pixel");
     const brightOut = lab.readout("n · l, brightest pixel");
     const note = lab.note();
+    const oppositeTask = lab.task("Read green with the other convention, and find a light whose bright sides all face away from it.");
+    const hiddenTask = lab.task("Keep the wrong convention, and find a light with which nobody can see the mistake.");
 
     // Build the map once: a height field of bumps, its normals, stored as bytes like a texture.
     // The image's up is +y (the "OpenGL style" of the page).
@@ -116,8 +118,12 @@ RasmLab.register("lit-normal-map", function (lab) {
         darkOut.set(darkest.toFixed(2));
         brightOut.set(brightest.toFixed(2));
         if (!useMap.value) note.set("No map: every pixel has the normal (0, 0, 1), so every pixel gets the same brightness. The square looks flat.");
+        else if (wrongGreen.value && from.value % 180 === 0) note.set("The light comes exactly from the side, along x. The flipped y does not count, so the picture is right. The mistake is still there: turn the light a little.");
         else if (wrongGreen.value) note.set("Green is read with the other convention, so every normal is flipped in y. The bright sides no longer face the sun: the bumps look wrong, like dents.", "bad");
         else note.set("Each pixel reads its own normal from the map. Slopes that face the sun are bright, slopes that face away are dark: two flat triangles look like bumps.", "ok");
+
+        oppositeTask.reach(useMap.value && wrongGreen.value && (from.value === 90 || from.value === 270));
+        hiddenTask.reach(useMap.value && wrongGreen.value && from.value % 180 === 0);
     });
 });
 
@@ -130,6 +136,8 @@ RasmLab.register("tbn-frame", function (lab) {
     const tangentOut = lab.readout("normal in tangent space (x, y, z)");
     const worldOut = lab.readout("normal in world space (X, Y), side view");
     const note = lab.note();
+    const upTask = lab.task("Tilt the surface by 40° or more, then choose a texel whose normal points straight up in the world.");
+    const downTask = lab.task("The stored z is always positive. Still, make the normal point below the horizon: a negative Y in the world.");
 
     const UNIT = 100;
     const LOCAL = { x: 130, y: 250 };
@@ -213,5 +221,126 @@ RasmLab.register("tbn-frame", function (lab) {
         if (Math.abs(x) < 0.011) note.set("The flat texel, (128, 128, 255): the normal is N itself, whatever way the surface faces.", "ok");
         else if (tilt.value === 0) note.set("The surface is level: T is +X and N is +Y in the world, so the world-space normal has the same numbers as the texel's x and z.");
         else note.set(`The surface is tilted by ${normalMappingNum(tilt.value, 0)}°. The texel did not change: only T and N did, and the world-space normal turned with them.`, "ok");
+
+        upTask.reach(Math.abs(tilt.value) >= 40 && Math.abs(world[0]) < 0.02);
+        downTask.reach(world[1] < 0);
+    });
+});
+
+// A floor from the side with two copies of one round bump: w = +1, and w = -1 (mirrored UVs). The map is the same, the
+// surface is flat, and the shader builds B from w. The page's worked example follows the marked texel at the start values.
+RasmLab.register("tangent-sign", function (lab) {
+    const svg = lab.svg(760, 330, "A flat floor from the side with two copies of one bump. Above it the bump that the map describes, with the normals the shader uses. Below it two bands: how bright each point should be, and how bright the shader makes it. One texel is marked on each copy.");
+    const sun = lab.slider({ label: "Light angle", min: -75, max: 75, step: 5, value: 45, format: function (v) { return `${normalMappingNum(v, 0)}°`; } });
+    const rule = lab.choice({
+        label: "The shader's sign",
+        options: [{ value: "none", label: "ignored" }, { value: "w", label: "w" }, { value: "both", label: "w · sign(det M)" }],
+        value: "w",
+    });
+    const mirror = lab.toggle({ label: "Mirror the model", value: false });
+    const leftOut = lab.readout("left: n · l at the marked texel");
+    const rightOut = lab.readout("right: n · l at the marked texel");
+    const wrongOut = lab.readout("largest error in n · l");
+    const note = lab.note();
+    const hiddenTask = lab.task("Let the shader ignore the sign, and find a light with which the mistake cannot be seen.");
+    const mirrorTask = lab.task("Mirror the model, and get both copies right again.");
+
+    const GROUND = 176;
+    const HALF = 130;                                   // half the width of one bump
+    const COPIES = [{ x: 200 }, { x: 560 }];
+    const SLOPE = 1.819;                                // the steepest place of the bump has the slope 0.7
+    const MARK = 0.403;                                 // here the normal is the one of the example's texel
+    const STEPS = 65;
+
+    // The normal the map stores at a place r from the bump's center toward the texture's up: [along up, out].
+    function stored(r) {
+        const slope = SLOPE * r * (1 - r * r);
+        const length = Math.hypot(slope, 1);
+        const y = normalMappingDecode(normalMappingEncode(slope / length));
+        const z = normalMappingDecode(normalMappingEncode(1 / length));
+        const size = Math.hypot(normalMappingDecode(128), y, z);
+        return [y / size, z / size];
+    }
+    function height(r) { return 0.25 * SLOPE * (1 - r * r) * (1 - r * r) * HALF; }
+
+    const fixed = lab.el(svg, "g");
+    const moving = lab.el(svg, "g");
+    COPIES.forEach(function (copy) {
+        lab.el(fixed, "line", { x1: copy.x - HALF - 22, y1: GROUND, x2: copy.x + HALF + 22, y2: GROUND, class: "surface" });
+        let d = "";
+        for (let i = 0; i <= 40; i++) {
+            const r = i / 20 - 1;
+            d += `${i ? "L" : "M"}${(copy.x + r * HALF).toFixed(1)},${(GROUND - 4 - height(r)).toFixed(1)}`;
+        }
+        lab.el(fixed, "path", { d: d, class: "ghost" });
+    });
+    lab.el(fixed, "text", { x: 20, y: 212, class: "small", text: "right" });
+    lab.el(fixed, "text", { x: 20, y: 240, class: "small", text: "shader" });
+    lab.el(fixed, "text", { x: 380, y: 318, class: "mid small", text: "dashed: the bump the map describes. The floor is flat. The bands: n · l, dark to bright. +Z is to the right." });
+
+    lab.draw(function () {
+        const a = sun.value * Math.PI / 180;
+        const l = [Math.sin(a), Math.cos(a)];           // [+Z, up]
+        const det = mirror.value ? -1 : 1;
+        lab.clear(moving);
+        let worst = 0;
+        const marked = [];
+        COPIES.forEach(function (copy, k) {
+            // Left, the texture's up is -Z; right it is +Z. The left copy has w = +1 on the model as it is made; on the
+            // mirrored model the two copies have changed places, and took their stored signs with them.
+            const up = k === 0 ? -1 : 1;
+            const w = (k === 0 ? 1 : -1) * det;
+            // cross(N, T) is -Z for every point of the floor: T is +X, N is up
+            const used = rule.value === "none" ? 1 : (rule.value === "w" ? w : w * det);
+            const b = -1 * used;
+            lab.el(moving, "text", { x: copy.x, y: 22, class: "mid title", text: `w = ${w > 0 ? "+1" : "−1"}` });
+            lab.el(moving, "text", { x: copy.x, y: 40, class: "mid small", text: `the texture's up: ${up > 0 ? "+Z →" : "← −Z"}` });
+
+            const width = 2 * HALF / STEPS;
+            for (let i = 0; i < STEPS; i++) {
+                const x = ((i + 0.5) / STEPS * 2 - 1);  // toward +Z
+                const n = stored(x * up);
+                const right = Math.max(0, n[0] * up * l[0] + n[1] * l[1]);
+                const shaded = Math.max(0, n[0] * b * l[0] + n[1] * l[1]);
+                worst = Math.max(worst, Math.abs(right - shaded));
+                [[right, 198], [shaded, 226]].forEach(function (band) {
+                    const gray = Math.round(255 * Math.pow(Math.min(1, band[0]), 1 / 2.2));
+                    lab.el(moving, "rect", { x: (copy.x - HALF + i * width).toFixed(1), y: band[1], width: (width + 0.6).toFixed(1), height: 20, fill: `rgb(${gray},${gray},${gray})` });
+                });
+            }
+            [-0.75, -MARK, 0, MARK, 0.75].forEach(function (r) {
+                const n = stored(r);
+                const isMark = r === MARK;
+                const x = copy.x + r * up * HALF;
+                const y = GROUND - 4 - height(r);
+                lab.el(moving, "line", {
+                    x1: x.toFixed(1), y1: y.toFixed(1), x2: (x + n[0] * b * 44).toFixed(1), y2: (y - n[1] * 44).toFixed(1),
+                    class: isMark ? "arrow hot thick" : "arrow", "marker-end": isMark ? "url(#ah-hot)" : "url(#ah)",
+                });
+                if (isMark) {
+                    lab.el(moving, "line", { x1: x.toFixed(1), y1: GROUND, x2: x.toFixed(1), y2: 252, class: "dashed" });
+                    lab.el(moving, "text", { x: x.toFixed(1), y: 268, class: "mid small t-hot", text: "(128, 191, 231)" });
+                    marked[k] = Math.max(0, n[0] * b * l[0] + n[1] * l[1]);
+                }
+            });
+        });
+        // the light, between the two copies
+        const from = [380 + l[0] * 56, 110 - l[1] * 56];
+        lab.el(moving, "line", { x1: from[0].toFixed(1), y1: from[1].toFixed(1), x2: 380, y2: 110, class: "arrow light thick", "marker-end": "url(#ah-light)" });
+        lab.el(moving, "circle", { cx: (380 + l[0] * 68).toFixed(1), cy: (110 - l[1] * 68).toFixed(1), r: 10, class: "light" });
+        lab.el(moving, "text", { x: 380, y: 130, class: "mid small t-light", text: "light" });
+
+        const wrong = worst > 0.02;
+        leftOut.set(marked[0].toFixed(2), "hot");
+        rightOut.set(marked[1].toFixed(2), "hot");
+        wrongOut.set(worst.toFixed(2), wrong ? "bad" : "ok");
+        const signsRight = rule.value === "both" || (rule.value === "w" && !mirror.value);
+        if (signsRight) note.set("Right on both copies: B points along the texture's up, so each slope has the brightness of the real bump.", "ok");
+        else if (!wrong) note.set("The sign is wrong, but the light comes from straight above. Both slopes of a bump get the same light, so turning them around changes nothing.");
+        else if (rule.value === "none") note.set("B is always cross(N, T). One copy has its texture the other way around, and there each slope has the light of the opposite slope.", "bad");
+        else note.set("The mirror turned the model around, but cross(N, T) still points to −Z. Now w is wrong on both copies: it needs the sign of the determinant too.", "bad");
+
+        hiddenTask.reach(rule.value === "none" && !wrong);
+        mirrorTask.reach(mirror.value && signsRight);
     });
 });

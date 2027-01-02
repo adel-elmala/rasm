@@ -32,14 +32,19 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Keyframe animation: clips, channels and the node tree</h1>
-<p class="lead">A door opens, a wheel turns, a crane lifts its arm. A model file stores such motion as a few <b>keys</b>: a value at a time. The engine finds the value between the keys for the current time, builds each part's matrix, and multiplies the matrices down the part tree. This page explains the keys, the three ways to fill the gaps, why rotations need care, how the tree turns local matrices into world matrices, and why the clock must stay small. The <a href="#in-rasm">last part</a> shows how RASM does it on the GPU.</p>
+<p class="lead">A door opens, a wheel turns, a crane lifts its arm. A model file stores such motion as a few <b>keys</b>: a value at a time. For each frame the engine finds the value between two keys, builds each part's matrix, and multiplies the matrices down the tree of parts.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How do a few stored values become the smooth motion of a whole model, at any frame rate and after any running time?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (local space, world space, and the matrix that goes from one to the other). <a href="large-world-precision.html">Large worlds</a> shows the same float problem for positions that section 6 has for time.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>A <b>clip</b> (an animation) has <b>channels</b>. A channel moves one property of one node: its translation, rotation or scale. Its <b>sampler</b> holds the key times, the values and the interpolation.</li>
     <li>To sample at time <var>t</var>: find the keys around <var>t</var> (binary search), then <b>STEP</b> holds the left value, <b>LINEAR</b> mixes the two, <b>CUBICSPLINE</b> follows a curve with a tangent at each key.</li>
-    <li>Rotations are unit quaternions. Mix them with <b>slerp</b>, the short way round, or normalize the mix.</li>
+    <li>Rotations are unit quaternions. Mix them with <b>slerp</b> (a mix along the arc), the short way round, or mix and normalize.</li>
     <li>A node's local matrix is <code class="lang-text">T · R · S</code>. Its world matrix is <code class="lang-text">parent world · local</code>, all the way up the tree.</li>
     <li>The time comes from the application, never from a wall clock inside the engine, so a frame is the same on every run.</li>
     <li>A 32-bit float of 86 400 (one day in seconds) has steps of 7.8 ms. Keep the numbers the GPU adds small: send the seconds since a recent <b>base</b>.</li>
@@ -126,13 +131,29 @@
 
 <h2 id="sampling"><span class="n">3</span>Sampling a channel</h2>
 
-<p>To read a channel at time <var>t</var>, find the key <var>k</var> with <var>t<sub>k</sub></var> ≤ <var>t</var> &lt; <var>t</var><sub>k+1</sub>. The times only grow, so a binary search finds it in log<sub>2</sub> of the key count steps. Before the first key the value is the first value; after the last key, the last. Between the keys, the position in the gap is:</p>
+<p>To read a channel at time <var>t</var>, find the two keys around <var>t</var>. The times only grow, so a binary search finds them: it halves the list at each step, and 1000 keys need 10 steps. Then ask how far <var>t</var> is between the two:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="A time line with keys at 0, 0.8, 1.6, 2.4 and 3.2 seconds. The time 1.1 lies between key 1 at 0.8 and key 2 at 1.6. The distance from key 1 to the time is 0.3 seconds, the whole gap is 0.8 seconds, so s is 0.375.">
+    <line x1="40" y1="70" x2="730" y2="70" class="arrow" marker-end="url(#ah)"/>
+    <line x1="220" y1="70" x2="380" y2="70" class="arrow gpu thick"/>
+    <circle cx="60" cy="70" r="7" class="mem"/><circle cx="220" cy="70" r="7" class="mem"/><circle cx="380" cy="70" r="7" class="mem"/><circle cx="540" cy="70" r="7" class="mem"/><circle cx="700" cy="70" r="7" class="mem"/>
+    <text x="60" y="52" class="mid small">key 0</text><text x="220" y="52" class="mid small">key 1</text><text x="380" y="52" class="mid small">key 2</text><text x="540" y="52" class="mid small">key 3</text><text x="700" y="52" class="mid small">key 4</text>
+    <text x="60" y="96" class="mid small">0 s</text><text x="210" y="96" class="mid small">0.8 s</text><text x="390" y="96" class="mid small">1.6 s</text><text x="540" y="96" class="mid small">2.4 s</text><text x="700" y="96" class="mid small">3.2 s</text>
+    <line x1="280" y1="40" x2="280" y2="70" class="arrow hot thick"/>
+    <text x="280" y="30" class="mid small t-hot">t = 1.1 s</text>
+    <path d="M220,112V118H280V112" class="arrow"/><text x="250" y="136" class="mid small">0.3 s</text>
+    <path d="M220,104V108H380V104" class="arrow thin"/>
+    <text x="420" y="136" class="small">s = 0.3 / 0.8 = 0.375: a little more than a third of the way</text>
+  </svg>
+  <figcaption>Before the first key the channel has the first value. After the last key it has the last one.</figcaption>
+</figure>
 
 <div class="formula">
   <p class="eq">s = (t − t<sub>k</sub>) / (t<sub>k+1</sub> − t<sub>k</sub>)&nbsp;&nbsp;&nbsp;&nbsp;0 ≤ s &lt; 1</p>
   <dl>
-    <dt>s</dt><dd>how far between key <var>k</var> and key <var>k</var> + 1</dd>
-    <dt>t<sub>k</sub></dt><dd>the time of key <var>k</var></dd>
+    <dt>s</dt><dd>how far <var>t</var> is between key <var>k</var> and key <var>k</var> + 1</dd>
+    <dt>t<sub>k</sub></dt><dd>the time of key <var>k</var>, the last key that is not after <var>t</var></dd>
   </dl>
 </div>
 
@@ -146,7 +167,7 @@
       <circle cx="140" cy="80" r="5" class="mem"/><circle cx="200" cy="30" r="5" class="mem"/>
     </svg>
     <h4>STEP</h4>
-    <p>The value of key <var>k</var> until the next key. For on/off motion, and for sprites.</p>
+    <p>The value of key <var>k</var> until the next key. For things that switch: a light, a visible part.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Straight lines from key to key, with corners at the keys.">
@@ -165,78 +186,117 @@
       <circle cx="140" cy="80" r="5" class="mem"/><circle cx="200" cy="30" r="5" class="mem"/>
     </svg>
     <h4>CUBICSPLINE</h4>
-    <p>A Hermite curve. Each key stores three values: an in-tangent, the value, an out-tangent.</p>
+    <p>A smooth curve (a cubic Hermite spline). Each key stores three values: the slope before it, the value, the slope after it.</p>
   </div>
 </div>
 
-<p>The cubic rule weighs the two values and the two tangents that face the gap. The tangents are slopes per second, so they are scaled by the gap's length <var>d</var> = <var>t</var><sub>k+1</sub> − <var>t<sub>k</sub></var>:</p>
+<p>LINEAR weighs two things: the two values. CUBICSPLINE weighs four: the two values, and the two slopes that face the gap. A slope is called a <b>tangent</b>. Each of the four has a weight that changes with <var>s</var>:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Four weight curves over s from 0 to 1. The weight of the left value falls from 1 to 0, the weight of the right value rises from 0 to 1. The weight of the left tangent is a small hill above 0 near the left key, the weight of the right tangent a small valley below 0 near the right key. At s 0.375 the weights are 0.684, 0.316, 0.146 and minus 0.088.">
+    <path d="M60,40V180M60,150H372" class="arrow"/>
+    <path d="M60,40H360" class="grid"/>
+    <text x="52" y="44" class="end small">1</text><text x="52" y="154" class="end small">0</text>
+    <path d="M60.0,40.0L72.5,40.6L85.0,42.2L97.5,44.7L110.0,48.1L122.5,52.3L135.0,57.2L147.5,62.6L160.0,68.5L172.5,74.8L185.0,81.4L197.5,88.1L210.0,95.0L222.5,101.9L235.0,108.6L247.5,115.2L260.0,121.5L272.5,127.4L285.0,132.8L297.5,137.7L310.0,141.9L322.5,145.3L335.0,147.8L347.5,149.4L360.0,150.0" class="arrow mem thick"/>
+    <path d="M60.0,150.0L72.5,149.4L85.0,147.8L97.5,145.3L110.0,141.9L122.5,137.7L135.0,132.8L147.5,127.4L160.0,121.5L172.5,115.2L185.0,108.6L197.5,101.9L210.0,95.0L222.5,88.1L235.0,81.4L247.5,74.8L260.0,68.5L272.5,62.6L285.0,57.2L297.5,52.3L310.0,48.1L322.5,44.7L335.0,42.2L347.5,40.6L360.0,40.0" class="arrow mem thick dashed"/>
+    <path d="M60.0,150.0L72.5,145.8L85.0,142.3L97.5,139.5L110.0,137.3L122.5,135.6L135.0,134.5L147.5,133.9L160.0,133.7L172.5,133.9L185.0,134.4L197.5,135.2L210.0,136.3L222.5,137.5L235.0,138.9L247.5,140.3L260.0,141.9L272.5,143.4L285.0,144.8L297.5,146.2L310.0,147.5L322.5,148.5L335.0,149.3L347.5,149.8L360.0,150.0" class="arrow hot"/>
+    <path d="M60.0,150.0L72.5,150.2L85.0,150.7L97.5,151.5L110.0,152.5L122.5,153.8L135.0,155.2L147.5,156.6L160.0,158.1L172.5,159.7L185.0,161.1L197.5,162.5L210.0,163.8L222.5,164.8L235.0,165.6L247.5,166.1L260.0,166.3L272.5,166.1L285.0,165.5L297.5,164.4L310.0,162.7L322.5,160.5L335.0,157.7L347.5,154.2L360.0,150.0" class="arrow hot dashed"/>
+    <line x1="172.5" y1="32" x2="172.5" y2="178" class="arrow"/>
+    <text x="172.5" y="194" class="mid small">s = 0.375</text><text x="60" y="194" class="mid small">key k</text><text x="360" y="194" class="mid small">key k + 1</text>
+    <text x="420" y="34" class="title">the four weights, and their size at s = 0.375</text>
+    <line x1="420" y1="58" x2="460" y2="58" class="arrow mem thick"/><text x="472" y="62" class="small">the value of key k</text><text x="690" y="62" class="end mono">0.684</text>
+    <line x1="420" y1="86" x2="460" y2="86" class="arrow mem thick dashed"/><text x="472" y="90" class="small">the value of key k + 1</text><text x="690" y="90" class="end mono">0.316</text>
+    <line x1="420" y1="114" x2="460" y2="114" class="arrow hot"/><text x="472" y="118" class="small">the slope after key k</text><text x="690" y="118" class="end mono">0.146</text>
+    <line x1="420" y1="142" x2="460" y2="142" class="arrow hot dashed"/><text x="472" y="146" class="small">the slope before key k + 1</text><text x="690" y="146" class="end mono">−0.088</text>
+    <text x="420" y="176" class="small">The two value weights always add up to 1.</text>
+  </svg>
+  <figcaption>At a key only that key's value counts. So the curve goes through every key, and there the two slopes decide its direction.</figcaption>
+</figure>
+
+<p>The slopes are values per second, so they are multiplied by the gap's length <var>d</var> = <var>t</var><sub>k+1</sub> − <var>t<sub>k</sub></var>:</p>
 
 <pre><code class="lang-text">p(s) = (2s³ − 3s² + 1) · v[k]  +  (s³ − 2s² + s) · d · out[k]
-     + (−2s³ + 3s²)   · v[k+1] +  (s³ − s²)      · d · in[k+1]</code></pre>
+     + (−2s³ + 3s²)   · v[k+1] +  (s³ − s²)      · d · in[k+1]
+
+v[k]      the value of key k
+out[k]    the slope after key k
+in[k+1]   the slope before key k+1</code></pre>
 
 <figure class="lab" data-lab="sample-channel" data-title="Sample a channel">
-  <figcaption>Drag the time along the line and change the rule. Watch where STEP jumps, where LINEAR has corners, and how the cubic curve follows the orange tangents and can pass above the keys.</figcaption>
+  <figcaption>Drag the orange point under the line, and change the rule. The thin dashed line is always LINEAR, to compare with. The short orange lines are the slopes that the keys of CUBICSPLINE store.</figcaption>
 </figure>
 
 <h2 id="rotations"><span class="n">4</span>Rotations: slerp, the short way round</h2>
 
-<p>A rotation key is a unit quaternion: a point on a 4D sphere. A straight mix of two of them cuts through the sphere, so the result is shorter than 1 and turns at an uneven speed. Two fixes work:</p>
+<p>A rotation key is a <b>unit quaternion</b>: four numbers that are a point on a sphere with radius 1 in four dimensions. For turns about one axis this sphere is a circle, which a page can show. Two facts matter. The angle on the circle is <b>half</b> the angle of the turn. And <var>q</var> and −<var>q</var>, two opposite points, are the same rotation.</p>
+
+<p>A straight mix of two keys cuts through the circle. The result is shorter than 1, so it is not a rotation:</p>
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="An arc of a circle from key a to key b. A straight line joins them through the inside of the circle; its middle point is well inside the circle, not on it.">
-      <path d="M40,120 A120,120 0 0 1 280,120" class="surface"/>
-      <line x1="62" y1="62" x2="258" y2="62" class="arrow bad thick"/>
-      <circle cx="62" cy="62" r="6" class="mem"/><circle cx="258" cy="62" r="6" class="mem"/>
-      <circle cx="160" cy="62" r="5" class="bad"/>
-      <text x="160" y="84" class="mid small t-bad">length 0.71</text>
-      <text x="50" y="50" class="small">a</text><text x="262" y="50" class="small">b</text>
+    <svg viewBox="0 0 320 140" role="img" aria-label="A half circle with radius 1. Key a and key b lie on it, a quarter of the circle apart. A straight line joins them; its middle point is inside the circle, at 0.71 from the center.">
+      <path d="M60,120A100,100 0 0 1 260,120" class="surface"/>
+      <line x1="160" y1="120" x2="160" y2="53" class="arrow bad dashed"/>
+      <line x1="89.3" y1="49.3" x2="230.7" y2="49.3" class="arrow bad thick"/>
+      <circle cx="89.3" cy="49.3" r="6" class="mem"/><circle cx="230.7" cy="49.3" r="6" class="mem"/>
+      <circle cx="160" cy="49.3" r="5" class="bad"/><circle cx="160" cy="120" r="3" class="solid"/>
+      <text x="170" y="90" class="small t-bad">length 0.71</text>
+      <text x="72" y="46" class="small">a</text><text x="242" y="46" class="small">b</text>
     </svg>
     <h4>Plain mix</h4>
-    <p>Between two rotations 90° apart the middle has length 0.71: it is not a rotation until it is normalized, and its speed is uneven.</p>
+    <p>Between two rotations 180° apart the middle has length 0.71. Between two that are 90° apart it has 0.92. Divide by the length (<b>normalize</b>) and it is a rotation again, but the turn is slower at the keys and faster in the middle.</p>
   </div>
   <div class="good">
-    <svg viewBox="0 0 320 140" role="img" aria-label="The same arc; the middle point lies on the arc, half-way between a and b.">
-      <path d="M40,120 A120,120 0 0 1 280,120" class="surface"/>
-      <path d="M62,62 A120,120 0 0 1 258,62" class="arrow ok thick"/>
-      <circle cx="62" cy="62" r="6" class="mem"/><circle cx="258" cy="62" r="6" class="mem"/>
-      <circle cx="160" cy="21" r="5" class="ok"/>
-      <text x="160" y="44" class="mid small t-ok">length 1</text>
-      <text x="50" y="50" class="small">a</text><text x="262" y="50" class="small">b</text>
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same half circle; the way from a to b goes along the arc, and its middle point is on the circle, at length 1.">
+      <path d="M60,120A100,100 0 0 1 260,120" class="surface"/>
+      <line x1="160" y1="120" x2="160" y2="24" class="arrow ok dashed"/>
+      <path d="M89.3,49.3A100,100 0 0 1 230.7,49.3" class="arrow ok thick"/>
+      <circle cx="89.3" cy="49.3" r="6" class="mem"/><circle cx="230.7" cy="49.3" r="6" class="mem"/>
+      <circle cx="160" cy="20" r="5" class="ok"/><circle cx="160" cy="120" r="3" class="solid"/>
+      <text x="170" y="90" class="small t-ok">length 1</text>
+      <text x="72" y="46" class="small">a</text><text x="242" y="46" class="small">b</text>
     </svg>
     <h4>Slerp</h4>
-    <p>Moves along the arc at a constant speed. Close keys (an angle near 0) use the normalized mix, which is the same there and has no division by a tiny sine.</p>
+    <p><b>Spherical linear interpolation</b> goes along the arc at a constant speed. For two close keys the arc is almost straight. The normalized mix is then the same, and it does not divide by a tiny sine.</p>
   </div>
 </div>
 
 <div class="formula">
-  <p class="eq">slerp(a, b, s) = (sin((1 − s)·θ) · a + sin(s·θ) · b) / sin θ&nbsp;&nbsp;&nbsp;&nbsp;cos θ = a · b</p>
+  <p class="eq">slerp(a, b, s) = (w<sub>a</sub> · a + w<sub>b</sub> · b) / sin θ</p>
+  <p class="eq">w<sub>a</sub> = sin((1 − s) · θ)&nbsp;&nbsp;&nbsp;&nbsp;w<sub>b</sub> = sin(s · θ)</p>
   <dl>
-    <dt>a · b &lt; 0</dt><dd>use −b: <var>q</var> and −<var>q</var> are the same rotation, and −<var>b</var> is the short way round</dd>
+    <dt>θ</dt><dd>the angle between the two keys on the circle: cos θ = a · b (the dot product)</dd>
+    <dt>a · b &lt; 0</dt><dd>use −<var>b</var> in place of <var>b</var>. It is the same rotation, and it is nearer to <var>a</var>: the <b>short way round</b></dd>
   </dl>
 </div>
+
+<figure class="lab" data-lab="mix-rotations" data-title="Mix two rotations">
+  <figcaption>Left are the two keys on the circle of quaternions and eight steps between them. Right is what the part does in those steps, drawn with the matrix each step gives.</figcaption>
+</figure>
 
 <h2 id="tree"><span class="n">5</span>The node tree: local to world</h2>
 
 <p>Nodes form a tree. A node's matrix is <b>local</b>: it places the node in its parent's space. Turning the shoulder turns the arm, the hand and everything below. To draw a mesh, the engine needs its node's <b>world</b> matrix, the product of all the local matrices from the root down:</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="An arm seen from the side: a base on the ground, an upper arm turned 30 degrees, a forearm turned another 40 degrees, and a hand at the end. Each joint has its local matrix. The hand's world matrix is base times upper arm times forearm times hand.">
-    <text x="20" y="22" class="title">An arm: each part turns in its parent's space</text>
+  <svg viewBox="0 0 760 250" role="img" aria-label="An arm seen from the side: a base on the ground, an upper arm turned 30 degrees from upright, a forearm turned another 40 degrees, and a hand at the end. Each joint has its local matrix. The hand's world matrix is base times upper arm times forearm times hand.">
+    <text x="20" y="22" class="title">Each part turns in its parent's space</text>
     <line x1="40" y1="220" x2="440" y2="220" class="surface"/>
     <rect x="80" y="196" width="60" height="24" class="solid"/>
     <text x="110" y="244" class="mid small">base: L₀</text>
-    <line x1="110" y1="196" x2="185" y2="66" class="arrow cpu thick"/>
+    <line x1="110" y1="196" x2="110" y2="128" class="grid"/>
+    <line x1="110" y1="196" x2="172.5" y2="87.7" class="arrow cpu thick"/>
     <circle cx="110" cy="196" r="6" class="mem"/>
-    <text x="160" y="150" class="small">upper arm: L₁</text>
-    <text x="126" y="182" class="small t-hot">30°</text>
-    <line x1="185" y1="66" x2="330" y2="40" class="arrow cpu thick"/>
-    <circle cx="185" cy="66" r="6" class="mem"/>
-    <text x="250" y="76" class="small">forearm: L₂</text>
-    <text x="196" y="86" class="small t-hot">+40°</text>
-    <circle cx="330" cy="40" r="6" class="mem"/>
-    <rect x="334" y="30" width="34" height="20" class="gpu"/>
-    <text x="378" y="44" class="small">hand: L₃</text>
+    <text x="156" y="146" class="small">upper arm: L₁</text>
+    <text x="114" y="144" class="small t-hot">30°</text>
+    <line x1="172.5" y1="87.7" x2="207.5" y2="27.1" class="grid"/>
+    <line x1="172.5" y1="87.7" x2="290" y2="45" class="arrow cpu thick"/>
+    <circle cx="172.5" cy="87.7" r="6" class="mem"/>
+    <text x="246" y="84" class="small">forearm: L₂</text>
+    <text x="206" y="58" class="small t-hot">+40°</text>
+    <circle cx="290" cy="45" r="6" class="mem"/>
+    <rect x="296" y="34" width="34" height="20" class="gpu"/>
+    <text x="338" y="48" class="small">hand: L₃</text>
 
     <text x="470" y="70" class="title">world matrices</text>
     <text x="470" y="98" class="mono small">W₀ = L₀</text>
@@ -248,7 +308,7 @@
   <figcaption>The order matters: <code class="lang-text">parent · local</code>, root on the left. Each local matrix is <code class="lang-text">T · R · S</code>: scale first, then rotate, then move.</figcaption>
 </figure>
 
-<p>A CPU walks the tree once, root first, and reuses each parent's world matrix. A GPU runs every node at once, on its own thread, and a thread cannot wait for another thread's result without a barrier. Two ways work:</p>
+<p>A CPU walks the tree once, root first, and uses each parent's world matrix again. A GPU works on many nodes at once, each on its own thread. A thread must not read another thread's result before a <b>barrier</b>, a point where all threads wait for each other. Two ways work:</p>
 
 <div class="vgrid">
   <div class="vcard">
@@ -260,7 +320,7 @@
       <path d="M178,99 L152,86 M128,74 L102,61 M78,49 L52,36" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
     </svg>
     <h4>Each node walks up</h4>
-    <p>Its thread multiplies its parents' local matrices itself. No waiting, depth steps per node. Fine for trees under ~30 deep.</p>
+    <p>Its thread multiplies the local matrices of all its parents itself. One barrier in all, but some work is done many times: a chain of 100 nodes takes 4950 multiplies.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="The same chain in levels: level 0, then a barrier, level 1, a barrier, and so on; each level reads the world matrices of the level above.">
@@ -270,18 +330,17 @@
       <text x="222" y="40" class="end small">barriers</text>
     </svg>
     <h4>Level by level</h4>
-    <p>One level of the tree per step, with a barrier between: one multiply per node, one barrier per level.</p>
+    <p>One level of the tree per step, and a barrier after each. One multiply per node: 99 for the same chain, but 99 barriers too.</p>
   </div>
 </div>
 
 <h2 id="clock"><span class="n">6</span>The clock: from the application, in small numbers</h2>
 
-<p>The clip time is <code class="lang-text">clipTime + (clock − startTime) · speed</code>, wrapped into the clip's length for a loop, held at an end, or turned around for a ping-pong (<a href="animation-blending.html#loops">Animation blending</a> has the loop modes). Two rules make it right:</p>
+<p>The time in the clip comes from a clock: <code class="lang-text">clipTime + (clock − startTime) · speed</code>. A loop wraps it into the clip's length (<a href="animation-blending.html#loops">Animation blending</a> has the other loop modes).</p>
 
-<ol class="flow">
-  <li class="cpu"><b>The application owns the clock.</b> It passes the time each frame: wall time in a game, a frame count in a test or a video export. The same frame then shows the same pose on every run.</li>
-  <li class="gpu"><b>The GPU adds small numbers.</b> A 32-bit float has 24 bits of precision. The larger the number, the larger the step between two floats.</li>
-</ol>
+<p><b>The application owns the clock.</b> It passes the time for each frame: real time in a game, a frame count in a test or a video export. The same frame then shows the same pose on every run.</p>
+
+<p><b>The numbers the GPU adds must be small.</b> A GPU computes in 32-bit floats, which have 24 bits of precision. The larger the number, the larger the step to the next float:</p>
 
 <div class="stats">
   <div><b>0.12 µs</b><span>step of a float near 1 s</span><small>2⁻²³ s</small></div>
@@ -292,7 +351,7 @@
 <p>So after a day the clock in floats can only move in 7.8 ms jumps, and frames 16.7 ms apart get 15.6 or 23.4 ms of motion: the animation stutters. The fix keeps the clock in doubles on the CPU and gives the GPU only small differences:</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 200" role="img" aria-label="A long time line of 24 hours. A base moves forward every 64 seconds. The CPU, in doubles, computes each clip's phase at the base. The GPU adds the seconds since the base, at most 64, so its float sum has steps of 8 microseconds or less.">
+  <svg viewBox="0 0 760 200" role="img" aria-label="A long time line of 24 hours. A base moves forward every 64 seconds. The CPU, in doubles, computes each clip's phase, its time at the base. The GPU adds the seconds since the base, at most 64, so its float sum has steps of 8 microseconds or less.">
     <text x="20" y="22" class="title">The base moves forward; the GPU only adds the last few seconds</text>
     <line x1="40" y1="90" x2="720" y2="90" class="arrow" marker-end="url(#ah)"/>
     <text x="40" y="112" class="small">0 h</text>
@@ -304,7 +363,7 @@
     <path d="M560,124 H640" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <text x="600" y="142" class="mid small t-gpu">&lt; 64 s</text>
     <rect x="40" y="152" width="320" height="38" rx="6" class="cpu"/>
-    <text x="52" y="168" class="small">CPU, double: phase = clip time at the base,</text>
+    <text x="52" y="168" class="small">CPU, double: phase = the clip's time at the base,</text>
     <text x="52" y="183" class="small">wrapped into one loop</text>
     <rect x="390" y="152" width="330" height="38" rx="6" class="gpu"/>
     <text x="402" y="168" class="small">GPU, float: t = phase + (clock − base) · speed</text>
@@ -314,23 +373,155 @@
 </figure>
 
 <figure class="lab" data-lab="clock-precision" data-title="Run the clock for a day">
-  <figcaption>Move the clock to many hours and watch the ball, sampled every frame at 60 Hz, start to stutter. Then subtract a base.</figcaption>
+  <figcaption>The dots are one ball in 24 frames at 60 frames per second. Red dots are more than 0.1 ms away from where they should be.</figcaption>
 </figure>
 
-<h2 id="pitfalls"><span class="n">7</span>Pitfalls</h2>
+<h2 id="example"><span class="n">7</span>Worked example: one channel at 1.1 seconds</h2>
 
-<dl class="pitfalls">
-  <div><dt>The animation runs faster on a faster computer</dt><dd>It adds a fixed step per frame. Pass real time (or a fixed step on purpose, for tests).</dd></div>
-  <div><dt>It stutters after the program has run for hours</dt><dd>The clock is a large float. Subtract a recent base before the float math.</dd></div>
-  <div><dt>Parts shrink or wobble while they turn</dt><dd>Rotations mixed without normalizing, or without slerp. Also check the quaternion order: glTF stores x, y, z, w.</dd></div>
-  <div><dt>A part spins the long way round</dt><dd>The mix did not flip the second key when their dot product was negative.</dd></div>
-  <div><dt>A part flies to the origin</dt><dd>The child was multiplied in the wrong order (<code class="lang-text">local · parent</code>), or a static parent's matrix was left out.</dd></div>
-  <div><dt>A moving part smears under TAA</dt><dd>Its motion vectors use the matrix of this frame for both frames. Keep last frame's matrix too.</dd></div>
-</dl>
+<p>Take the start values of <a href="#sampling">the first lab</a>. The channel is the height of a lift in meters. Its keys are at 0, 0.8, 1.6, 2.4 and 3.2 s, with the values 0.2, 0.9, 0.4, 0.75 and 0.3. For CUBICSPLINE, key 1 has the slope 0.6 per second and key 2 the slope −0.4. What is the height at 1.1 s?</p>
 
-<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="The gap between key 1, height 0.9 at 0.8 seconds, and key 2, height 0.4 at 1.6 seconds, drawn large. At 1.1 seconds STEP gives 0.9, CUBICSPLINE 0.840 and LINEAR 0.7125.">
+    <path d="M90,210H520" class="arrow" marker-end="url(#ah)"/><path d="M90,210V34" class="arrow" marker-end="url(#ah)"/>
+    <text x="98" y="40" class="small">height</text><text x="528" y="214" class="small">t</text>
+    <path d="M90,57H490V142" class="arrow"/>
+    <path d="M90,57L490,142" class="arrow dashed"/>
+    <path d="M90.0,57.0L102.5,54.8L115.0,53.3L127.5,52.4L140.0,52.1L152.5,52.4L165.0,53.2L177.5,54.5L190.0,56.3L202.5,58.4L215.0,61.0L227.5,63.9L240.0,67.2L252.5,70.7L265.0,74.4L277.5,78.4L290.0,82.5L302.5,86.8L315.0,91.1L327.5,95.5L340.0,100.0L352.5,104.4L365.0,108.8L377.5,113.1L390.0,117.2L402.5,121.3L415.0,125.1L427.5,128.7L440.0,132.0L452.5,135.1L465.0,137.8L477.5,140.1L490.0,142.0" class="arrow gpu thick"/>
+    <line x1="240" y1="44" x2="240" y2="210" class="arrow hot dashed"/>
+    <circle cx="90" cy="57" r="7" class="mem"/><circle cx="490" cy="142" r="7" class="mem"/>
+    <circle cx="240" cy="57" r="5" class="hot"/><circle cx="240" cy="67.2" r="5" class="hot"/><circle cx="240" cy="88.9" r="5" class="hot"/>
+    <text x="82" y="62" class="end small">0.9</text><text x="502" y="146" class="small">key 2: 0.4</text>
+    <text x="90" y="226" class="mid small">0.8 s</text><text x="240" y="226" class="mid small t-hot">1.1 s</text><text x="490" y="226" class="mid small">1.6 s</text>
+    <text x="600" y="60" class="small">STEP</text><text x="740" y="60" class="end mono">0.900</text>
+    <text x="600" y="84" class="small">CUBICSPLINE</text><text x="740" y="84" class="end mono">0.840</text>
+    <text x="600" y="108" class="small">LINEAR</text><text x="740" y="108" class="end mono">0.7125</text>
+  </svg>
+  <figcaption>From top to bottom at 1.1 s: STEP (thin line), CUBICSPLINE (green) and LINEAR (dashed).</figcaption>
+</figure>
 
-<p>RASM poses animated nodes on the GPU, so the CPU pays nothing per animated entity per frame. The import keeps only the part of a glTF node tree that a clip moves. The <code>Animate</code> pass, a compute pass that the first scene view of a graph adds, writes each animated sub-mesh's matrices, which every view of the frame reads: the shaded view and every shadow map. A skinned mesh's clips move its joints instead, and a second pass skins its vertices: see <a href="skinning.html#in-rasm">Skinning</a>. A morphed mesh's clips also move its weights, which the same pass writes for the <code>Skin</code> pass: see <a href="morph-targets.html#in-rasm">Morph targets</a>.</p>
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>At 1.1 s</th><th>At 1.3 s</th></tr>
+  <tr><td>Find the keys</td><td>the middle key of 0 to 4 is key 2, at 1.6 s: too late. The middle of 0 to 2 is key 1, at 0.8 s: not too late. So keys 1 and 2.</td><td>keys 1 and 2</td></tr>
+  <tr><td>s</td><td>(1.1 − 0.8) / 0.8 = 0.375</td><td>0.625</td></tr>
+  <tr><td>STEP</td><td>0.9</td><td>0.9</td></tr>
+  <tr><td>LINEAR</td><td>0.625 · 0.9 + 0.375 · 0.4 = 0.7125</td><td>0.5875</td></tr>
+  <tr><td>CUBICSPLINE</td><td>0.684 · 0.9 + 0.146 · 0.8 · 0.6 + 0.316 · 0.4 − 0.088 · 0.8 · (−0.4) = 0.840</td><td>0.647</td></tr>
+</table>
+</div>
+
+<p><b>From the value to the world.</b> The lift stands at x = 3 m, and a lamp hangs 0.2 m below its platform. Nothing turns, so the matrices only add their moves:</p>
+
+<div class="stats">
+  <div><b>(3, 0, 0)</b><span>the lift's place, W₀ = L₀</span><small>a static matrix</small></div>
+  <div><b>(3, 0.7125, 0)</b><span>the platform, W₁ = W₀ · L₁</span><small>L₁ holds the sampled height</small></div>
+  <div><b>(3, 0.5125, 0)</b><span>the lamp, W₂ = W₁ · L₂</span><small>0.7125 − 0.2: no key of its own</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two arrows for one second of motion: a short one at 60 frames per second, one more than twice as long at 144.">
+      <text x="16" y="36" class="small">60 fps</text>
+      <line x1="16" y1="50" x2="100" y2="50" class="arrow thick" marker-end="url(#ah)"/>
+      <text x="16" y="86" class="small">144 fps</text>
+      <line x1="16" y1="100" x2="218" y2="100" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>Faster on a faster computer</h4>
+    <p>The clock gets the same step every frame, and a fast computer draws more frames.</p>
+    <p class="cost"><b>Fix:</b> pass the real time. Use a fixed step only on purpose, for tests and video.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Nine positions of a ball after 24 hours: equal gaps, then one gap that is one and a half times as wide.">
+      <line x1="12" y1="65" x2="228" y2="65" class="grid"/>
+      <circle cx="23" cy="65" r="6" class="bad"/><circle cx="46.4" cy="65" r="6" class="bad"/><circle cx="69.9" cy="65" r="6" class="bad"/><circle cx="93.3" cy="65" r="6" class="bad"/><circle cx="116.7" cy="65" r="6" class="bad"/><circle cx="140.2" cy="65" r="6" class="bad"/><circle cx="175.3" cy="65" r="6" class="bad"/><circle cx="198.8" cy="65" r="6" class="bad"/><circle cx="222.2" cy="65" r="6" class="bad"/>
+      <line x1="146" y1="88" x2="169" y2="88" class="arrow bad"/>
+      <text x="158" y="106" class="mid small t-bad">a jump</text>
+      <text x="16" y="36" class="small">9 frames, after 24 hours</text>
+    </svg>
+    <h4>It stutters after some hours</h4>
+    <p>The clock is a large float, so it can only move in large steps.</p>
+    <p class="cost"><b>Fix:</b> subtract a recent base in doubles, before the float math.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A blade at key a and at key b with full length, and between them a blade with only 0.71 of the length.">
+      <circle cx="120" cy="108" r="84" class="grid"/>
+      <line x1="120" y1="108" x2="204" y2="108" class="arrow mem thick"/>
+      <line x1="120" y1="108" x2="36" y2="108" class="arrow mem thick"/>
+      <line x1="120" y1="108" x2="120" y2="66" class="arrow bad thick"/>
+      <circle cx="120" cy="108" r="5" class="solid"/>
+      <text x="128" y="62" class="small t-bad">too short</text>
+      <text x="208" y="100" class="small">a</text><text x="26" y="100" class="small">b</text>
+    </svg>
+    <h4>Parts shrink while they turn</h4>
+    <p>The rotations are mixed and not normalized. If they are wrong at the keys too, look at the order of the four numbers: glTF stores x, y, z, w.</p>
+    <p class="cost"><b>Fix:</b> slerp, or normalize the mix.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="From key a to key b, 90 degrees apart, the part turns 270 degrees the other way.">
+      <path d="M168,66A48,48 0 1 1 111,18.9" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <path d="M150,66A30,30 0 0 0 120,36" class="arrow ok dashed"/>
+      <circle cx="168" cy="66" r="6" class="mem"/><circle cx="120" cy="18" r="6" class="mem"/>
+      <text x="182" y="70" class="small">a</text><text x="132" y="16" class="small">b</text>
+      <text x="34" y="118" class="mid small t-bad">270°</text>
+    </svg>
+    <h4>A part spins the long way round</h4>
+    <p>The dot product of the two keys is negative, and the mix did not flip one of them.</p>
+    <p class="cost"><b>Fix:</b> use −<var>b</var> when <code class="lang-text">a · b &lt; 0</code>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The base and the upper arm stand at the right place, but the forearm lies on the ground near the origin, away from the elbow.">
+      <line x1="10" y1="112" x2="230" y2="112" class="surface"/>
+      <line x1="150" y1="110" x2="184" y2="50" class="arrow cpu thick"/>
+      <circle cx="150" cy="108" r="5" class="mem"/><circle cx="184" cy="50" r="5" class="mem"/>
+      <line x1="30" y1="106" x2="88" y2="84" class="arrow bad thick"/>
+      <circle cx="30" cy="106" r="5" class="bad"/>
+      <line x1="174" y1="46" x2="96" y2="76" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="40" y="70" class="mid small t-bad">the forearm</text>
+      <text x="192" y="42" class="small">elbow</text>
+    </svg>
+    <h4>A part flies to the origin</h4>
+    <p>The matrices are multiplied in the wrong order (<code class="lang-text">local · parent</code>), or a parent that does not move was left out.</p>
+    <p class="cost"><b>Fix:</b> <code class="lang-text">parent world · local</code>, for every parent.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A wheel spoke that turns, with fading copies of itself behind it.">
+      <line x1="120" y1="112" x2="42" y2="67" class="arrow bad thick o-25"/>
+      <line x1="120" y1="112" x2="75" y2="34" class="arrow bad thick o-50"/>
+      <line x1="120" y1="112" x2="120" y2="22" class="arrow thick"/>
+      <circle cx="120" cy="112" r="6" class="solid"/>
+      <path d="M142,26A88,88 0 0 1 186,54" class="arrow" marker-end="url(#ah)"/>
+      <text x="40" y="36" class="mid small t-bad">the trail</text>
+    </svg>
+    <h4>A moving part leaves a trail</h4>
+    <p><a href="taa.html">Temporal anti-aliasing</a> needs each pixel's motion. This part used this frame's matrix for the last frame too, so its motion is zero.</p>
+    <p class="cost"><b>Fix:</b> keep last frame's world matrix.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A wheel must turn once a second. An artist sets two rotation keys: 0° at 0 s and 360° at 1 s, with LINEAR. What does the wheel do? How many keys does it need?</summary>
+  <p>It stands still. 0° and 360° are the same rotation: the second key is −<var>q</var>, the dot product is negative, and the flip makes the two keys equal. The short way between two rotations is never more than 180°. So two keys must be less than 180° apart: 0°, 120°, 240° and 360°, four keys, are enough.</p>
+</details>
+
+<details class="quiz">
+  <summary>You play a CUBICSPLINE clip at half speed. Do the keys need new slopes, or is there a risk that the motion gets jagged?</summary>
+  <p>Neither. The speed changes how fast the clip's time moves, and the channel is a function of the clip's time. Its slopes are per second of that time. At half speed the engine only asks for twice as many points of the same curve.</p>
+</details>
+
+<details class="quiz">
+  <summary>A clip of 2 s loops, and the clock is at 24 h. Someone wraps the time into 0 to 2 s on the GPU, before anything else. Does this cure the stutter?</summary>
+  <p>No. The clock was already rounded to steps of 7.8 ms when it became a float. The wrapped time is small, but it is still one of those steps. The subtraction or the wrap must come first, in doubles.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>RASM poses animated nodes on the GPU, so an animated entity costs the CPU nothing per frame. The <code>Animate</code> pass is a compute pass that the first scene view of a graph adds. It writes the matrices of each animated sub-mesh once, and every view of the frame reads them: the shaded view and every shadow map. The same pass writes the joints of a <a href="skinning.html#in-rasm">skinned</a> mesh and the weights of a <a href="morph-targets.html#in-rasm">morphed</a> one, which the <code>Skin</code> pass then uses.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 360" role="img" aria-label="The CPU calls setAnimationTime every frame and playAnimation on a change; a change writes a row of the animated entity table. The animation pool holds the nodes, the samplers, the channel table and the keys of each mesh, written once at load. The Animate pass runs one group of 64 threads per table row: it samples each node's channels into the pose buffer as local matrices and each morph weight into the morph weight buffer, walks up the parents into world matrices, then writes an InstanceTransform per animated sub-mesh into this slot's buffer, with previousWorld from the other slot. Culling, the scene passes and the shadow views read the transforms through getWorldMatrix.">
@@ -381,7 +572,7 @@
     <line x1="300" y1="322" x2="300" y2="344" class="arrow mem" marker-end="url(#ah-mem)"/>
     <text x="312" y="352" class="small">Cull, Scene, Transparent, every shadow view: getWorldMatrix</text>
   </svg>
-  <figcaption>An instance row with <code>animationRow</code> = −1 keeps its own matrices, so a static mesh runs the same code as before. A playing entity's rows point at its transforms.</figcaption>
+  <figcaption>An instance row with <code>animationRow</code> = −1 keeps its own matrices. A playing entity's rows point at its transforms.</figcaption>
 </figure>
 
 <p>The pass finds a node's samplers in the channel table: one row of ints per clip, with three per node and then one per morph weight. A weights sampler is split at import into one sampler per target, so each weight has a channel of its own.</p>
@@ -416,24 +607,23 @@ const int32_t walk = engine.findAnimation(mesh, "Walk");
 if (walk >= 0)
     engine.playAnimation(entity, {.clip = static_cast&lt;uint32_t&gt;(walk), .startTime = seconds});</code></pre>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Which nodes</td><td>the whole tree</td><td><code>importAnimations</code> keeps a node when a clip moves it or a parent, and it holds a mesh or a kept child, and always keeps a skin's joint (a skinned mesh's own node is not kept: its matrix is ignored). The node of a morphed mesh with no skin is always kept: it places the morphed vertices. So is a socket, a named empty node under a kept one (<a href="attachments-root-motion.html#in-rasm">Attachments</a>). A kept node under static ones hangs below one extra node whose rest matrix is their world matrix. A model whose clips move no mesh has no animation. Kept nodes are stored parents first (<code>AnimationRaw::nodes</code>).</td></tr>
-  <tr><td>Clips</td><td>one at a time, or blended</td><td>Up to <code>MAX_ANIMATION_TRACKS</code> per entity on <code>MAX_ANIMATION_LAYERS</code> layers, cross-faded and blended (<a href="animation-blending.html">Animation blending</a>). A clip is <code>AnimationPlay::clip</code>, or <code>ALL_ANIMATION_CLIPS</code>: every clip at once, a node moved by the last clip that animates it. Every glTF animation keeps its index, also one left without channels. The nodes keep their glTF names (<code>findAnimationNode</code>).</td></tr>
-  <tr><td>Sampling</td><td>STEP, LINEAR (slerp), CUBICSPLINE</td><td>All three, in <code>sampleChannel</code> in <code>shaders/passes/animate.slang</code>, with a binary search. Close quaternions use the normalized mix (cos θ &gt; 0.9995). A weights sampler becomes one sampler per morph target, its value in x, and is sampled like a translation. A weight that <code>setMorphWeights</code> sets wins over its channel.</td></tr>
-  <tr><td>Local to world</td><td>walk up, or level by level</td><td>Walk up: each thread multiplies its node's parents itself, so any depth and any node count works. The 64 threads of a group go over the nodes in strides (<code>examples/12_animation</code> has a 100-node chain).</td></tr>
-  <tr><td>Clock</td><td>from the application, small floats</td><td><code>Renderer::setAnimationTime</code> sets a double. The base moves when the clock is <code>ANIMATION_REBASE_SECONDS</code> (64) past it or behind it (<code>getAnimationBase</code>), and each row gets its phase at the base (<code>getAnimationPhase</code>). A unit test checks the error stays under 0.1 ms after 24 hours.</td></tr>
-  <tr><td>Motion vectors</td><td>keep last frame's matrix</td><td>The pass reads last frame's world from the other slot's buffer (<code>PassBuilder::readPrevious</code> of the per-slot buffers) into <code>previousWorld</code>. A play, a stop and a growth of the buffers start the motion again for one frame (<code>AnimatedEntity::resetSync</code>), so TAA does not smear a jump.</td></tr>
-  <tr><td>Bounds</td><td>—</td><td>Culling multiplies the geometry's sphere by <code>getWorldMatrix</code>, the animated matrix, so a rigid part is culled where it is. A skinned part's sphere comes from its joints (<a href="skinning.html">Skinning</a>).</td></tr>
-  <tr><td>Mirroring</td><td>a negative scale turns the winding</td><td>The cull mode of a draw is chosen on the CPU from the rest pose. A sub-mesh whose clips can take a scale to 0 or below is drawn without face culling (<code>animationCanMirror</code>), so it shows right whichever way it turns.</td></tr>
-  <tr><td>Cost on the CPU</td><td>—</td><td>Nothing per frame per entity. A play, a stop or a move writes one row; the base moves once a minute and writes the playing rows. Entities with clip events or with fades that end are looked at when they need it (<a href="animation-blending.html#in-rasm">Animation blending</a>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Which nodes</td><td><code>importAnimations</code> keeps the nodes that a clip moves, itself or through a parent, and that hold a mesh or a kept child. It also keeps every joint of a skin, the node of a morphed mesh, and sockets (<a href="attachments-root-motion.html#in-rasm">Attachments</a>). The static parents above a kept node become one extra node with their world matrix. Nodes are stored parents first.</td></tr>
+  <tr><td>Clips</td><td>One clip, or every clip at once (<code>ALL_ANIMATION_CLIPS</code>: a node follows the last clip that moves it), or up to <code>MAX_ANIMATION_TRACKS</code> blended ones (<a href="animation-blending.html">Animation blending</a>). A clip has the same index as in the glTF file.</td></tr>
+  <tr><td>Sampling</td><td>All three rules, in <code>sampleChannel</code>, with a binary search. Two rotation keys with cos θ &gt; 0.9995 use the normalized mix.</td></tr>
+  <tr><td>Local to world</td><td>Each node walks up. The 64 threads of a group go over the nodes in strides, so a mesh may have any number of them (<code>examples/12_animation</code> bends a chain of 100).</td></tr>
+  <tr><td>Clock</td><td><code>Renderer::setAnimationTime</code> sets a double. <code>getAnimationBase</code> moves the base when the clock is <code>ANIMATION_REBASE_SECONDS</code> (64) past it, or behind it. <code>getAnimationPhase</code> gives each row its time at the base. A unit test checks that the error stays under 0.1 ms after 24 hours.</td></tr>
+  <tr><td>Motion vectors</td><td>The pass reads last frame's matrix from the other slot's buffer (<code>PassBuilder::readPrevious</code>). After a play, a stop or a growth of the buffers, one frame has no motion (<code>AnimatedEntity::resetSync</code>), so TAA does not smear a jump.</td></tr>
+  <tr><td>Culling</td><td>The bounds move with the animated matrix. A sub-mesh whose clips can take a scale to 0 or below is drawn without face culling (<code>animationCanMirror</code>), because a negative scale turns its triangles inside out.</td></tr>
+  <tr><td>CPU cost</td><td>A play, a stop or a move of the entity writes one row. The base moves about once a minute and then writes the rows of the playing entities.</td></tr>
 </table>
 </div>
 
-<p>See also the <a href="../api/scene.html#animation">API reference</a>, <a href="gpu-scene.html">the GPU scene tables</a>, <a href="skinning.html">Skinning</a> and <a href="taa.html#in-rasm">TAA</a>.</p>
+<p>See also the <a href="../api/scene.html#animation">API reference</a> and <a href="gpu-scene.html">the GPU scene tables</a>.</p>
 
 <h3>Where it lives in code</h3>
 
@@ -464,11 +654,10 @@ if (walk >= 0)
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Khronos Group, <i>glTF 2.0 Specification</i>, section 3.11 "Animations" and appendix C "Interpolation".</li>
-  <li>Ken Shoemake, <i>Animating Rotation with Quaternion Curves</i>, SIGGRAPH 1985: slerp.</li>
-  <li>Jason Gregory, <i>Game Engine Architecture</i>, chapter "Animation Systems".</li>
-  <li>Bruce Dawson, <i>Don't Store That in a Float</i>, Random ASCII blog, 2012: time in floats.</li>
-  <li><a href="coordinate-spaces.html">Coordinate spaces and the view matrix</a>, <a href="temporal-history.html">History buffers</a>.</li>
+  <li>The Khronos Group, <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations">glTF 2.0 Specification</a>, section 3.11 "Animations" and appendix C "Animation Sampler Interpolation Modes": the rules of section 3 and 4.</li>
+  <li>Ken Shoemake, <a href="https://www.cs.cmu.edu/~kiranb/animation/p245-shoemake.pdf">Animating Rotation with Quaternion Curves</a>, SIGGRAPH 1985: slerp.</li>
+  <li>Bruce Dawson, <a href="https://randomascii.wordpress.com/2012/02/13/dont-store-that-in-a-float/">Don't Store That in a Float</a>, 2012: why a clock in floats loses its precision.</li>
+  <li>Jason Gregory, <i>Game Engine Architecture</i>, the chapter "Animation Systems".</li>
 </ul>
 
 </main>

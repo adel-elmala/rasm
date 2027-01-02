@@ -36,6 +36,11 @@
 <h1>PBR shading</h1>
 <p class="lead">Physically based rendering (PBR) gives each pixel the color that real light would give it. It splits what a surface does to light into a few small formulas, each based on physics: how much light bounces off the top, how much goes in and comes out again, and how a rough surface spreads it. This page explains each formula and why it is there. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> A lamp shines on a surface and you look at it. Which color do you see, and why does metal look different from plastic?</p>
+  <p><b>Read first</b> <a href="color-spaces.html">Color spaces</a> (why light is added up in linear values). <a href="coordinate-spaces.html">Coordinate spaces</a> helps too: all directions on this page are in one space.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -122,7 +127,41 @@
 
 <h2 id="rendering-equation"><span class="n">2</span>The rendering equation, in plain words</h2>
 
-<p>James Kajiya wrote down the full answer in 1986. It is called the <b>rendering equation</b>:</p>
+<p>The light that reaches the eye from one point is a sum. Take each direction above the surface in turn, and ask how much light comes from there and how much of it the surface sends on to the eye:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A half sphere of directions above a surface point. Light arrives from many directions; one of them, l, is highlighted with a narrow wedge. Light leaves toward the eye. On the right, five steps: how much light arrives from l, times the slant n dot l, times the material's share toward the eye, added up over all directions, plus the light the point makes itself.">
+    <path d="M60,200 A150,150 0 0 1 360,200" class="dashed"/>
+    <polygon points="210,200 92.0,107.4 116.0,83.1" class="light o-50"/>
+    <line x1="65" y1="161" x2="166" y2="188" class="arrow light o-50" marker-end="url(#ah-light)"/>
+    <line x1="171" y1="55" x2="198" y2="156" class="arrow light o-50" marker-end="url(#ah-light)"/>
+    <line x1="249" y1="55" x2="222" y2="156" class="arrow light o-50" marker-end="url(#ah-light)"/>
+    <line x1="355" y1="161" x2="254" y2="188" class="arrow light o-50" marker-end="url(#ah-light)"/>
+    <line x1="104" y1="94" x2="204" y2="194" class="arrow light thick" marker-end="url(#ah-light)"/>
+    <text x="96" y="82" class="end title t-light">l</text>
+    <line x1="210" y1="200" x2="210" y2="58" class="arrow" marker-end="url(#ah)"/>
+    <text x="210" y="44" class="mid title">n</text>
+    <line x1="210" y1="200" x2="336" y2="92" class="arrow cpu thick" marker-end="url(#ah-cpu)"/>
+    <text x="346" y="84" class="title t-cpu">v, to the eye</text>
+    <line x1="30" y1="200" x2="390" y2="200" class="surface"/>
+    <circle cx="210" cy="200" r="5" class="cpu"/>
+    <text x="210" y="224" class="mid small">p</text>
+
+    <circle cx="470" cy="50" r="10" class="badge"/><text x="470" y="54" class="badge-n">1</text>
+    <text x="490" y="54" class="small">how much light arrives from l</text>
+    <circle cx="470" cy="86" r="10" class="badge"/><text x="470" y="90" class="badge-n">2</text>
+    <text x="490" y="90" class="small">× its slant: a low light counts less</text>
+    <circle cx="470" cy="122" r="10" class="badge"/><text x="470" y="126" class="badge-n">3</text>
+    <text x="490" y="126" class="small">× the share the material sends toward v</text>
+    <circle cx="470" cy="158" r="10" class="badge"/><text x="470" y="162" class="badge-n">4</text>
+    <text x="490" y="162" class="small">add this up over every direction l</text>
+    <circle cx="470" cy="194" r="10" class="badge"/><text x="470" y="198" class="badge-n">5</text>
+    <text x="490" y="198" class="small">+ the light that p makes itself</text>
+  </svg>
+  <figcaption>The wedge is one small piece of all directions. The sum takes every piece of the half sphere.</figcaption>
+</figure>
+
+<p>James Kajiya wrote this sum down in 1986. It is called the <b>rendering equation</b>:</p>
 
 <pre><code class="lang-text">Lo(p, v) = Le(p, v) + ∫ f(l, v) · Li(p, l) · (n·l) dl
 
@@ -305,11 +344,7 @@ Ei = the light's color × intensity × attenuation</code></pre>
 
 <h2 id="lambert"><span class="n">4</span>Diffuse: Lambert</h2>
 
-<p>Light that goes into a non-metal bounces around many times before it comes out. By then it has "forgotten" where it came from, so it leaves equally in all directions. A surface that does this is called <b>Lambertian</b>, and its BRDF is a constant:</p>
-
-<pre><code class="lang-text">f_diffuse = c / π
-
-c = the diffuse color (albedo), from 0 to 1 per channel</code></pre>
+<p>Light that goes into a non-metal bounces around many times before it comes out. Its first direction no longer matters, so it leaves equally in all directions. A surface that does this is called <b>Lambertian</b>:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="A Lambertian surface sends light equally in all directions. Two eyes at different places see the same brightness. Only the angle to the light matters, through n dot l.">
@@ -333,6 +368,14 @@ c = the diffuse color (albedo), from 0 to 1 per channel</code></pre>
   </svg>
   <figcaption>That is why a matte wall looks the same from every side. The diffuse color <var>c</var> must be in <b>linear</b> values, not sRGB values. See <a href="color-spaces.html">Color spaces</a>.</figcaption>
 </figure>
+
+<p>So its BRDF is a constant. It is the same for every <var>l</var> and every <var>v</var>:</p>
+
+<pre><code class="lang-text">f_diffuse = c / π
+
+c = the diffuse color (albedo), from 0 to 1 per channel</code></pre>
+
+<p>With one light, the diffuse part of the pixel is:</p>
 
 <div class="formula">
   <p class="eq">color = c / π · E · (n·l)</p>
@@ -472,13 +515,7 @@ f_specular  =  ─────────────────────�
 
 <h2 id="ggx"><span class="n">6</span><var>D</var>: the normal distribution (GGX)</h2>
 
-<p>The <b>normal distribution function</b> <var>D</var> says how the facet normals are spread around the surface normal <var>n</var>. The standard choice is <b>GGX</b>, also called <b>Trowbridge–Reitz</b> (Walter and others, 2007; Trowbridge and Reitz, 1975):</p>
-
-<pre><code class="lang-text">                     α²
-D(h)  =  ─────────────────────────────
-          π · ((n·h)² · (α² − 1) + 1)²</code></pre>
-
-<p><var>α</var> is the roughness of the facets. A small <var>α</var> means almost all facets face <var>n</var>: <var>D</var> is a tall, thin spike, and the highlight is small and bright. A large <var>α</var> spreads them: <var>D</var> is low and wide, and the highlight is big and dim. At <var>n</var>·<var>h</var> = 1, the formula gives its peak, 1 / (π <var>α</var>²).</p>
+<p>The <b>normal distribution function</b> <var>D</var> says how the facet normals are spread around the surface normal <var>n</var>. On a smooth surface almost all facets face <var>n</var>: <var>D</var> is a tall, thin spike, and the highlight is small and bright. On a rough surface the normals spread: <var>D</var> is low and wide, and the highlight is big and dim. The picture shows both, for three values of the roughness <var>r</var>:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 270" role="img" aria-label="Left: three GGX curves, each scaled so its peak is 1, for roughness 0.4, 0.6 and 0.8, against the angle between n and h from 0 to 60 degrees. Low roughness falls off within 10 degrees; high roughness stays above half at 30 degrees. Right: the real peak heights as bars: 12.4, 2.46 and 0.78.">
@@ -522,9 +559,17 @@ D(h)  =  ───────────────────────�
   <figcaption>A smooth surface puts its light into a tiny, very bright spot. A rough one spreads the same light out wide. Over the hemisphere, <var>D</var>(<var>h</var>) · (<var>n</var>·<var>h</var>) always adds up to 1, so a taller peak must be thinner: that is energy conservation built into <var>D</var>. GGX also has a long tail: a soft glow around the highlight, as real materials have.</figcaption>
 </figure>
 
+<p>These curves are <b>GGX</b>, also called <b>Trowbridge–Reitz</b> (Walter and others, 2007; Trowbridge and Reitz, 1975), the standard choice:</p>
+
+<pre><code class="lang-text">                     α²
+D(h)  =  ─────────────────────────────
+          π · ((n·h)² · (α² − 1) + 1)²</code></pre>
+
+<p><var>α</var> is the roughness of the facets. At <var>n</var>·<var>h</var> = 1 the formula gives its peak, 1 / (π <var>α</var>²).</p>
+
 <h3>Roughness: what artists set, and what the formula uses</h3>
 
-<p>Artists set a <b>perceptual roughness</b> <var>r</var> from 0 (mirror) to 1 (fully rough). If <var>α</var> = <var>r</var> directly, most of the visible change happens near 0, and the slider feels uneven. Squaring it fixes that: <b><var>α</var> = <var>r</var>²</b> (Burley, 2012). The glTF format defines its roughness this way too.</p>
+<p>Artists set a <b>perceptual roughness</b> <var>r</var> from 0 (mirror) to 1 (fully rough). If <var>α</var> = <var>r</var> directly, most of the visible change happens near 0. Squaring spreads the change evenly: <b><var>α</var> = <var>r</var>²</b> (Burley, 2012). The glTF format defines its roughness this way too.</p>
 
 <div class="table-wrap">
 <table>
@@ -536,7 +581,7 @@ D(h)  =  ───────────────────────�
 
 <div class="callout warn">
   <strong>Never use a roughness of 0</strong>
-  <p>At <var>r</var> = 0 the peak is infinite. A real shader must avoid that: it clamps <var>r</var> to a small minimum, for example 0.045, so that the numbers stay inside a 32-bit float and the highlight of a tiny point light does not flicker from pixel to pixel.</p>
+  <p>At <var>r</var> = 0 the peak is infinite, and the highlight of a point light is smaller than any pixel. So a shader clamps <var>r</var> to a small minimum. With 0.045 the peak is about 78,000: still very bright, but a number that a 32-bit float holds easily. The clamp also makes the highlight a little wider, so it flickers less from pixel to pixel. A shader that computes in 16-bit floats needs a higher minimum, such as 0.089.</p>
 </div>
 
 <h2 id="smith"><span class="n">7</span><var>G</var>: masking and shadowing (Smith)</h2>
@@ -750,9 +795,9 @@ cos θ = v·h  (the same as l·h)</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Material</th><th>Kind</th><th><var>F</var><sub>0</sub> (linear)</th><th>Diffuse</th></tr>
-  <tr><td>Water</td><td>non-metal</td><td>about 0.02</td><td>yes</td></tr>
-  <tr><td>Plastic, glass, wood, stone, skin</td><td>non-metal</td><td>about 0.03 to 0.05</td><td>yes, the material's color</td></tr>
-  <tr><td>Diamond</td><td>non-metal</td><td>about 0.17</td><td>yes</td></tr>
+  <tr><td>Water</td><td>non-metal</td><td>about 0.02</td><td>little: most of the light goes through</td></tr>
+  <tr><td>Plastic, wood, stone, skin</td><td>non-metal</td><td>about 0.03 to 0.05</td><td>yes, the material's color</td></tr>
+  <tr><td>Diamond</td><td>non-metal</td><td>about 0.17</td><td>little: most of the light goes through</td></tr>
   <tr><td>Iron</td><td>metal</td><td>(0.56, 0.57, 0.58)</td><td>none</td></tr>
   <tr><td>Copper</td><td>metal</td><td>(0.95, 0.64, 0.54)</td><td>none</td></tr>
   <tr><td>Gold</td><td>metal</td><td>(1.00, 0.71, 0.29)</td><td>none</td></tr>
@@ -880,7 +925,7 @@ cos θ = v·h  (the same as l·h)</code></pre>
 <p>A point light sends its light out over a sphere. At distance <var>d</var> the sphere has area 4π<var>d</var>², so the light per area falls as <b>1 / <var>d</var>²</b>.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 600 200" role="img" aria-label="A light on the left. The light that passes through one square at distance d spreads over four squares of the same size at distance 2d, so each gets a quarter.">
+  <svg viewBox="0 0 640 200" role="img" aria-label="A light on the left. The light that passes through one square at distance d spreads over four squares of the same size at distance 2d, so each gets a quarter.">
     <line x1="60" y1="100" x2="440" y2="60" class="arrow light dashed"/>
     <line x1="60" y1="100" x2="440" y2="140" class="arrow light dashed"/>
     <circle cx="60" cy="100" r="12" class="light"/>
@@ -900,9 +945,7 @@ cos θ = v·h  (the same as l·h)</code></pre>
   <figcaption>Twice as far means a quarter of the light. That is physics, and PBR uses it as it is.</figcaption>
 </figure>
 
-<p>The problem: 1 / <var>d</var>² never reaches 0. Every light then touches every pixel in the scene, and a renderer that sorts lights into tiles or clusters cannot skip any of them. Engines add a <b>range</b>: a distance where the light ends. To end it smoothly, they multiply by a window that is 1 near the light and falls to 0 at the range (Karis, 2013):</p>
-
-<pre><code class="lang-text">attenuation(d) = 1 / d²  ·  clamp(1 − (d / range)⁴, 0, 1)²</code></pre>
+<p>The problem: 1 / <var>d</var>² never reaches 0. Every light then touches every pixel in the scene, and a renderer that sorts lights into tiles or clusters cannot skip any of them. Engines add a <b>range</b>: a distance where the light ends. To end it smoothly, they multiply by a <b>window</b>: a factor that is 1 near the light and falls to 0 at the range (Karis, 2013).</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 270" role="img" aria-label="Left: 1 over d squared and the windowed version for a range of 10, from distance 2 to 10. They match closely up to about 5 and the windowed one reaches 0 at 10. Right: the window alone, flat at 1 until about 5, then falling to 0 at 10.">
@@ -935,6 +978,8 @@ cos θ = v·h  (the same as l·h)</code></pre>
   <figcaption>The window hardly changes the light near the source (it is still 0.88 at half the range), and it brings the light to exactly 0 at the range. Without the square on the window, its slope at the range would not be 0, and a faint edge could show.</figcaption>
 </figure>
 
+<pre><code class="lang-text">attenuation(d) = 1 / d²  ·  clamp(1 − (d / range)⁴, 0, 1)²</code></pre>
+
 <div class="table-wrap">
 <table>
   <tr><th>Distance <var>d</var> (range 10)</th><th>1</th><th>2</th><th>5</th><th>8</th><th>9</th><th>10</th></tr>
@@ -946,18 +991,14 @@ cos θ = v·h  (the same as l·h)</code></pre>
 
 <h3>The spot cone</h3>
 
-<p>A spot light is a point light times a <b>cone factor</b>. The factor depends on the angle θ between the spot's axis and the line to the pixel. Inside the <b>inner</b> angle it is 1, outside the <b>outer</b> angle it is 0, and between them it fades smoothly. glTF (<samp>KHR_lights_punctual</samp>) writes it with cosines, so the shader needs no angle at all, only a dot product:</p>
-
-<pre><code class="lang-text">scale  = 1 / max(cos(inner) − cos(outer), 0.001)
-offset = −cos(outer) · scale
-cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
+<p>A spot light is a point light times a <b>cone factor</b>. The factor depends on the angle θ between the spot's axis and the line to the pixel. Inside the <b>inner</b> angle it is 1, outside the <b>outer</b> angle it is 0, and between them it fades smoothly:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="Left: a spot light's cone from above, with a bright inner cone and a fading ring out to the outer angle. Right: the cone factor against the angle: 1 up to the inner angle, a smooth fall to 0 at the outer angle, 0 beyond.">
-    <path d="M150,20 L40,190 L260,190 Z" class="light"/>
-    <path d="M150,20 L95,190 L205,190 Z" class="hot"/>
+    <path d="M150,20 L81.3,190 L218.7,190 Z" class="light"/>
+    <path d="M150,20 L107.6,190 L192.4,190 Z" class="hot"/>
     <circle cx="150" cy="20" r="8" class="light"/>
-    <text x="150" y="150" class="mid small">cone = 1</text>
+    <text x="150" y="176" class="mid small">cone = 1</text>
     <text x="280" y="60" class="small">inner 14°: full light</text>
     <text x="280" y="80" class="small">14° to 22°: fades</text>
     <text x="280" y="100" class="small">outer 22°: no light</text>
@@ -970,8 +1011,14 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
     <text x="414" y="54" class="end small">1</text>
     <text x="414" y="184" class="end small">0</text>
   </svg>
-  <figcaption>The square at the end makes the fade start and end softly. Inner 14°, outer 22°, as the spot lamp of <code>examples/07_lights</code>.</figcaption>
+  <figcaption>A spot light with an inner angle of 14° and an outer angle of 22°.</figcaption>
 </figure>
+
+<p>glTF (<samp>KHR_lights_punctual</samp>) writes the factor with cosines. Then the shader needs no angle, only a dot product: cos θ. The square at the end makes the light reach 0 softly.</p>
+
+<pre><code class="lang-text">scale  = 1 / max(cos(inner) − cos(outer), 0.001)
+offset = −cos(outer) · scale
+cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
 
 <div class="callout">
   <strong>Light units</strong>
@@ -1067,7 +1114,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
       <text x="265" y="130" class="mid small">not lit by it</text>
     </svg>
     <h4>Emission</h4>
-    <p>The <var>L<sub>e</sub></var> term. The emitted color is added to the result as it is, with no BRDF and no lights. A screen or a lamp shade glows even in a dark room. Emission does not light other objects unless something else (a light, GI, bloom) makes it.</p>
+    <p>The <var>L<sub>e</sub></var> term. The emitted color is added to the result as it is, with no BRDF and no lights. A screen or a lamp shade glows even in a dark room. Emission does not light other objects unless something else, such as a light or GI, does it.</p>
   </div>
 </div>
 
@@ -1083,12 +1130,18 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
 
 <p>The simplest tone map is Reinhard: <var>c</var> / (<var>c</var> + 1), which maps 1 to 0.5 and 3 to 0.75. Others (ACES, AgX) keep colors and contrast better; see <a href="tone-mapping.html">Tone mapping</a>. For the encode, see <a href="color-spaces.html">Color spaces</a>.</p>
 
-<h2 id="example"><span class="n">12</span>Worked example</h2>
+<h2 id="example"><span class="n">12</span>Worked example: one pixel by hand</h2>
 
-<p>One pixel, by hand. A grey plastic surface: base color 0.8, metallic 0, roughness <var>r</var> = 0.5. One directional light with <var>E</var> = 1. The light and the eye are both 30° from the normal, on opposite sides. So <var>h</var> = <var>n</var>: the eye sees the center of the highlight.</p>
+<p>A grey plastic surface: base color <var>c</var> = 0.8, metallic 0, roughness <var>r</var> = 0.5. One directional light with <var>E</var> = 1. The light and the eye are both 30° from the normal, on opposite sides. So <var>h</var> = <var>n</var>: the eye sees the center of the highlight. These are the start values of <a href="#point-lab">the lab below</a>.</p>
+
+<div class="legend">
+  <span><i class="hot"></i>specular</span>
+  <span><i class="gpu"></i>diffuse</span>
+</div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 200" role="img" aria-label="The surface with normal n. The light direction l is 30 degrees to the left of n and the view direction v is 30 degrees to the right, so the half vector h equals n.">
+  <svg viewBox="0 0 760 200" role="img" aria-label="Left: the surface with normal n. The light direction l is 30 degrees to the left of n and the view direction v is 30 degrees to the right, so the half vector h equals n. Right: the pixel as one bar: 0.212 of diffuse and 0.058 of specular, together 0.270.">
+    <g transform="translate(-200,0)">
     <line x1="230" y1="160" x2="530" y2="160" class="surface"/>
     <line x1="380" y1="160" x2="380" y2="40" class="arrow hot" marker-end="url(#ah-hot)"/>
     <text x="380" y="28" class="mid title t-hot">n = h</text>
@@ -1104,6 +1157,14 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
     <text x="363" y="98" class="mid small">30°</text>
     <text x="397" y="98" class="mid small">30°</text>
     <circle cx="380" cy="160" r="4" class="cpu"/>
+    </g>
+    <text x="440" y="44" class="title">The pixel: 0.270</text>
+    <rect x="440" y="62" width="211.7" height="34" class="gpu"/>
+    <rect x="651.7" y="62" width="58.3" height="34" class="accent"/>
+    <text x="546" y="84" class="mid small">diffuse 0.212</text>
+    <text x="681" y="114" class="mid small t-hot">specular 0.058</text>
+    <text x="440" y="146" class="small">In the center of this highlight, the specular light</text>
+    <text x="440" y="162" class="small">is about a fifth of what the eye sees.</text>
   </svg>
 </figure>
 
@@ -1131,32 +1192,120 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
 </table>
 </div>
 
-<p>Now change one thing at a time and compare the pixel:</p>
+<p id="point-lab">Now change it. The shape around the point is the light that leaves in each direction: the green part is diffuse, the orange part is specular. Its size always fits the picture, so the number under it says how much light its longest direction stands for.</p>
 
-<div class="stats">
-  <div><b>0.270</b><span>the setup above: grey plastic, light at 30°</span><small>specular 0.067</small></div>
-  <div><b>0.185</b><span>the light moved to 50°</span><small>specular 0.043, n·l 0.643</small></div>
-  <div><b>1.31</b><span>the first setup, but gold</span><small>specular 1.51, diffuse 0</small></div>
+<figure class="lab" data-lab="pbr-point" data-title="Shade one point">
+  <figcaption>Move the light to 50°: the pixel falls to 0.185, because <var>h</var> leaves the normal and the light arrives at a lower slant. Put it back at 30° and choose the bright metal (base color 0.9): no green is left, and the pixel is 1.31. Then lower the roughness.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>One change</th><th><var>D</var></th><th>specular</th><th>diffuse</th><th><var>n</var>·<var>l</var></th><th>pixel</th></tr>
+  <tr><td>the start: grey plastic, light at 30°</td><td>5.093</td><td>0.0673</td><td>0.2445</td><td>0.866</td><td><b>0.270</b></td></tr>
+  <tr><td>the light at 50°, so <var>h</var> is 10° from <var>n</var></td><td>2.415</td><td>0.0430</td><td>0.2443</td><td>0.643</td><td><b>0.185</b></td></tr>
+  <tr><td>a bright metal: base color 0.9, metallic 1</td><td>5.093</td><td>1.51</td><td>0</td><td>0.866</td><td><b>1.31</b></td></tr>
+</table>
 </div>
 
-<p><b>Light at 50°</b>, while the eye stays at 30° on the other side. Then <var>h</var> is 10° away from <var>n</var>: <var>D</var> falls from 5.09 to 2.41 and the specular from 0.067 to 0.043. The diffuse hardly changes, but <var>n</var>·<var>l</var> drops to 0.643, and the pixel becomes 0.185.</p>
+<p>The metal's pixel is above 1. That is normal for a highlight, and tone mapping brings it back into the screen's range.</p>
 
-<p><b>Gold</b> (<var>F</var><sub>0</sub> = 0.9, metallic 1) in the first setup: the diffuse is 0, the specular is 5.093 · 0.330 · 0.900 = 1.51, and the pixel is 1.31. That is above 1, which is normal for a highlight on metal; tone mapping takes care of it.</p>
+<h2 id="pitfalls"><span class="n">13</span>What goes wrong</h2>
 
-<h2 id="pitfalls"><span class="n">13</span>Pitfalls</h2>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same ball twice. The right one has full color, the wrong one is pale.">
+      <circle cx="68" cy="56" r="38" class="cpu"/>
+      <circle cx="56" cy="42" r="8" class="light"/>
+      <circle cx="172" cy="56" r="38" class="box"/>
+      <circle cx="160" cy="42" r="8" class="light"/>
+      <text x="68" y="118" class="mid small">right</text>
+      <text x="172" y="118" class="mid small t-bad">washed out</text>
+    </svg>
+    <h4>Pale colors, wrong highlights</h4>
+    <p>A color texture was read as plain numbers, or a roughness texture as sRGB.</p>
+    <p class="cost"><b>Fix:</b> sRGB formats for color, plain (UNORM) formats for data (<a href="color-spaces.html">Color spaces</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four triangles that should show one round highlight. The highlight is bright at the corners of the triangles and dim inside them.">
+      <polygon points="120,62 40,20 200,20" class="paper"/><polygon points="120,62 200,20 200,104" class="paper"/>
+      <polygon points="120,62 200,104 40,104" class="paper"/><polygon points="120,62 40,104 40,20" class="paper"/>
+      <polygon points="120,28 127,50 158,42 138,62 158,82 127,74 120,96 113,74 82,82 102,62 82,42 113,50" class="light"/>
+      <text x="120" y="124" class="mid small t-bad">a star, not a round spot</text>
+    </svg>
+    <h4>Highlights follow the triangles</h4>
+    <p>Between two vertices the interpolated normal is shorter than 1, so <var>n</var>·<var>h</var> is too small there.</p>
+    <p class="cost"><b>Fix:</b> normalize <var>n</var>, <var>v</var> and <var>l</var> for each pixel.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two frames of the same ball. A few single bright pixels are in different places in each frame.">
+      <circle cx="68" cy="56" r="38" class="box"/><circle cx="172" cy="56" r="38" class="box"/>
+      <path d="M52,38h7v7h-7zM66,46h7v7h-7zM46,56h7v7h-7z" class="light"/>
+      <path d="M163,36h7v7h-7zM150,49h7v7h-7zM172,53h7v7h-7z" class="light"/>
+      <text x="68" y="118" class="mid small">frame 1</text>
+      <text x="172" y="118" class="mid small">frame 2</text>
+    </svg>
+    <h4>Single pixels sparkle</h4>
+    <p>The roughness is near 0. The highlight is smaller than a pixel, so each frame hits or misses it.</p>
+    <p class="cost"><b>Fix:</b> clamp <var>r</var> to a small minimum (section 6).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ball with broken pixels, drawn as grey squares, along its edge.">
+      <circle cx="120" cy="58" r="46" class="light o-50"/>
+      <path d="M73,40h8v8h-8zM81,26h8v8h-8zM159,40h8v8h-8zM152,26h8v8h-8zM70,62h8v8h-8zM162,62h8v8h-8zM76,82h8v8h-8zM156,82h8v8h-8zM92,98h8v8h-8zM140,98h8v8h-8z" class="solid"/>
+      <text x="120" y="126" class="mid small t-bad">broken pixels on the edge</text>
+    </svg>
+    <h4>Black or white pixels at edges</h4>
+    <p>At the edge <var>n</var>·<var>v</var> is 0. The division gives no number (NaN) or infinity.</p>
+    <p class="cost"><b>Fix:</b> keep <var>n</var>·<var>v</var> above a small number, and use the <var>V</var> form.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The sun is at the top left, but the ball is dark on the top left and bright on the bottom right.">
+      <circle cx="36" cy="24" r="11" class="light"/>
+      <line x1="48" y1="29" x2="88" y2="44" class="arrow light" marker-end="url(#ah-light)"/>
+      <circle cx="130" cy="60" r="38" class="light"/>
+      <path d="M156.9,33.1 A38,38 0 0 0 103.1,86.9 Z" class="solid"/>
+      <text x="130" y="120" class="mid small t-bad">lit from the wrong side</text>
+    </svg>
+    <h4>The dark side faces the light</h4>
+    <p>The stored direction points from the light to the surface, and the shader used it as <var>l</var>.</p>
+    <p class="cost"><b>Fix:</b> <var>l</var> points toward the light: change the sign, once, in one place.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Bars for a surface of color 0.8 in even light. In: 1. Out with the division by pi: 0.8. Out without it: 2.51, far past the light that came in.">
+      <text x="58" y="33" class="end small">in</text><rect x="66" y="20" width="62" height="18" class="light"/>
+      <text x="58" y="63" class="end small">c / π</text><rect x="66" y="50" width="49.6" height="18" class="ok"/><text x="136" y="63" class="small t-ok">0.80</text>
+      <text x="58" y="93" class="end small">c</text><rect x="66" y="80" width="155.8" height="18" class="bad"/><text x="144" y="93" class="mid small">2.51</text>
+      <line x1="128" y1="12" x2="128" y2="106" class="dashed"/>
+      <text x="128" y="122" class="mid small">all the light that came in</text>
+    </svg>
+    <h4>Diffuse is 3 times too bright</h4>
+    <p>The π in Lambert is missing. Diffuse grows by π and specular does not, so highlights look too weak.</p>
+    <p class="cost"><b>Fix:</b> <var>c</var> / π. Do not hide it with dimmer lights.</p>
+  </div>
+</div>
 
-<dl class="pitfalls">
-  <div><dt>Washed-out or too dark colors, wrong highlights</dt><dd><b>Textures not in linear values.</b> Decode color textures from sRGB; read data textures (roughness, normals) as plain numbers.</dd></div>
-  <div><dt>Highlights that wobble across triangles</dt><dd><b>Interpolated vectors not normalized.</b> Normalize <var>n</var>, <var>v</var> and <var>l</var> in the fragment shader.</dd></div>
-  <div><dt>No highlight, or one that sparkles and flickers</dt><dd><b>Roughness 0.</b> Clamp <var>r</var> to a small minimum.</dd></div>
-  <div><dt>Black or white pixels at edges (NaN or ∞)</dt><dd><b><var>n</var>·<var>v</var> or <var>n</var>·<var>l</var> of 0 in a divisor.</b> Clamp to a small positive number, or use the <var>V</var> form.</dd></div>
-  <div><dt>The lit side is the dark one</dt><dd><b>Light direction sign.</b> Decide once: does the stored direction point from the light, or toward it? <var>l</var> must point toward the light.</dd></div>
-  <div><dt>Diffuse 3 times too bright, lights must be dimmed to match</dt><dd><b>Forgetting the π in Lambert.</b> Use <var>c</var> / π, or scale the light intensities by π once, on purpose.</dd></div>
-</dl>
+<h2 id="check"><span class="n">14</span>Check yourself</h2>
 
-<h2 id="in-rasm"><span class="n">14</span>In RASM</h2>
+<p>Answer first, then open.</p>
 
-<p>RASM shades every lit material with one function, <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code>. The uber shader's <code>fragMain</code> (in <code>shaders/passes/rasm.slang</code>) fills a <code>PBRInfo</code> with the fragment's position, normal, tangent, UVs, the scene's lights and the material row, and calls it. The BRDF is the textbook one from sections 4 to 8, in the form Filament uses.</p>
+<details class="quiz">
+  <summary>A room has one lamp and nothing else gives light. A plastic ball in it looks fine. A metal ball is black, except for one highlight. Is the shader wrong?</summary>
+  <p>No. A metal has no diffuse light, so each point sends light only near the mirror direction. Away from the highlight, that direction looks into the empty room, and there is nothing to reflect. The scene is what is missing: give the metal surroundings to mirror, with <a href="image-based-lighting.html">image-based lighting</a>.</p>
+</details>
+
+<details class="quiz">
+  <summary>You raise the roughness from 0.25 to 0.5. How much lower does the peak of <var>D</var> get, and where does that light go?</summary>
+  <p>16 times lower. The peak is 1 / (π <var>α</var>²) with <var>α</var> = <var>r</var>², so it goes with 1 / <var>r</var>⁴, and 2⁴ = 16: from 81.5 to 5.09. The light is not lost. It goes into more directions, so the highlight covers more of the surface.</p>
+</details>
+
+<details class="quiz">
+  <summary>A plastic has the base color 0: it is perfectly black. Can a white line of light still appear on it?</summary>
+  <p>Yes. The base color removes only the diffuse part. The top of the plastic still reflects 4 % when you look straight at it, and far more at a low angle: 65 % at 85° (section 8). That is why black, shiny things are full of bright reflections near their edges.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">15</span>In RASM</h2>
+
+<p>RASM shades every lit material with one function, <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code>. The uber shader's <code>fragMain</code> (in <code>shaders/passes/rasm.slang</code>) fills a <code>PBRInfo</code> with the fragment's position, normal, tangent, UVs, the material row and the scene's environment, and calls it. The lights come from the scene data. The BRDF is the one of sections 4 to 8.</p>
 
 <div class="legend">
   <span><i class="mem"></i>GPU tables</span>
@@ -1203,32 +1352,24 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
   <figcaption>The result goes to a 16-bit float target. After the MSAA resolve or the TAA pass, when the frame has one, a later pass multiplies it by the camera's exposure and tone maps it with AgX (<a href="tone-mapping.html#in-rasm">Tone mapping</a>), into the sRGB swapchain, which does the sRGB encoding. The shader works in linear values only.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Diffuse</td><td>Lambert, weighted by <var>k<sub>d</sub></var></td><td>Lambert (<code>Fd_Lambert</code>), weighted by (1 − <var>F</var>) and (1 − metallic): the second row of the table in section 3.</td></tr>
-  <tr><td><var>D</var></td><td>GGX</td><td>GGX (<code>D_GGX</code>), written as Filament does, with <var>α</var> = <var>r</var>².</td></tr>
-  <tr><td><var>G</var></td><td>Smith</td><td>Height-correlated Smith-GGX as a visibility term (<code>V_SmithGGXCorrelated</code>). Its divisor is kept above 10⁻⁸.</td></tr>
-  <tr><td><var>F</var></td><td>Schlick</td><td>Schlick (<code>F_Schlick</code>) with <var>l</var>·<var>h</var>, fading to 1 at 90°.</td></tr>
-  <tr><td>Roughness</td><td>clamp to a minimum</td><td>Clamped to [0.045, 1] before squaring. Metallic is clamped to [0, 1].</td></tr>
-  <tr><td><var>F</var><sub>0</sub> of non-metals</td><td>0.04, or a value per material</td><td>Always 0.04. No <samp>KHR_materials_specular</samp> or <samp>KHR_materials_ior</samp>.</td></tr>
-  <tr><td>Multiple scattering</td><td>not covered here</td><td>None, so very rough metals are a little too dark (single-scattering microfacet models lose energy).</td></tr>
-  <tr><td>Light types</td><td>directional, point, spot</td><td><code>LightType</code> has <code>DIRECTIONAL</code>, <code>POINT</code> and <code>SPOT</code>.</td></tr>
-  <tr><td>Spot cone</td><td>the glTF cone factor</td><td>The same. <code>writeLightRow</code> turns <code>innerConeAngle</code> and <code>outerConeAngle</code> into <code>spotScale</code> and <code>spotOffset</code> (<code>setSpotCone</code>), so <code>shadeLight</code> needs one dot product per light.</td></tr>
-  <tr><td>Shadows</td><td>not covered here</td><td>A view's shadowed lights (up to 4) are shaded first, each times its shadow, which is read only where the light reaches the surface (<a href="shadow-mapping.html">Shadow mapping</a>, <a href="local-light-shadows.html">Spot and point light shadows</a>).</td></tr>
-  <tr><td>Directional <var>l</var></td><td>minus the light's direction</td><td>The same: <code>direction</code> points from the light toward the surface, <var>l</var> = −<code>direction</code>. No falloff.</td></tr>
-  <tr><td>Point attenuation</td><td>1 / <var>d</var>² × window</td><td>The same formula. <var>d</var>² is clamped to at least 10⁻⁶. A <code>range</code> of 0 means no window: the light is global, shaded at every pixel. The default <code>range</code> is 10.</td></tr>
-  <tr><td>Light units</td><td>physical or unitless</td><td>Unitless: <code>color</code> × <code>intensity</code>, no 4π.</td></tr>
-  <tr><td>Number of lights</td><td>any</td><td>Up to <code>EngineConfig::maxLights</code> (16384). A pixel evaluates the global lights and the lights of its cluster only, at most <code>MAX_CLUSTER_LIGHTS</code> (<a href="clustered-lighting.html#in-rasm">Clustered lighting</a>).</td></tr>
-  <tr><td>Ambient</td><td>constant, hemisphere, IBL or GI</td><td>IBL when the scene has an environment (<a href="../api/scene.html#setSceneEnvironment"><code>setSceneEnvironment</code></a>): the split sum, diffuse and specular, in <code>getEnvironmentLight</code> (<a href="image-based-lighting.html#in-rasm">Image-based lighting</a>). Without one, a constant: 0.03 × diffuse color × AO, with no specular, so a fully metallic surface is black on every side that no light faces. Neither is shadowed.</td></tr>
-  <tr><td>AO</td><td>ambient only</td><td>Ambient only, mixed by the occlusion <code>strength</code>; with IBL it darkens its diffuse and specular alike, or in a view with ambient occlusion or environment shadows each by its own share (<a href="specular-occlusion.html">specular occlusion</a>). <a href="environment-shadows.html">Environment shadows</a> give both another share, and the smaller one counts.</td></tr>
-  <tr><td>Decals</td><td>—</td><td>In a view whose scene has decals, the opaque and MASK pipelines (<code>RASM_DECALS</code>) paint the base color, roughness, metallic, occlusion and normal with the pixel's decals after step 2, so step 3 and the lights see the painted surface (<a href="decals.html#in-rasm">Decals</a>).</td></tr>
-  <tr><td>Emission</td><td>added as it is</td><td><code>emissiveFactor</code> × <code>EMISSIVE_STRENGTH</code> (glTF <samp>KHR_materials_emissive_strength</samp>, multiplied in when the row is written) × the emissive texture, added after the lights.</td></tr>
-  <tr><td>Tone mapping</td><td>a separate step on the HDR image</td><td>The same: <code>shadePBR</code> writes unbounded light into a <code>SCENE_COLOR_FORMAT</code> target, and the <code>Tone Map</code> pass applies the camera's <code>exposure</code> and AgX.</td></tr>
-  <tr><td>Texture reads</td><td>one plain sample each</td><td>Every material texture goes through <code>sampleMaterial</code>, which adds <code>SceneData::textureLodBias</code> to the mip level: −1 in a view that TAA jitters, so the textures stay sharp after the frames are blended (<a href="taa.html">TAA</a>), and in an <a href="tiled-export.html">export</a> with several samples, 0 otherwise. A pipeline with <code>RASM_DEBUG_VIEW</code> skips <code>shadePBR</code> and shows a value of the fragment instead (<a href="debug-views.html">Debug views</a>).</td></tr>
-  <tr><td>Shadows</td><td>needed for real direct light</td><td>Up to <code>MAX_VIEW_SHADOWS</code> lights per view have a shadow, each named by <code>ShadowDesc::light</code> (<a href="shadow-mapping.html#in-rasm">Shadow mapping</a>, <a href="cascaded-shadows.html">Cascaded shadow maps</a>). Every other light reaches every surface that faces it.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Diffuse</td><td>Lambert (<code>Fd_Lambert</code>), times (1 − <var>F</var>) · (1 − metallic): the second card of section 3.</td></tr>
+  <tr><td><var>D</var>, <var>V</var>, <var>F</var></td><td>GGX (<code>D_GGX</code>); height-correlated Smith as a visibility term (<code>V_SmithGGXCorrelated</code>), its divisor at least 10⁻⁸; Schlick with <var>l</var>·<var>h</var> (<code>F_Schlick</code>). They are written as Filament writes them.</td></tr>
+  <tr><td>Roughness</td><td>Clamped to [0.045, 1], then squared. Metallic is clamped to [0, 1].</td></tr>
+  <tr><td><var>F</var><sub>0</sub> of non-metals</td><td>Always 0.04. No <samp>KHR_materials_specular</samp> or <samp>KHR_materials_ior</samp>.</td></tr>
+  <tr><td>Light between facets</td><td>A ray that bounces from facet to facet is counted as lost, as in the formulas above. So very rough metals are a little too dark.</td></tr>
+  <tr><td>Lights</td><td>The three types of section 10, with the same window and cone. No units: <code>color</code> × <code>intensity</code>. <var>d</var>² is at least 10⁻⁶. A <code>range</code> of 0 means no window: the light is global, shaded at every pixel. <code>writeLightRow</code> computes <code>spotScale</code> and <code>spotOffset</code> on the CPU.</td></tr>
+  <tr><td>Number of lights</td><td>Up to <code>EngineConfig::maxLights</code> (16384). A pixel evaluates the global lights and those of its cluster, at most <code>MAX_CLUSTER_LIGHTS</code> (<a href="clustered-lighting.html#in-rasm">Clustered lighting</a>).</td></tr>
+  <tr><td>Shadows</td><td>Up to <code>MAX_VIEW_SHADOWS</code> lights per view, shaded first. The shadow is read only where the light reaches the surface (<a href="shadow-mapping.html#in-rasm">Shadow mapping</a>, <a href="local-light-shadows.html">Spot and point light shadows</a>). Every other light reaches every surface that faces it.</td></tr>
+  <tr><td>Ambient</td><td>With a scene environment (<a href="../api/scene.html#setSceneEnvironment"><code>setSceneEnvironment</code></a>), the split sum of <code>getEnvironmentLight</code> (<a href="image-based-lighting.html#in-rasm">Image-based lighting</a>). Without one, 0.03 × diffuse color × AO and no specular, so a full metal is black where no light faces it.</td></tr>
+  <tr><td>AO</td><td>Ambient only, mixed by the occlusion <code>strength</code>. In a view with <a href="ambient-occlusion.html">ambient occlusion</a> or <a href="environment-shadows.html">environment shadows</a>, diffuse and specular each get their own share, and the smallest one counts (<a href="specular-occlusion.html">specular occlusion</a>).</td></tr>
+  <tr><td>Decals</td><td>They paint over the material after step 2, so step 3 and the lights see the painted surface (<a href="decals.html#in-rasm">Decals</a>).</td></tr>
+  <tr><td>Emission</td><td><code>emissiveFactor</code> × <code>EMISSIVE_STRENGTH</code> × the emissive texture, added after the lights.</td></tr>
+  <tr><td>Texture reads</td><td>Through <code>sampleMaterial</code>, which adds <code>SceneData::textureLodBias</code> to the mip level: −1 in a view with <a href="taa.html">TAA</a>, so textures stay sharp after the blend.</td></tr>
 </table>
 </div>
 
@@ -1270,27 +1411,23 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
     <li><code>Light</code>, <code>Material</code> and <code>SceneData</code> are CPU↔GPU structs: a change to them follows <a href="struct-layout.html#in-rasm">the struct layout rules</a>, on both sides.</li>
     <li>Color and emissive textures are <code>R8G8B8A8_SRGB</code>; metallic-roughness, normal and occlusion textures are <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image. A KTX2 file gets an sRGB or a UNORM format by the same rule. The shader expects linear values from all of them.</li>
     <li><code>shadePBR</code> outputs linear color with no upper limit. Do not tone map or apply the sRGB curve in the shader: the tone-map pass and the swapchain do.</li>
+    <li>The alpha of the base color counts only for cut-out and see-through materials (<a href="transparency.html">transparency</a>).</li>
     <li>A light's <code>direction</code> points from the light toward the surface; for a spot light it is the cone's axis.</li>
   </ul>
 </div>
 
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>Base color alpha counts only for cut-out and see-through materials (<a href="transparency.html">transparency</a>).</p>
-</div>
-
 <h3>Further reading</h3>
 <ul>
-  <li>James T. Kajiya, <i>The Rendering Equation</i>, SIGGRAPH 1986.</li>
-  <li>Robert L. Cook and Kenneth E. Torrance, <i>A Reflectance Model for Computer Graphics</i>, ACM Transactions on Graphics, 1982.</li>
-  <li>Bruce Walter and others, <i>Microfacet Models for Refraction through Rough Surfaces</i>, EGSR 2007: the GGX distribution.</li>
-  <li>Eric Heitz, <i>Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs</i>, JCGT 2014.</li>
-  <li>Christophe Schlick, <i>An Inexpensive BRDF Model for Physically-based Rendering</i>, Eurographics 1994.</li>
-  <li>Brent Burley, <i>Physically-Based Shading at Disney</i>, SIGGRAPH 2012 course notes.</li>
-  <li>Brian Karis, <i>Real Shading in Unreal Engine 4</i>, SIGGRAPH 2013 course notes.</li>
-  <li>Romain Guy and Mathias Agopian, <i>Physically Based Rendering in Filament</i> (the Filament documentation).</li>
-  <li>Matt Pharr, Wenzel Jakob and Greg Humphreys, <i>Physically Based Rendering: From Theory to Implementation</i>.</li>
-  <li>The Khronos <i>glTF 2.0 specification</i>, Appendix B: the BRDF implementation.</li>
+  <li>James T. Kajiya, <a href="https://doi.org/10.1145/15922.15902">The rendering equation</a>, SIGGRAPH 1986.</li>
+  <li>Robert L. Cook and Kenneth E. Torrance, <a href="https://doi.org/10.1145/357290.357293">A reflectance model for computer graphics</a>, ACM Transactions on Graphics, 1982.</li>
+  <li>Christophe Schlick, <a href="https://doi.org/10.1111/1467-8659.1330233">An inexpensive BRDF model for physically-based rendering</a>, Eurographics 1994.</li>
+  <li>Bruce Walter and others, <a href="https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf">Microfacet models for refraction through rough surfaces</a>, EGSR 2007: the GGX distribution.</li>
+  <li>Eric Heitz, <a href="https://jcgt.org/published/0003/02/03/">Understanding the masking-shadowing function in microfacet-based BRDFs</a>, JCGT 2014: the Smith term, and why it is height-correlated.</li>
+  <li>Brent Burley, <a href="https://blog.selfshadow.com/publications/s2012-shading-course/burley/s2012_pbs_disney_brdf_notes_v3.pdf">Physically based shading at Disney</a>, SIGGRAPH 2012: <var>α</var> = <var>r</var>².</li>
+  <li>Brian Karis, <a href="https://blog.selfshadow.com/publications/s2013-shading-course/karis/s2013_pbs_epic_notes_v2.pdf">Real shading in Unreal Engine 4</a>, SIGGRAPH 2013: the light window and the split sum.</li>
+  <li>Romain Guy and Mathias Agopian, <a href="https://google.github.io/filament/Filament.md.html">Physically based rendering in Filament</a>: every formula of this page, with its code.</li>
+  <li>The <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#appendix-b-brdf-implementation">glTF 2.0 specification, appendix B</a>, and <a href="https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/README.md">KHR_lights_punctual</a>: the BRDF and the lights of the file format.</li>
+  <li>Matt Pharr, Wenzel Jakob and Greg Humphreys, <a href="https://www.pbr-book.org/4ed/contents">Physically Based Rendering: From Theory to Implementation</a>.</li>
 </ul>
 
 </main>

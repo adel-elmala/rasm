@@ -1,7 +1,7 @@
 // clang-format off
 #pragma once
 
-// AgX as in Blender 4, in the minimal form of Benjamin Wrensch ("Minimal AgX implementation", 2023): the inset
+// Troy Sobotka's AgX, in the minimal form of Benjamin Wrensch ("Minimal AgX implementation", 2023): the inset
 // matrix pulls saturated colors toward white before the curve, so bright lights go white instead of changing hue.
 // Each row sums to 1, so grays stay gray.
 static const float3x3 AGX_INSET  = float3x3(0.842479062253094,   0.0784335999999992,  0.0792237451477643,

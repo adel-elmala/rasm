@@ -1,8 +1,24 @@
 // Labs of docs/guides/animation-blending.html.
 
 // A two-bone arm plays clip A; at 1.5 s clip B starts with a cross-fade. The weights are the page's fade rule: from
-// the current weight to the target over the fade time. The pose mixes the bones' turns as unit complex numbers (a
-// 2D rotation is one), weighted and normalized: the same nlerp a quaternion blend uses.
+// the current weight to the target over the fade time. The pose mixes the bones' turns as quaternions about one axis,
+// (w, z) = the cosine and sine of half the angle: flipped to the sum's side, weighted, added, normalized.
+// The mean of turns about one axis, in degrees, by the page's nlerp.
+function mixTurns(angles, weights) {
+    let w = 0;
+    let z = 0;
+    angles.forEach(function (a, k) {
+        const half = a * Math.PI / 360;
+        const side = w * Math.cos(half) + z * Math.sin(half) < 0 ? -1 : 1;
+        w += weights[k] * side * Math.cos(half);
+        z += weights[k] * side * Math.sin(half);
+    });
+    let turn = Math.atan2(z, w) * 360 / Math.PI;
+    if (turn > 180) turn -= 360;
+    if (turn < -180) turn += 360;
+    return turn;
+}
+
 RasmLab.register("cross-fade", function (lab) {
     const svg = lab.svg(760, 330, "Top: the weights of two clips over 4 seconds; clip A fades out and clip B fades in from 1.5 seconds. Bottom: a two-bone arm in clip A's pose (faint), clip B's pose (faint) and the blended pose at the chosen time.");
     const clock = lab.slider({ label: "Clock", min: 0, max: 4, step: 0.02, value: 1.8, format: function (v) { return `${v.toFixed(2)} s`; } });
@@ -10,6 +26,9 @@ RasmLab.register("cross-fade", function (lab) {
     const aOut = lab.readout("weight A");
     const bOut = lab.readout("weight B");
     const note = lab.note();
+    const quarterTask = lab.task("In a fade, find a clock where B has three quarters of the pose.");
+    const lateTask = lab.task("At a clock of 2.5 s or later, keep A's weight at 0.4 or more.");
+    const cutTask = lab.task("Make the arm jump from A to B in one frame, and go to the moment where it does.");
 
     const START = 1.5;
     const X0 = 60;
@@ -26,7 +45,7 @@ RasmLab.register("cross-fade", function (lab) {
     lab.el(svg, "text", { x: X0 - 8, y: Y0 + 4, class: "end small", text: "0" });
     const curveA = lab.el(svg, "path", { class: "arrow cpu thick" });
     const curveB = lab.el(svg, "path", { class: "arrow gpu thick" });
-    lab.el(svg, "text", { x: toX(0.3), y: Y1 - 6, class: "small t-cpu", text: "A" });
+    lab.el(svg, "text", { x: toX(1.0), y: Y1 - 6, class: "small t-cpu", text: "A" });
     lab.el(svg, "text", { x: toX(3.7), y: Y1 - 6, class: "small t-gpu", text: "B" });
     const marker = lab.el(svg, "line", { y1: Y1 - 10, y2: Y0, class: "arrow hot dashed" });
 
@@ -39,9 +58,9 @@ RasmLab.register("cross-fade", function (lab) {
     const arm = lab.el(svg, "path", { class: "arrow hot thick" });
     const joints = lab.el(svg, "g", {});
 
-    // The clips' bone angles (degrees, from straight up), each looping on its own.
+    // The clips' bone angles (degrees, from straight up), each looping on its own time.
     function clipA(t) { return [-20 + 25 * Math.sin(2 * Math.PI * t / 1.2), 30 + 30 * Math.sin(2 * Math.PI * t / 1.2 + 1)]; }
-    function clipB(t) { return [60 + 15 * Math.sin(2 * Math.PI * t / 0.8), 80 + 20 * Math.sin(2 * Math.PI * t / 0.8)]; }
+    function clipB(t) { return [50 + 15 * Math.sin(2 * Math.PI * t / 0.8), 40 + 20 * Math.sin(2 * Math.PI * t / 0.8)]; }
     function fadeWeight(from, to, start, end, t) {
         if (t >= end) return to;
         if (t <= start) return from;
@@ -49,13 +68,6 @@ RasmLab.register("cross-fade", function (lab) {
     }
     function weights(t, f) {
         return [fadeWeight(1, 0, START, START + f, t), t < START ? 0 : fadeWeight(f > 0 ? 0 : 1, 1, START, START + f, t)];
-    }
-    // nlerp of 2D rotations: a weighted sum of unit vectors, normalized.
-    function mix(angles, ws) {
-        let x = 0;
-        let y = 0;
-        angles.forEach(function (a, k) { x += ws[k] * Math.cos(a * Math.PI / 180); y += ws[k] * Math.sin(a * Math.PI / 180); });
-        return Math.atan2(y, x) * 180 / Math.PI;
     }
     function armPath(shoulder, elbow) {
         const a = shoulder * Math.PI / 180;
@@ -84,16 +96,19 @@ RasmLab.register("cross-fade", function (lab) {
 
         const w = weights(t, f);
         const a = clipA(t);
-        const b = clipB(t);
+        const b = clipB(Math.max(0, t - START));
         lab.set(ghostA, { d: armPath(a[0], a[1]).d });
         lab.set(ghostB, { d: armPath(b[0], b[1]).d });
-        const shoulder = mix([a[0], b[0]], w);
-        const elbow = mix([a[1], b[1]], w);
+        const shoulder = mixTurns([a[0], b[0]], w);
+        const elbow = mixTurns([a[1], b[1]], w);
         const blended = armPath(shoulder, elbow);
         lab.set(arm, { d: blended.d });
         lab.clear(joints);
         blended.points.forEach(function (p) { lab.el(joints, "circle", { cx: p[0], cy: p[1], r: 5, class: "solid" }); });
 
+        quarterTask.reach(f > 0 && Math.abs(w[1] - 0.75) < 0.025);
+        lateTask.reach(t >= 2.5 && w[0] >= 0.4 - 1e-9);
+        cutTask.reach(f === 0 && Math.abs(t - START) < 0.05);
         aOut.set(w[0].toFixed(2), "cpu");
         bOut.set(w[1].toFixed(2), "gpu");
         if (f === 0 && Math.abs(t - START) < 0.05)
@@ -101,7 +116,7 @@ RasmLab.register("cross-fade", function (lab) {
         else if (t < START)
             note.set("Only clip A plays. Move the clock past 1.5 s, where clip B starts.", "ok");
         else if (t < START + f)
-            note.set(`Mid-fade: A ${(100 * w[0]).toFixed(0)} % and B ${(100 * w[1]).toFixed(0)} %. The sum stays 1, so the arm never sags toward the rest pose.`, "ok");
+            note.set(`Mid-fade: A ${(100 * w[0]).toFixed(0)} % and B ${(100 * w[1]).toFixed(0)} %. The sum stays 1, so nothing of the rest pose shows.`, "ok");
         else
             note.set("The fade is over: B alone, and A's track can go.", "ok");
     });
@@ -116,8 +131,12 @@ RasmLab.register("layer-stack", function (lab) {
     const mask = lab.choice({ label: "Mask node", options: ["none", "spine", "neck"], value: "spine" });
     const weight = lab.slider({ label: "Layer weight", min: 0, max: 1, step: 0.05, value: 1, format: function (v) { return v.toFixed(2); } });
     const blend = lab.choice({ label: "Blend", options: ["override", "additive"], value: "override" });
-    const movedOut = lab.readout("nodes the layer moves");
+    const movedOut = lab.readout("nodes the mask holds");
+    const spineOut = lab.readout("the spine's angle (walk 8°, upper clip 30°)");
     const note = lab.note();
+    const headTask = lab.task("Let the head look up while the arm and the legs stay in the walk.");
+    const stopTask = lab.task("Make the walk disappear completely.");
+    const leanTask = lab.task("Bend the spine further than the upper clip itself does.");
 
     // name, parent, bone length, base angle, the upper layer's angle now, the upper layer's angle at its first key
     const NODES = [
@@ -180,21 +199,25 @@ RasmLab.register("layer-stack", function (lab) {
         const held = NODES.map(function (n, k) { return inMask(k, maskNode); });
         const result = NODES.map(function (n, k) {
             if (!held[k] || w <= 0) return n.base;
-            if (blend.value === "additive") return n.base + w * (n.upper - n.first);
-            return n.base + (n.upper - n.base) * w;
+            if (blend.value === "additive") return n.base + mixTurns([0, n.upper - n.first], [1 - w, w]);
+            return mixTurns([n.base, n.upper], [1 - w, w]);
         });
         drawFigure(ghost, pose(base), "arrow thick o-25", null);
         const points = pose(result);
         drawFigure(figure, points, "arrow thick", held);
         lab.clear(labels);
         lab.el(labels, "text", { x: points[3][0] + 14, y: points[3][1] - 8, class: "small", text: "head" });
-        lab.el(labels, "text", { x: points[1][0] + 10, y: points[1][1] + 4, class: "small", text: "spine" });
+        lab.el(labels, "text", { x: points[0][0] - 12, y: points[0][1] - 14, class: "end halo small", text: "spine" });
         const moved = held.filter(function (h) { return h; }).length;
         movedOut.set(`${moved} of ${NODES.length}`, maskNode < 0 ? "bad" : "ok");
+        spineOut.set(`${result[1].toFixed(1)}°`, result[1] > 30.05 ? "hot" : "gpu");
+        headTask.reach(maskNode === 2 && w > 0);
+        stopTask.reach(maskNode < 0 && blend.value === "override" && w >= 1);
+        leanTask.reach(result[1] > 30.05);
         if (w <= 0)
             note.set("Weight 0: the layer covers nothing, the base pose shows.", "ok");
         else if (maskNode < 0 && blend.value === "override")
-            note.set("No mask: the override layer takes the legs too, and the walk is gone.", "bad");
+            note.set(w >= 1 ? "No mask: the override layer takes the legs too, and the walk is gone." : "No mask: the override layer pulls the legs away from the walk too.", "bad");
         else if (blend.value === "additive")
             note.set("Additive: each held node turns by the layer's change from its first key, on top of the walk.", "ok");
         else
@@ -211,6 +234,9 @@ RasmLab.register("event-sweep", function (lab) {
     const size = lab.slider({ label: "Step length", min: 0.02, max: 3, step: 0.02, value: 0.5, format: function (v) { return `${v.toFixed(2)} s`; } });
     const hitsOut = lab.readout("events fired");
     const note = lab.note();
+    const manyTask = lab.task("Make one step fire five events or more.");
+    const quietTask = lab.task("Find a step of 1 s or longer that fires nothing.");
+    const borderTask = lab.task("End the step exactly on an event, so that it waits for the next step.");
 
     const D = 1.0;
     const EVENTS = [{ time: 0.25, name: "left" }, { time: 0.75, name: "right" }];
@@ -271,7 +297,7 @@ RasmLab.register("event-sweep", function (lab) {
     lab.draw(function () {
         const how = mode.value;
         const a = from.value;
-        const b = Math.min(6, a + size.value);
+        const b = Math.min(6, Math.round((a + size.value) * 100) / 100);
         let d = "";
         for (let i = 0; i <= 600; i++) {
             const t = (i / 600) * 6;
@@ -284,6 +310,10 @@ RasmLab.register("event-sweep", function (lab) {
         hits.forEach(function (h) {
             lab.el(dots, "circle", { cx: toX(h.clock), cy: toY(clipTime(h.clock, how)), r: 6, class: "hot" });
         });
+        const next = sweep(b, b + 0.001, how);
+        manyTask.reach(hits.length >= 5);
+        quietTask.reach(b - a >= 1 - 1e-9 && hits.length === 0);
+        borderTask.reach(next.length > 0 && next[0].clock - b < 1e-6);
         hitsOut.set(String(hits.length), hits.length > 0 ? "hot" : "gpu");
         if (hits.length === 0)
             note.set(how === "ONCE" && a >= D ? "The ONCE clip ended at 1 s: it fires nothing after its end." :

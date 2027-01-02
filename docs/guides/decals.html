@@ -34,6 +34,11 @@
 <h1>Decals</h1>
 <p class="lead">A bullet hole on a wall, a painted arrow on a road, a puddle of paint on a crate: a <b>decal</b> paints a picture onto surfaces that are already there, without changing their meshes or their materials. This page explains how a decal finds the pixels it covers, how it picks its texture's mip without seams, how it bends the surface's normal, how it fades where a surface turns away, and how a frame draws thousands of them. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can a picture be painted onto any surface of a scene, without touching the surface's mesh or material?</p>
+  <p><b>Read first</b> <a href="mipmaps-sampling.html">Mipmaps and texture sampling</a> (why a far texture needs a smaller mip) and <a href="clustered-lighting.html">Clustered lighting</a> (short lists per part of the view). <a href="normal-mapping.html">Normal mapping</a> helps for section 5.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -88,7 +93,7 @@
     <svg viewBox="0 0 240 130" role="img" aria-label="A box drawn over the screen. The pixels it covers read the depth buffer and write into the material buffers.">
       <rect x="20" y="20" width="200" height="90" class="paper"/>
       <rect x="80" y="40" width="80" height="50" class="accent"/>
-      <text x="120" y="70" class="mid small">box over G-buffer</text>
+      <text x="120" y="104" class="mid small">box over G-buffer</text>
     </svg>
     <h4>Deferred decals</h4>
     <p>A box drawn into a G-buffer before lighting. Needs a deferred renderer: the material must be in buffers.</p>
@@ -107,31 +112,17 @@
 
 <h2 id="projection"><span class="n">2</span>Projecting a box</h2>
 
-<p>The box has a center <var>c</var>, three axes <var>X</var>, <var>Y</var>, <var>Z</var> and a half size along each. A surface point <var>p</var> goes into the box's frame with three dot products. Inside the box, each of the three numbers is between −1 and 1. The first two are the picture's coordinates; the third only says how deep in the box the point is.</p>
-
-<div class="formula">
-  <p class="eq">local = ( (p − c)·X / h<sub>x</sub>,&nbsp; (p − c)·Y / h<sub>y</sub>,&nbsp; (p − c)·Z / h<sub>z</sub> )</p>
-  <p class="eq">inside: |local.x|, |local.y|, |local.z| ≤ 1</p>
-  <p class="eq">u = 0.5 + 0.5 · local.x,&nbsp; v = 0.5 − 0.5 · local.y</p>
-  <dl>
-    <dt>X, Y, Z</dt><dd>the box's unit axes; the picture is projected along Z</dd>
-    <dt>h<sub>x</sub>, h<sub>y</sub>, h<sub>z</sub></dt><dd>half the box's size along each axis</dd>
-    <dt>u, v</dt><dd>the texture coordinates; v goes down from the image's top, which is the box's +Y</dd>
-  </dl>
-</div>
-
-<p>The three rows <var>X</var>/<var>h<sub>x</sub></var>, <var>Y</var>/<var>h<sub>y</sub></var>, <var>Z</var>/<var>h<sub>z</sub></var> are worked out once on the CPU. The pixel shader then needs the box's center and those three rows: 12 numbers.</p>
+<p>The picture lies on the top face of the box and comes straight down, along the box's axis <var>Z</var>:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="A side view. A box seen from the side is a rectangle above uneven ground. Its Z axis points up out of the ground. The ground inside the box is drawn in the decal's color. The parts of the ground outside the box keep their own color. Lines from the box's top face come straight down along Z to the ground.">
     <path d="M20,190 L180,190 Q260,190 300,160 Q340,130 380,160 Q420,190 520,190 L740,190" class="surface nofill"/>
     <rect x="240" y="80" width="260" height="140" class="hot nofill dashed"/>
-    <path d="M240,190 L250,190" class="hot thick"/>
-    <path d="M262,184 Q285,172 300,160 Q340,130 380,160 Q420,190 500,190" class="hot thick nofill"/>
-    <line x1="270" y1="84" x2="270" y2="176" class="arrow light dashed" marker-end="url(#ah-light)"/>
-    <line x1="330" y1="84" x2="330" y2="134" class="arrow light dashed" marker-end="url(#ah-light)"/>
-    <line x1="390" y1="84" x2="390" y2="162" class="arrow light dashed" marker-end="url(#ah-light)"/>
-    <line x1="450" y1="84" x2="450" y2="184" class="arrow light dashed" marker-end="url(#ah-light)"/>
+    <path d="M240.0,184.7L240.8,184.6L243.9,183.9L247.0,183.2L250.0,182.5L253.0,181.7L255.9,180.9L258.8,180.1L261.6,179.2L264.4,178.3L267.1,177.3L269.8,176.3L272.4,175.3L275.0,174.2L277.5,173.1L280.0,172.0L282.4,170.8L284.8,169.6L287.1,168.3L289.4,167.0L291.6,165.7L293.8,164.3L295.9,162.9L298.0,161.5L300.0,160.0L302.0,158.5L304.0,157.2L306.0,155.8L308.0,154.6L310.0,153.4L312.0,152.3L314.0,151.3L316.0,150.4L318.0,149.5L320.0,148.8L322.0,148.0L324.0,147.4L326.0,146.8L328.0,146.3L330.0,145.9L332.0,145.6L334.0,145.3L336.0,145.2L338.0,145.0L340.0,145.0L342.0,145.0L344.0,145.1L346.0,145.3L348.0,145.6L350.0,145.9L352.0,146.3L354.0,146.8L356.0,147.4L358.0,148.0L360.0,148.8L362.0,149.5L364.0,150.4L366.0,151.3L368.0,152.3L370.0,153.4L372.0,154.6L374.0,155.8L376.0,157.2L378.0,158.5L380.0,160.0L382.0,161.5L384.1,162.9L386.3,164.3L388.6,165.7L390.9,167.0L393.3,168.3L395.8,169.6L398.4,170.8L401.0,172.0L403.8,173.1L406.5,174.2L409.4,175.3L412.3,176.3L415.3,177.3L418.4,178.3L421.6,179.2L424.8,180.1L428.2,180.9L431.5,181.7L435.0,182.5L438.5,183.2L442.2,183.9L445.8,184.6L449.6,185.2L453.4,185.8L457.4,186.3L461.3,186.8L465.4,187.3L469.5,187.7L473.8,188.1L478.0,188.5L482.4,188.8L486.8,189.1L491.3,189.3L495.9,189.5L500.0,189.7" class="hot thick nofill"/>
+    <line x1="270" y1="84" x2="270" y2="173.2" class="arrow light dashed" marker-end="url(#ah-light)"/>
+    <line x1="330" y1="84" x2="330" y2="142.9" class="arrow light dashed" marker-end="url(#ah-light)"/>
+    <line x1="390" y1="84" x2="390" y2="163.5" class="arrow light dashed" marker-end="url(#ah-light)"/>
+    <line x1="450" y1="84" x2="450" y2="182.3" class="arrow light dashed" marker-end="url(#ah-light)"/>
     <circle cx="370" cy="150" r="4" class="accent"/>
     <line x1="370" y1="150" x2="370" y2="40" class="arrow" marker-end="url(#ah)"/>
     <text x="378" y="48" class="small mono">Z</text>
@@ -146,21 +137,29 @@
   <figcaption>A decal is a projection: the bump in the ground takes the picture just as the flat parts do, with no cutting and no new mesh.</figcaption>
 </figure>
 
+<p>The box has a center <var>c</var>, three axes <var>X</var>, <var>Y</var>, <var>Z</var> and a half size along each. A surface point <var>p</var> goes into the box's frame with three dot products. Inside the box, each of the three numbers is between −1 and 1. The first two are the picture's coordinates; the third only says how deep in the box the point is.</p>
+
+<div class="formula">
+  <p class="eq">local.x = (p − c)·X / h<sub>x</sub></p>
+  <p class="eq">local.y = (p − c)·Y / h<sub>y</sub>,&nbsp; local.z = (p − c)·Z / h<sub>z</sub></p>
+  <p class="eq">inside: |local.x|, |local.y|, |local.z| ≤ 1</p>
+  <p class="eq">u = 0.5 + 0.5 · local.x,&nbsp; v = 0.5 − 0.5 · local.y</p>
+  <dl>
+    <dt>X, Y, Z</dt><dd>the box's unit axes; the picture is projected along Z</dd>
+    <dt>h<sub>x</sub>, h<sub>y</sub>, h<sub>z</sub></dt><dd>half the box's size along each axis</dd>
+    <dt>u, v</dt><dd>the texture coordinates; v goes down from the image's top, which is the box's +Y</dd>
+  </dl>
+</div>
+
+<p>The three rows <var>X</var>/<var>h<sub>x</sub></var>, <var>Y</var>/<var>h<sub>y</sub></var>, <var>Z</var>/<var>h<sub>z</sub></var> are worked out once on the CPU. The pixel shader then needs the box's center and those three rows: 12 numbers.</p>
+
 <figure class="lab" data-lab="decal-project" data-title="Project a decal onto bumpy ground">
-  <figcaption>Turn the box, and watch the stripes of the picture on the slopes. Then turn the angle fade on.</figcaption>
+  <figcaption>Turn the box, and watch the stripes of the picture on the slopes. The angle fade is the subject of the next section. The start values are the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <h2 id="angle"><span class="n">3</span>Fading where the surface turns away</h2>
 
-<p>The picture comes down along Z. A surface that faces Z takes it at its true size. A surface that leans away takes the same strip of the picture over a longer path, so the picture <b>stretches</b>: by 1 / cos θ, where θ is the angle between the surface's normal and Z. At 80° that is 5.8 times; on a wall the box only touches, it is a smear of long streaks. The fix is to fade the decal out between two angles, by the cosine the shader already has.</p>
-
-<div class="formula">
-  <p class="eq">fade = saturate( (n · Z − cos θ<sub>end</sub>) / (cos θ<sub>start</sub> − cos θ<sub>end</sub>) )</p>
-  <dl>
-    <dt>n</dt><dd>the surface's own normal, before any normal map: the fade must not flicker with the map's detail</dd>
-    <dt>θ<sub>start</sub>, θ<sub>end</sub></dt><dd>full decal up to θ<sub>start</sub>, none from θ<sub>end</sub> on; a surface that faces away (n · Z &lt; 0) never takes it</dd>
-  </dl>
-</div>
+<p>The picture comes down along Z. A surface that faces Z takes it at its true size. A surface that leans away takes the same strip of the picture over a longer path, so the picture <b>stretches</b>: by 1 / cos θ, where θ is the angle between the surface's normal and Z. At 80° that is 5.8 times; on a wall next to a floor decal, it is a smear of long streaks.</p>
 
 <div class="split">
   <div class="bad">
@@ -189,6 +188,17 @@
     <h4>Angle fade</h4>
     <p>The crater ends at the corner. 60° to 80° is a common range.</p>
   </div>
+</div>
+
+<p>The fix is to fade the decal out between two angles. The dot product n · Z is the cosine of θ, so no angle has to be computed:</p>
+
+<div class="formula">
+  <p class="eq">f = (n · Z − cos θ<sub>end</sub>) / (cos θ<sub>start</sub> − cos θ<sub>end</sub>)</p>
+  <p class="eq">fade = f, kept between 0 and 1</p>
+  <dl>
+    <dt>n</dt><dd>the surface's own normal, before any normal map: the fade must not flicker with the map's detail</dd>
+    <dt>θ<sub>start</sub>, θ<sub>end</sub></dt><dd>full decal up to θ<sub>start</sub>, none from θ<sub>end</sub> on; a surface that faces away (n · Z &lt; 0) never takes it</dd>
+  </dl>
 </div>
 
 <p>A decal can also fade with <b>distance to the camera</b>, so a field of small marks disappears before it turns into noise far away. The same line: full up to a start distance, gone at an end distance. A decal past its end distance is never looked at.</p>
@@ -258,7 +268,7 @@
     <line x1="240" y1="155" x2="390" y2="155" class="arrow mem dashed" marker-end="url(#ah-mem)"/>
     <text x="396" y="159" class="small mono t-mem">X (box)</text>
     <line x1="240" y1="155" x2="380" y2="128" class="arrow shader" marker-end="url(#ah-shader)"/>
-    <text x="384" y="124" class="small mono t-shader">T</text>
+    <text x="366" y="114" class="small mono t-shader">T</text>
     <line x1="240" y1="155" x2="300" y2="50" class="arrow hot" marker-end="url(#ah-hot)"/>
     <text x="306" y="52" class="small t-hot">decal normal</text>
     <line x1="240" y1="155" x2="256" y2="38" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
@@ -300,7 +310,7 @@
     <text x="40" y="150" class="small t-faint">tiles across,</text>
     <text x="40" y="166" class="small t-faint">slices in depth</text>
   </svg>
-  <figcaption>The cells a decal's box touches get it in their list. A box is tested against each cell's box with the separating axis test on the six face directions of the two boxes.</figcaption>
+  <figcaption>The cells a decal's box touches get it in their list. A box is tested against each cell's box with the separating axis test on the six face directions of the two boxes. This skips the directions between edges, so a cell can list a decal that only comes near it. The pixel tests the box again, so the image is right.</figcaption>
 </figure>
 
 <figure class="lab" data-lab="decal-clusters" data-title="Bin decals into clusters">
@@ -378,19 +388,130 @@
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: three points under one box</h2>
 
-<dl class="pitfalls">
-  <div><dt>A thin line of wrong color along a mesh's UV seams, or blocky mips at a decal's edge</dt><dd>The decal's texture read takes its mip from the mesh's UVs, or from implicit derivatives inside the loop. Take the gradients from the position, before the loop.</dd></div>
-  <div><dt>Long streaks on walls next to a floor decal</dt><dd>No angle fade, or one that ends near 90°.</dd></div>
-  <div><dt>A line of the opposite edge along the box's sides</dt><dd>The decal texture is read with a sampler that wraps. Clamp it, or give the image an empty border.</dd></div>
-  <div><dt>The decal is too dark or too pale</dt><dd>An albedo in a UNORM format, or a normal or ORM map in an sRGB one: color is sRGB, data is linear.</dd></div>
-  <div><dt>Bumps light from the wrong side</dt><dd>The normal map's y follows another convention than the decal's frame (y up in the image), or the box's Y points the other way.</dd></div>
-  <div><dt>Decals vanish in a crowded spot</dt><dd>A cluster is full; the lowest priorities drop. Use fewer overlapping boxes there, or smaller ones.</dd></div>
-  <div><dt>The paint swims on a character</dt><dd>The character's surface moves under a box that stays. Turn decals off for it, or move the decal with it each frame.</dd></div>
-</dl>
+<p>These are the start values of <a href="#projection">the first lab</a>, seen from the side, so there is no <var>Y</var>. The box has its center at (5.9, 0.6), in metres, the half sizes 2.2 along <var>X</var> and 1.0 along <var>Z</var>, and no tilt: <var>X</var> = (1, 0), <var>Z</var> = (0, 1). Take a point on flat ground, one on the bump's left side, and one on the step's upright face, half a metre up.</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>A: flat ground</th><th>B: the bump</th><th>C: the upright face</th></tr>
+  <tr><td>point p</td><td>(7, 0)</td><td>(4.2, 0.442)</td><td>(7.6, 0.5)</td></tr>
+  <tr><td>local x = (p.x − 5.9) / 2.2</td><td>0.5</td><td>−0.773</td><td>0.773</td></tr>
+  <tr><td>local z = (p.y − 0.6) / 1.0</td><td>−0.6</td><td>−0.158</td><td>−0.1</td></tr>
+  <tr><td>inside the box?</td><td>yes</td><td>yes</td><td>yes</td></tr>
+  <tr><td>u = 0.5 + 0.5 · local x</td><td>0.75</td><td>0.114</td><td>0.886</td></tr>
+  <tr><td>n · Z = cos θ</td><td>1</td><td>0.650 (49.4°)</td><td>0 (90°)</td></tr>
+  <tr><td>stretch 1 / cos θ</td><td>1</td><td>1.54</td><td>without limit</td></tr>
+  <tr><td>fade, 60° to 80°</td><td>1</td><td>1</td><td>0: no paint</td></tr>
+</table>
+</div>
+
+<p>Now tilt the box toward the upright face. Point C starts to take paint:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Tilt</th><th>Angle at C</th><th>Stretch</th><th>Fade: (cos θ − 0.174) / (0.5 − 0.174)</th></tr>
+  <tr><td>−10°</td><td>80°</td><td>5.76</td><td>0</td></tr>
+  <tr><td>−20°</td><td>70°</td><td>2.92</td><td>(0.342 − 0.174) / 0.326 = 0.52</td></tr>
+  <tr><td>−30°</td><td>60°</td><td>2</td><td>1</td></tr>
+</table>
+</div>
+
+<p>So one box can paint a floor and a wall, if its <var>Z</var> leans between them. Set these tilts in the lab to see it.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A floor with a round mark, and beside it a wall with long vertical streaks.">
+      <path d="M20,120L70,74H220L190,120Z" class="paper"/>
+      <rect x="70" y="10" width="150" height="64" class="box"/>
+      <ellipse cx="130" cy="92" rx="40" ry="14" class="bad"/>
+      <path d="M104,14V74M116,14V74M128,14V74M140,14V74M152,14V74" class="arrow bad thick"/>
+      <text x="190" y="44" class="mid small t-bad">streaks</text>
+    </svg>
+    <h4>Long streaks on a wall</h4>
+    <p>The box of a floor decal also holds a bit of the wall, and the wall is parallel to <var>Z</var>.</p>
+    <p class="cost"><b>Fix:</b> the angle fade, with its end well below 90° (section 3).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A mark on a surface, with blocks of wrong color along a vertical line through it.">
+      <rect x="20" y="14" width="200" height="96" class="paper"/>
+      <circle cx="120" cy="62" r="38" class="gpu"/>
+      <path d="M112,24h12v12h-12zM118,36h12v12h-12zM112,48h12v12h-12zM118,60h12v12h-12zM112,72h12v12h-12zM118,84h12v12h-12z" class="bad"/>
+      <text x="120" y="125" class="mid small t-bad">blocks of 2 × 2 pixels</text>
+    </svg>
+    <h4>Blocks along a line</h4>
+    <p>The read takes its mip from the mesh's UVs, or from derivatives inside the loop.</p>
+    <p class="cost"><b>Fix:</b> gradients from the position, taken before the loop (section 4).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A square decal with an arrow picture. Along its top edge runs a thin line of the color of its bottom edge.">
+      <rect x="70" y="14" width="100" height="96" class="paper"/>
+      <path d="M120,30L150,66H132V109H108V66H90Z" class="mem"/>
+      <path d="M108,15H132" class="arrow bad thick"/>
+      <text x="178" y="20" class="small t-bad">a thin line</text>
+    </svg>
+    <h4>A line from the opposite edge</h4>
+    <p>The sampler wraps, so a read at the top edge blends in texels from the bottom.</p>
+    <p class="cost"><b>Fix:</b> an empty border in the image, or a sampler that clamps.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two patches with the same mark: one as painted, one much paler.">
+      <rect x="24" y="24" width="84" height="74" class="solid"/><rect x="132" y="24" width="84" height="74" class="solid o-25"/>
+      <text x="66" y="116" class="mid small">as painted</text><text x="174" y="116" class="mid small t-bad">wrong shade</text>
+    </svg>
+    <h4>Too pale or too dark</h4>
+    <p>The color image is read as linear data, or a normal or roughness map as sRGB color.</p>
+    <p class="cost"><b>Fix:</b> an sRGB format for color, a linear (UNORM) one for data.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The sun is at the top left, but the raised ring of a bullet hole is bright on its lower right side.">
+      <circle cx="36" cy="26" r="12" class="light"/>
+      <path d="M50,38L78,56" class="arrow light"/>
+      <circle cx="130" cy="68" r="38" class="solid o-50"/>
+      <path d="M156.9,41.1A38,38 0 0 1 103.1,94.9" class="arrow light thick"/>
+      <text x="208" y="112" class="mid small t-bad">lit here</text>
+    </svg>
+    <h4>Bumps lit from the wrong side</h4>
+    <p>The y of the normal map points down in the image and the frame expects up, or the box's <var>Y</var> is turned.</p>
+    <p class="cost"><b>Fix:</b> one convention for all normal maps; flip y when a file has the other one.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A grid of cells with marks. In one crowded cell the marks are cut off at the cell's border.">
+      <path d="M30,20H210V110H30ZM90,20V110M150,20V110M30,65H210" class="grid nofill"/>
+      <circle cx="62" cy="42" r="12" class="gpu"/><circle cx="178" cy="88" r="12" class="gpu"/>
+      <path d="M90,76A16,16 0 0 0 90,104Z" class="gpu"/>
+      <path d="M90,76A16,16 0 0 1 90,104Z" class="ghost"/>
+      <rect x="90" y="65" width="60" height="45" class="bad nofill thick"/>
+      <text x="120" y="60" class="mid small t-bad">full</text>
+    </svg>
+    <h4>Marks are cut off in a crowded place</h4>
+    <p>A cluster's list is full, so a mark ends at the cluster's border.</p>
+    <p class="cost"><b>Fix:</b> fewer or smaller boxes there, a higher priority for what matters.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A road arrow looks 15 % too long on a slope. What is the slope, and how do you get the right length without a new image?</summary>
+  <p>The stretch is 1 / cos θ = 1.15, so cos θ = 0.87 and the box's <var>Z</var> is 30° away from the road's normal. Turn the box so that <var>Z</var> points along the normal. Then θ is 0 and the stretch is 1. This is why a bullet hole's box takes its <var>Z</var> from the normal of the surface that was hit, not from the direction of the shot.</p>
+</details>
+
+<details class="quiz">
+  <summary>You make a decal's box twice as large in X and Y, with the same image. Which mip does a pixel read now, and does the decal look sharper or softer?</summary>
+  <p>One mip lower, that is, a larger image of the chain. The gradients are divided by the half size, so they are half as large, and log2 of a half is −1. Each texel is twice as large on the surface, and that lower mip has twice the texels, so on the screen it looks equally sharp. This ends at mip 0: when the camera comes closer than that, the decal turns soft, and only a larger image helps.</p>
+</details>
+
+<details class="quiz">
+  <summary>Each cluster's list is written from the top decal down, but a pixel paints it from the bottom up. Why not use one order for both?</summary>
+  <p>The two steps need opposite things. Writing stops when the list is full, so the important decals, the ones on top, must come first. Painting lays each decal over what is there, so the top one must come last. The same list, read backwards, gives both, with no second sort.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p><code>createDecal(scene, desc)</code> makes a decal from a <code>DecalDesc</code>: a box (<code>position</code> in doubles, <code>rotation</code>, <code>halfExtents</code>), up to three textures (<code>albedo</code>, <code>normal</code>, <code>orm</code>), a <code>tint</code>, an <code>opacity</code>, <code>normalStrength</code> and <code>ormStrength</code>, the angle fade, the distance fade and a <code>priority</code>. An entity takes decals as <code>Entity::receivesDecals</code> says (<code>setReceivesDecals</code>): <code>DecalReceive::AUTO</code> is on, except for a skinned, morphed or animated mesh.</p>
 
@@ -414,7 +535,7 @@
     <text x="300" y="200" class="small">a pixel: count of its cluster, then its list, bottom first</text>
     <rect x="290" y="228" width="450" height="40" rx="6" class="shader o-50"/>
     <text x="300" y="252" class="small"><tspan class="mono">Transparent</tspan>: no decals (BLEND runs)</text>
-    <text x="20" y="292" class="small t-faint">No decal in the scene: the pipelines without RASM_DECALS, no fourth dispatch, no new buffer: the frame of a scene without decals.</text>
+    <text x="20" y="292" class="small t-faint">No decal in the scene: the pipelines without RASM_DECALS, no fourth dispatch, no new buffer.</text>
   </svg>
   <figcaption>The decals ride on the light clusters: one more dispatch in their work, and one more list per cluster in their buffer.</figcaption>
 </figure>
@@ -432,22 +553,22 @@ const rasm::DecalHandle decal = engine.createDecal(scene, crater);
 
 engine.setReceivesDecals(player, rasm::DecalReceive::OFF);</code></pre>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Box</td><td>center and three rows</td><td><code>makeDecalRow</code> writes a 120 B <code>gfx::Decal</code> per decal, at its handle's row of the decal table: the center as a high and a low float (<code>splitPosition</code>), the rows, the texture slots, the fades as a scale and an offset. The shader takes the center into the view's render space with <code>subtractSplit</code>, so a decal 6000 km from the origin lands where a decal at the origin does (<a href="large-world-precision.html">large-world precision</a>).</td></tr>
-  <tr><td>Fades</td><td>by angle, by distance</td><td><code>angleFadeStart</code> and <code>angleFadeEnd</code> (60° and 80° by default, at most 90°) against the surface normal, before the normal map; <code>fadeStart</code> and <code>fadeEnd</code> in meters from the camera, 0 for none. <code>lightsMain</code> leaves out a decal past its <code>fadeEnd</code>. The row clamps <code>tint</code>, <code>opacity</code> and <code>ormStrength</code> to 0..1, so a decal never pushes a color or a normal past what it paints.</td></tr>
-  <tr><td>Mips</td><td>from the position</td><td><code>ddx</code> and <code>ddy</code> of the render-space position once per pixel, then <code>SampleGrad</code>, the gradients scaled by 2<sup><code>textureLodBias</code></sup> so TAA's sharper mips apply too. A decal texture takes the bindless slot a material would give it (its sampler repeats), so one texture samples the same way for both; decal images need an empty border, as the ones of <samp>assets/decals</samp> have.</td></tr>
-  <tr><td>Normal</td><td>in the box's frame</td><td>The box's X and Y, flattened on the shaded normal (after the material's own normal map); <code>normalStrength</code> scales the map's x and y; a two-channel map (BC5, EAC RG11) rebuilds z.</td></tr>
-  <tr><td>Where</td><td>before lighting</td><td><code>applyDecals</code> in <code>shadePBR</code>, after the material's textures and before <code>f0</code>: albedo by its alpha times <code>tint.a</code>, roughness and metallic by <code>ormStrength</code>, occlusion multiplied. Opaque and MASK runs only.</td></tr>
-  <tr><td>Clusters</td><td>a list per cluster</td><td>The light clusters of the view, with a decal part after the lights' part of the same buffer: a count and <code>MAX_CLUSTER_DECALS</code> (32) rows per cluster, and a view-space box per decal. <code>lightsMain</code> culls the boxes by the frustum and the fade distance and widens the slice range to their depths; <code>decalClustersMain</code>, a fourth dispatch, a group per screen tile, first keeps the visible decals that touch the tile's column, then tests each of its clusters' boxes against those with the six face axes. Without clustered lighting (<code>RendererConfig::clusteredLighting</code> off) every pixel tests every decal, as it shades every light.</td></tr>
-  <tr><td>Order</td><td>priority, then the later</td><td><code>sortDecalRows</code> sorts the scene's list when a decal is made, changed or gone; clusters keep its order, topmost first, and a full one drops the bottom ones (<code>FrameStats::decalsDropped</code> and a warning). The pixel paints from the bottom up.</td></tr>
-  <tr><td>Cost</td><td>a count read</td><td>Only a view whose scene has decals draws its opaque and MASK runs with the <code>RASM_DECALS</code> pipelines. The others are compiled without the decal loop, so a scene with no decals keeps its registers and its speed; with decals, a pixel outside every box reads one count.</td></tr>
-  <tr><td>Receivers</td><td>moving ones off</td><td><code>InstanceData::flags</code> carries <code>INSTANCE_NO_DECALS</code>; the vertex shader of a <code>RASM_DECALS</code> pipeline doubles the handedness it passes, so the pixel shader knows with no new varying. <code>receivesDecals</code> gives what <code>AUTO</code> resolves to: off for a mesh with skins, morph targets or animation clips.</td></tr>
-  <tr><td>Loading</td><td>—</td><td>A decal joins its scene's list once each of its textures is loaded, so it never shows half made. <code>destroyTexture</code> of its albedo hides it until <code>updateDecal</code> gives it another (without one it would paint its whole box); a destroyed normal or ORM map is only left out.</td></tr>
-  <tr><td>Scene files</td><td>—</td><td>Decals are saved by their desc in the order they were made (which orders equal priorities), their textures by path; a decal whose albedo has no file is left out, with the other unsaved things. An entity's <code>receivesDecals</code> is saved when it is not <code>AUTO</code>.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Box</td><td>A 120 B <code>gfx::Decal</code> at the decal's row of a table (<code>makeDecalRow</code>). Its center is a high and a low float, so a decal 6000 km from the origin lands as exactly as one at the origin (<a href="large-world-precision.html">large worlds</a>).</td></tr>
+  <tr><td>Fades</td><td>60° to 80° by default (<code>angleFadeStart</code>, <code>angleFadeEnd</code>), against the normal before the normal map. <code>fadeStart</code> and <code>fadeEnd</code> in metres from the camera, 0 for none; a decal past its <code>fadeEnd</code> is in no cluster.</td></tr>
+  <tr><td>Mips</td><td><code>ddx</code> and <code>ddy</code> of the position once per pixel, then <code>SampleGrad</code>, scaled by 2<sup><code>textureLodBias</code></sup> for <a href="taa.html">TAA</a>'s sharper mips. The sampler repeats, as for a material, so a decal image needs an empty border.</td></tr>
+  <tr><td>Normal</td><td>The frame lies on the surface's normal after the material's own normal map. <code>normalStrength</code> scales the map's x and y. A two-channel map (BC5, EAC RG11) gets its z computed.</td></tr>
+  <tr><td>Where</td><td><code>applyDecals</code> in <code>shadePBR</code>, before the lighting. Opaque and MASK runs only.</td></tr>
+  <tr><td>Clusters</td><td>The view's light clusters, with a decal part in the same buffer: a count and up to <code>MAX_CLUSTER_DECALS</code> rows each. <code>lightsMain</code> leaves out boxes outside the frustum; <code>decalClustersMain</code> first keeps the decals that touch a tile's column, then tests each cluster of it. With <code>RendererConfig::clusteredLighting</code> off, every pixel tests every decal.</td></tr>
+  <tr><td>Order</td><td><code>sortDecalRows</code> sorts the scene's list by priority when a decal is made, changed or destroyed. A full cluster drops the bottom ones, with a warning and a count in <code>FrameStats::decalsDropped</code>.</td></tr>
+  <tr><td>Cost</td><td>Only views of a scene with decals use the <code>RASM_DECALS</code> pipelines. The others are compiled without the decal loop.</td></tr>
+  <tr><td>Receivers</td><td>Per entity. An instance flag, <code>INSTANCE_NO_DECALS</code>, turns decals off.</td></tr>
+  <tr><td>Loading</td><td>A decal shows once all its textures are loaded. Destroying its albedo hides it until <code>updateDecal</code> gives it another; a destroyed normal or ORM map is only left out.</td></tr>
+  <tr><td>Scene files</td><td>Decals are saved by their desc, in the order they were made, their textures by path. A decal whose albedo has no file is left out.</td></tr>
 </table>
 </div>
 
@@ -483,7 +604,7 @@ engine.setReceivesDecals(player, rasm::DecalReceive::OFF);</code></pre>
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>A scene without decals draws with the pipelines without <code>RASM_DECALS</code> and records no decal dispatch: its frame is the frame it was before decals.</li>
+    <li>A scene without decals draws with the pipelines without <code>RASM_DECALS</code> and records no decal dispatch.</li>
     <li><code>gfx::Decal</code> matches <code>Decal</code> in <code>core.slang</code> byte for byte; <code>getDecalLocal</code> and <code>getDecalFade</code> follow <code>applyDecal</code>.</li>
     <li>The scene's list is sorted topmost first, and <code>decalClustersMain</code> keeps that order; <code>applyDecals</code> walks it backwards.</li>
   </ul>
@@ -491,11 +612,11 @@ engine.setReceivesDecals(player, rasm::DecalReceive::OFF);</code></pre>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Emil Persson, <i>Volume Decals</i>, GPU Pro 2, 2011.</li>
-  <li>Tiago Sousa, Jean Geffroy, <i>The Devil is in the Details: idTech 666</i>, SIGGRAPH 2016 (clustered decals in a forward renderer).</li>
-  <li>Morten S. Mikkelsen, <i>Bump Mapping Unparametrized Surfaces on the GPU</i>, 2010.</li>
-  <li><a href="clustered-lighting.html">Clustered lighting</a>, <a href="normal-mapping.html">Normal mapping</a>, <a href="mipmaps-sampling.html">Mipmaps and sampling</a>, <a href="pbr.html">Physically based shading</a>, <a href="transparency.html">Transparency</a>, <a href="large-world-precision.html">Large-world precision</a>.</li>
-  <li><a href="enemy-behavior.html#in-rasm">Enemies that see, chase and give up</a>: paw prints that a running animation leaves, and signs on the ground that light up.</li>
+  <li><a href="https://advances.realtimerendering.com/s2016/Siggraph2016_idTech6.pdf">The Devil is in the Details: idTech 666</a>, Tiago Sousa and Jean Geffroy, SIGGRAPH 2016: decals in clusters in a forward renderer, with gradients given by hand.</li>
+  <li><a href="https://bartwronski.com/2015/03/12/fixing-screen-space-deferred-decals/">Fixing screen-space deferred decals</a>, Bart Wronski, 2015: the blocks at edges, and ways to get rid of them.</li>
+  <li><a href="https://mmikk.github.io/papers3d/mm_sfgrad_bump.pdf">Bump Mapping Unparametrized Surfaces on the GPU</a>, Morten S. Mikkelsen, 2010: bending a normal without the mesh's tangents.</li>
+  <li><i>Volume Decals</i>, Emil Persson, in GPU Pro 2, 2011: a decal as a box in front of the depth buffer.</li>
+  <li><a href="enemy-behavior.html#in-rasm">Enemies that see, chase and give up</a>: paw prints that a running animation leaves.</li>
 </ul>
 
 </main>

@@ -36,12 +36,17 @@
 <h1>Normal mapping and tangent space</h1>
 <p class="lead">Normal mapping makes a flat surface look bumpy. It does not move any vertex. It only changes the normal that lighting uses, pixel by pixel, with values read from a texture. This page explains how the normals are stored, the small coordinate frame they are stored in, and the sign and transform details that are easy to get wrong. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can a wall of two triangles look like it is made of bricks, and why do the bricks sometimes look like holes?</p>
+  <p><b>Read first</b> <a href="pbr.html">PBR shading</a> (what the normal does in lighting) and <a href="coordinate-spaces.html">Coordinate spaces</a> (moving a vector from one frame to another).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>Lighting depends on the <b>normal</b>. A <b>normal map</b> stores a normal per texel, so a flat triangle can be lit like a detailed surface.</li>
     <li>Each channel stores one component: value = (<var>n</var> + 1) / 2. The texture must be read as plain numbers (UNORM), never as sRGB.</li>
-    <li>The normals are in <b>tangent space</b>: <var>x</var> along the texture's <var>u</var>, <var>y</var> along its <var>v</var>, <var>z</var> out of the surface. The <b>TBN</b> matrix turns them into world space: <var>n</var> = <var>T</var>·<var>x</var> + <var>B</var>·<var>y</var> + <var>N</var>·<var>z</var>.</li>
+    <li>The normals are in <b>tangent space</b>: <var>x</var> along the texture's <var>u</var>, <var>y</var> toward the image's top, <var>z</var> out of the surface. The <b>TBN</b> matrix turns them into world space: <var>n</var> = <var>T</var>·<var>x</var> + <var>B</var>·<var>y</var> + <var>N</var>·<var>z</var>.</li>
     <li>Meshes store <var>T</var> and a sign <var>w</var> = ±1. The bitangent is <var>B</var> = <var>w</var> · cross(<var>N</var>, <var>T</var>). The sign handles mirrored UVs.</li>
     <li>Normals move to world space with the <b>inverse-transpose</b> of the model matrix; tangents move with the model matrix itself. A mirroring transform flips the sign.</li>
     <li>Without stored tangents, a shader can build the frame from screen-space derivatives of the position and the UV.</li>
@@ -119,9 +124,7 @@
 
 <h2 id="storing"><span class="n">2</span>Storing a normal in a texture</h2>
 
-<p>A unit normal has 3 components, each between −1 and 1. A texture channel stores 0 to 1 (as 0 to 255 in 8 bits). So each component is moved and scaled into that range, and back when it is read:</p>
-
-<pre><code class="lang-text">stored = (n + 1) / 2          n = stored · 2 − 1</code></pre>
+<p>A unit normal has 3 components, each between −1 and 1. A texture channel stores 0 to 1 (as 0 to 255 in 8 bits). So each component is moved and scaled into that range:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 230" role="img" aria-label="Left: the number lines. −1, 0, 1 map to 0, 0.5, 1 and to the bytes 0, 128 (rounded) and 255. Right: three normals on a bump and the texel each one becomes: the left slope (−0.5, 0, 0.87) is (64, 128, 238), the flat top (0, 0, 1) is (128, 128, 255), the right slope (0.5, 0, 0.87) is (191, 128, 238).">
@@ -165,6 +168,10 @@
   <figcaption>A flat area is (128, 128, 255), the typical lavender blue. Red shows tilt along <var>x</var>, green tilt along <var>y</var>. The values are mostly <var>z</var>: that is why normal maps look light blue.</figcaption>
 </figure>
 
+<p>Writing the map uses the first formula, reading it in the shader the second:</p>
+
+<pre><code class="lang-text">stored = (n + 1) / 2          n = stored · 2 − 1</code></pre>
+
 <div class="callout">
   <strong>8 bits have no exact middle</strong>
   <p>The byte 128 reads back as 128 / 255 · 2 − 1 = 0.0039, not 0. The exact middle would be 127.5, so a "flat" texel is very slightly tilted.</p>
@@ -191,10 +198,10 @@
       <path d="M30,118 A90,90 0 0 1 210,118" class="dashed"/>
       <line x1="120" y1="118" x2="96" y2="54" class="arrow bad" marker-end="url(#ah-bad)"/>
       <line x1="120" y1="118" x2="151" y2="34" class="arrow ok" marker-end="url(#ah-ok)"/>
-      <text x="84" y="76" class="end small t-bad">as read:</text>
-      <text x="84" y="90" class="end small t-bad">too short</text>
-      <text x="160" y="76" class="small t-ok">normalized:</text>
-      <text x="160" y="90" class="small t-ok">length 1</text>
+      <text x="84" y="76" class="end small t-bad halo">as read:</text>
+      <text x="84" y="90" class="end small t-bad halo">too short</text>
+      <text x="160" y="76" class="small t-ok halo">normalized:</text>
+      <text x="160" y="90" class="small t-ok halo">length 1</text>
     </svg>
     <h4>Normalize after reading</h4>
     <p>8-bit rounding, filtering between texels, and mipmaps all shorten the vector a little.</p>
@@ -295,7 +302,7 @@
 </figure>
 
 <div class="formula">
-  <p class="eq">texel (x, y, z) = x steps along T, y steps along B, z steps along N</p>
+  <p class="eq">(x, y, z) = x along T, y along B, z along N</p>
   <dl>
     <dt>T</dt><dd>the tangent: the direction on the surface in which the texture coordinate <var>u</var> grows</dd>
     <dt>B</dt><dd>the bitangent: the direction on the surface of the texture's "up" (the stored +<var>y</var>)</dd>
@@ -448,8 +455,6 @@ B = r · (Δu1 · e2 − Δu2 · e1)</code></pre>
   </div>
 </div>
 
-<pre><code class="lang-text">B = w · cross(N, T)</code></pre>
-
 <p>cross(<var>N</var>, <var>T</var>) is at right angles to both, so it already points along <var>B</var> or exactly against it. <var>w</var> says which one. Why can it be −1? Because of <b>mirrored UVs</b>.</p>
 
 <figure class="diagram">
@@ -491,11 +496,15 @@ B = r · (Δu1 · e2 − Δu2 · e1)</code></pre>
 
 <p>Artists often map only one half of a symmetric object and mirror it, to save texture space. On the mirrored half, <var>u</var> runs the other way, so <var>T</var> flips. <var>B</var> (the texture's up) does not. <var>T</var>, <var>B</var>, <var>N</var> now form a left-handed frame, and cross(<var>N</var>, <var>T</var>) points against <var>B</var>.</p>
 
-<p>With <var>w</var> = −1, <var>B</var> = <var>w</var> · cross(<var>N</var>, <var>T</var>) points the right way again, and the bumps are lit from the correct side on both halves.</p>
+<p>So the shader multiplies by the sign:</p>
+
+<pre><code class="lang-text">B = w · cross(N, T)</code></pre>
+
+<p>With <var>w</var> = −1 it points the right way again, and the bumps are lit from the correct side on both halves.</p>
 
 <h3>MikkTSpace: one answer for everyone</h3>
 
-<p>A normal map is only correct with the exact tangents that the baking tool used.</p>
+<p>A baked normal map is only correct with the exact tangents that the baking tool used.</p>
 
 <div class="vgrid two">
   <div class="vcard bad">
@@ -522,7 +531,7 @@ B = r · (Δu1 · e2 − Δu2 · e1)</code></pre>
       <text x="120" y="124" class="mid small t-ok">baker and engine: the same frame</text>
     </svg>
     <h4>MikkTSpace in both</h4>
-    <p><b>MikkTSpace</b> (Morten Mikkelsen, 2008) fixes this by being one precisely defined algorithm that bakers and engines all implement the same way. Blender, Unity, Unreal and Substance use it, and the glTF format says that a mesh without tangents should get MikkTSpace tangents.</p>
+    <p><b>MikkTSpace</b> (Morten Mikkelsen, 2008) is one exact algorithm with one public code, so that bakers and engines get the same tangents. Blender, Unity, Unreal and Substance use it, and the glTF format says that a mesh without tangents should get MikkTSpace tangents.</p>
   </div>
 </div>
 
@@ -536,7 +545,7 @@ B = r · (Δu1 · e2 − Δu2 · e1)</code></pre>
     <line x1="160" y1="170" x2="160" y2="50" class="arrow thick" marker-end="url(#ah)"/>
     <text x="168" y="54" class="title">N</text>
     <line x1="160" y1="170" x2="370" y2="110" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
-    <text x="376" y="108" class="small t-bad">T, interpolated</text>
+    <text x="372" y="98" class="end small t-bad">T, interpolated</text>
     <line x1="370" y1="114" x2="370" y2="164" class="arrow dashed" marker-end="url(#ah)"/>
     <text x="378" y="142" class="small">− N (N·T)</text>
     <line x1="160" y1="170" x2="368" y2="170" class="arrow ok thick" marker-end="url(#ah-ok)"/>
@@ -555,6 +564,11 @@ B = r · (Δu1 · e2 − Δu2 · e1)</code></pre>
   </svg>
   <figcaption>Normalize <var>N</var> first. Gram–Schmidt needs a unit <var>N</var> to remove the right amount.</figcaption>
 </figure>
+
+<div class="callout">
+  <strong>MikkTSpace maps want no cleaning</strong>
+  <p>A baker that follows MikkTSpace uses the interpolated <var>N</var> and <var>T</var> as they are: not normalized, not made square. It stores the normal that undoes exactly that. A shader that cleans the frame first gets a slightly different normal. The difference grows with the angle between the normals of one triangle, so it shows on coarse, round meshes. For such maps, use the interpolated vectors directly and normalize only the result.</p>
+</div>
 
 <h2 id="inverse-transpose"><span class="n">7</span>Moving normals and tangents to world space</h2>
 
@@ -612,7 +626,8 @@ B = r · (Δu1 · e2 − Δu2 · e1)</code></pre>
       <line x1="120" y1="84" x2="152" y2="84" class="arrow hot thick" marker-end="url(#ah-hot)"/>
       <text x="168" y="88" class="small t-hot">T</text>
       <line x1="120" y1="84" x2="120" y2="48" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
-      <text x="168" y="52" class="small t-gpu">B = cross(N, T)</text>
+      <text x="168" y="46" class="small t-gpu">B =</text>
+      <text x="168" y="60" class="small t-gpu">cross(N, T)</text>
       <circle cx="120" cy="84" r="4" class="cpu"/>
     </svg>
     <h4>The right door: det <var>M</var> &gt; 0</h4>
@@ -634,6 +649,12 @@ B = r · (Δu1 · e2 − Δu2 · e1)</code></pre>
     <p>cross(<var>N</var>, <var>T</var>) now points against <var>B</var>. <var>w</var> changes its sign.</p>
   </div>
 </div>
+
+<p id="sign-lab">Try both signs. The floor below is flat and has the same bump twice. On the right copy the UVs are mirrored, so its stored sign is −1. The two bands compare the light on a real bump with what the shader computes.</p>
+
+<figure class="lab" data-lab="tangent-sign" data-title="One bump, two signs">
+  <figcaption>Let the shader ignore the sign: one copy turns into a dent. Then mirror the whole model. The stored signs do not change, but what they must correct does.</figcaption>
+</figure>
 
 <h2 id="derivative-frame"><span class="n">8</span>A frame without stored tangents</h2>
 
@@ -711,9 +732,7 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
 
 <h2 id="two-channel"><span class="n">9</span>Two-channel maps and strength</h2>
 
-<p>A tangent-space normal points out of the surface, so <var>z</var> &gt; 0. And it has length 1. So <var>z</var> can be computed from <var>x</var> and <var>y</var>:</p>
-
-<pre><code class="lang-text">z = sqrt(max(0, 1 − x² − y²))</code></pre>
+<p>A tangent-space normal points out of the surface, so <var>z</var> &gt; 0. And it has length 1. So <var>x</var> and <var>y</var> are enough to find <var>z</var>:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="Left: a quarter circle of radius 1. The stored x = 0.6 and y = 0 fix a point on the circle at height z = 0.8. Right: a texel with two stored channels, R for x and G for y. The blue channel is not stored; the shader computes z from x and y.">
@@ -725,7 +744,7 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
     <line x1="60" y1="180" x2="180" y2="20" class="arrow hot thick" marker-end="url(#ah-hot)"/>
     <line x1="180" y1="180" x2="180" y2="24" class="arrow dashed"/>
     <text x="180" y="198" class="mid mono small">x = 0.6</text>
-    <text x="188" y="100" class="small">z = √(1 − 0.36) = 0.8</text>
+    <text x="188" y="110" class="small">z = 0.8</text>
 
     <text x="400" y="34" class="title">The texel</text>
     <rect x="400" y="48" width="96" height="44" rx="4" class="mem"/>
@@ -742,6 +761,8 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   </svg>
   <figcaption>The length is 1, so <var>x</var> and <var>y</var> fix a point on the circle, and <var>z</var> is its height.</figcaption>
 </figure>
+
+<pre><code class="lang-text">z = sqrt(max(0, 1 − x² − y²))</code></pre>
 
 <p>Why do it? Block-compressed two-channel formats (BC5, also called ATI2 or 3Dc; EAC RG on mobile) store <var>x</var> and <var>y</var> with much better quality than a three-channel format at the same size. The price is one more square root in the shader.</p>
 
@@ -782,9 +803,9 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   </div>
 </div>
 
-<h2 id="example"><span class="n">10</span>Worked example</h2>
+<h2 id="example"><span class="n">10</span>Worked example: one texel, two signs</h2>
 
-<p>A floor. Its normal points up, <var>N</var> = (0, 1, 0), and its <var>u</var> direction runs along +<var>X</var>, so <var>T</var> = (1, 0, 0). One texel holds the bytes (128, 191, 231). The light comes from above and from +<var>Z</var>: <var>l</var> = (0, 0.707, 0.707).</p>
+<p>A floor. Its normal points up, <var>N</var> = (0, 1, 0), and its <var>u</var> direction runs along +<var>X</var>, so <var>T</var> = (1, 0, 0). One texel holds the bytes (128, 191, 231). The light comes from above and from +<var>Z</var>: <var>l</var> = (0, 0.707, 0.707), 45° from the normal. These are the start values of <a href="#sign-lab">the lab in section 7</a>, where this texel is marked on both copies.</p>
 
 <div class="stepper">
   <div class="step">
@@ -883,19 +904,107 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">11</span>Pitfalls</h2>
+<p>Now let the shader ignore <var>w</var>. Then it uses <var>B</var> = (0, 0, −1) for both copies, and the second one gets 0.23 instead of 0.97: four times too dark. With the light straight above, <var>l</var> = (0, 1, 0), both copies give 0.85 with any sign, and the mistake hides.</p>
 
-<dl class="pitfalls">
-  <div><dt>Everything leans the same way; the surface looks tilted</dt><dd><b>Normal map loaded as sRGB.</b> Use a UNORM format.</dd></div>
-  <div><dt>Bumps look like dents, lit from below</dt><dd><b>Green channel convention mixed up.</b> Flip <var>y</var>, or convert the texture once.</dd></div>
-  <div><dt>One half of a mirrored model is lit inside out</dt><dd><b>Tangent sign ignored.</b> Use <var>B</var> = <var>w</var> · cross(<var>N</var>, <var>T</var>).</dd></div>
-  <div><dt>Wrong shading on stretched objects only</dt><dd><b>Normal moved with <var>M</var>, not its inverse-transpose.</b> Use (<var>M</var><sup>−1</sup>)<sup>T</sup>, or keep scales uniform.</dd></div>
-  <div><dt>A mirrored copy of an object has inverted bumps</dt><dd><b>Mirroring transform not folded into <var>w</var>.</b> Use <var>w</var> · sign(det <var>M</var>).</dd></div>
-  <div><dt>Faint seams, wrong shading on curves</dt><dd><b>Tangents differ from the baker's.</b> Use MikkTSpace in both.</dd></div>
-  <div><dt>Bumps fade and shine too much at a distance</dt><dd><b>Mipmaps of a normal map averaged as colors.</b> Renormalize; better: turn the lost length into roughness (Toksvig, LEAN).</dd></div>
-</dl>
+<h2 id="pitfalls"><span class="n">11</span>What goes wrong</h2>
 
-<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A flat floor. All its normals lean to the left by the same angle.">
+      <line x1="16" y1="100" x2="224" y2="100" class="surface"/>
+      <path d="M60,100L29,58M110,100L79,58M160,100L129,58M210,100L179,58" class="arrow bad"/>
+      <path d="M36,58L29,58L30,65M86,58L79,58L80,65M136,58L129,58L130,65M186,58L179,58L180,65" class="arrow bad"/>
+      <text x="120" y="122" class="mid small t-bad">a flat floor, lit as if it were tilted</text>
+    </svg>
+    <h4>Everything leans one way</h4>
+    <p>The map was loaded as sRGB. The byte 128 reads as 0.22, not 0.5, so even flat texels tilt.</p>
+    <p class="cost"><b>Fix:</b> a UNORM format.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three round bumps under a light at the top. Their lower halves are bright and their upper halves dark.">
+      <circle cx="120" cy="16" r="9" class="light"/>
+      <circle cx="48" cy="72" r="26" class="solid"/><path d="M22,72 A26,26 0 0 0 74,72 Z" class="light"/>
+      <circle cx="120" cy="72" r="26" class="solid"/><path d="M94,72 A26,26 0 0 0 146,72 Z" class="light"/>
+      <circle cx="192" cy="72" r="26" class="solid"/><path d="M166,72 A26,26 0 0 0 218,72 Z" class="light"/>
+      <text x="120" y="122" class="mid small t-bad">bright on the side away from the light</text>
+    </svg>
+    <h4>Bumps look like dents</h4>
+    <p>The green channel has the other convention: its +<var>y</var> is down in the image.</p>
+    <p class="cost"><b>Fix:</b> <var>y</var> = −<var>y</var> in the shader, or convert the texture once.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A shield with a mirror line in the middle. The bump on its right half is bright at the top, the bump on its left half is bright at the bottom.">
+      <circle cx="120" cy="12" r="8" class="light"/>
+      <path d="M60,26H180V70Q180,100 120,116Q60,100 60,70Z" class="box"/>
+      <line x1="120" y1="26" x2="120" y2="116" class="dashed"/>
+      <circle cx="90" cy="62" r="18" class="solid"/><path d="M72,62 A18,18 0 0 0 108,62 Z" class="light"/>
+      <circle cx="150" cy="62" r="18" class="solid"/><path d="M132,62 A18,18 0 0 1 168,62 Z" class="light"/>
+      <text x="52" y="66" class="end small t-bad">dent</text>
+      <text x="188" y="66" class="small t-ok">bump</text>
+    </svg>
+    <h4>One half is inside out</h4>
+    <p>The tangent sign is ignored, or a mirroring transform is not counted in it.</p>
+    <p class="cost"><b>Fix:</b> <var>B</var> = <var>w</var> · sign(det <var>M</var>) · cross(<var>N</var>, <var>T</var>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ball stretched to the sides. At one point the normal moved with M leans too far along the long axis. The right normal is square to the surface.">
+      <ellipse cx="110" cy="80" rx="90" ry="34" class="box"/>
+      <line x1="173.6" y1="56" x2="191" y2="9.5" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <line x1="173.6" y1="56" x2="220" y2="38.5" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <circle cx="173.6" cy="56" r="4" class="cpu"/>
+      <text x="184" y="14" class="end small t-ok">right</text>
+      <text x="236" y="58" class="end small t-bad">M · N</text>
+    </svg>
+    <h4>Only stretched objects look wrong</h4>
+    <p>The normal was moved with <var>M</var>, so it leans toward the stretched axis.</p>
+    <p class="cost"><b>Fix:</b> the inverse-transpose, (<var>M</var><sup>−1</sup>)<sup>T</sup>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A smooth round column. Thin dark lines show along the edges of its triangles.">
+      <rect x="60" y="12" width="120" height="92" rx="10" class="light o-50"/>
+      <path d="M100,12V104M140,12V104M60,104L100,12M100,104L140,12M140,104L180,12" class="arrow bad"/>
+      <text x="120" y="123" class="mid small t-bad">the triangles show</text>
+    </svg>
+    <h4>Seams and soft creases</h4>
+    <p>The engine's tangents, or how it uses them, are not the baker's.</p>
+    <p class="cost"><b>Fix:</b> MikkTSpace in both, and the same steps in the shader (section 6).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Left, a near ball with many small bumps: a wide, soft highlight. Right, the same ball far away: smooth, with a small sharp highlight.">
+      <circle cx="80" cy="60" r="46" class="box"/>
+      <ellipse cx="66" cy="46" rx="25" ry="21" class="light o-50"/>
+      <path d="M44,58q5,-7 10,0t10,0t10,0t10,0t10,0t10,0M48,76q5,-7 10,0t10,0t10,0t10,0t10,0t10,0M50,40q5,-7 10,0t10,0t10,0t10,0t10,0" class="arrow"/>
+      <circle cx="190" cy="66" r="20" class="box"/>
+      <circle cx="184" cy="60" r="4" class="light"/>
+      <text x="80" y="123" class="mid small">near: matte</text>
+      <text x="190" y="123" class="mid small t-bad">far: shiny</text>
+    </svg>
+    <h4>Rough things turn shiny far away</h4>
+    <p>A small mip level holds the average of many normals. The bumps are gone, and nothing says that they were there.</p>
+    <p class="cost"><b>Fix:</b> averages of very different normals are short: turn that lost length into roughness (Toksvig, LEAN).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">12</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A brick wall has a good normal map. You hold a lamp right in front of it, and the bricks almost disappear. Why, and where should the lamp go?</summary>
+  <p>The light comes along the wall's own normal. Then <var>n</var>·<var>l</var> depends only on how much a slope tilts, not on which way: the upper and the lower slope of a brick get the same light. A tilt of 32° costs only 15 % of it. Move the lamp to the side, and one slope turns toward the light while the other turns away.</p>
+</details>
+
+<details class="quiz">
+  <summary>A material has no normal map, and the engine uses a white texture, (255, 255, 255), in its place. What does the surface look like? Which texel would be right?</summary>
+  <p>White decodes to (1, 1, 1), which normalizes to a normal that leans 55° from <var>N</var>, between <var>T</var> and <var>B</var>. The whole surface is lit as if it were tilted. The neutral texel is (128, 128, 255): it decodes to almost exactly <var>N</var>.</p>
+</details>
+
+<details class="quiz">
+  <summary>A shader moves normals with <var>M</var> instead of the inverse-transpose. Which of these objects look wrong: one scaled by (2, 2, 2), one by (−1, 1, 1), one by (1, 3, 1)?</summary>
+  <p>Only the last. (2, 2, 2) makes every normal twice as long, and normalizing repairs that. (−1, 1, 1) is a mirror: it keeps all angles, so <var>M</var> and its inverse-transpose are the same. But a mirror turns cross(<var>N</var>, <var>T</var>) around, so this object still needs the sign of the determinant. (1, 3, 1) changes angles, and only the inverse-transpose keeps the normals square to the surface.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
 
 <p>RASM does tangent-space normal mapping in the fragment shader, in <code>getNormalFromMap</code> (<code>shaders/lib/pbr.slang</code>), which <code>shadePBR</code> calls when the material has a normal texture. It supports both kinds of frame from this page: the stored tangent with its sign (sections 5 to 7), and the frame from derivatives (section 8) when the mesh has no tangents.</p>
 
@@ -944,32 +1053,26 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   <figcaption>Both frames end the same way: <code class="lang-text">normalize(T * x + B * y + N * z)</code>. <code>shadePBR</code> then flips the result on a double-sided back face.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Texture format</td><td>UNORM, maybe two channels</td><td>An image is <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit PNG, all three channels read. A two-channel KTX2 normal map is <code>BC5_UNORM</code> or <code>EAC_R11G11_UNORM</code>: the material row gets <code>MATERIAL_NORMAL_XY</code> and <code>getNormalFromMap</code> rebuilds <var>z</var> = √(1 − <var>x</var>² − <var>y</var>²) before the scale. Its RGBA8 fallback gets <var>z</var> on the CPU (<a href="texture-compression.html#normals">texture compression</a>).</td></tr>
-  <tr><td>Green convention</td><td>+<var>y</var> up or down</td><td>+<var>y</var> up, as glTF defines it.</td></tr>
-  <tr><td>Strength</td><td>multiply <var>x</var>, <var>y</var></td><td>The same, with the glTF <code>scale</code> (default 1).</td></tr>
-  <tr><td>Where tangents come from</td><td>Lengyel or MikkTSpace on load</td><td>Only from the file: glTF <samp>TANGENT</samp>, used only when the primitive has <samp>NORMAL</samp> too (the glTF rule). RASM computes no tangents: no MikkTSpace. Meshes without them use the derivative frame.</td></tr>
-  <tr><td>"No tangent" marker</td><td>—</td><td><code>tangent.w</code> = 0. Import snaps a stored <var>w</var> to ±1, so 0 is free for this.</td></tr>
-  <tr><td>Bitangent</td><td><var>w</var> · cross(<var>N</var>, <var>T</var>)</td><td>The same, with the sign of <var>w</var>.</td></tr>
-  <tr><td>Gram–Schmidt</td><td>yes</td><td>Yes, in the fragment shader. A tangent that becomes 0 falls back to the derivative frame.</td></tr>
-  <tr><td>Normal transform</td><td>inverse-transpose</td><td><code>normalMatrix</code> = transpose(inverse(mat3(model))), computed per instance on the CPU in <code>writeInstanceRows</code>. A sub-mesh that a clip moves gets it from the <code>Animate</code> pass instead, in its <code>InstanceTransform</code> row; <code>getNormalMatrix</code> picks the one to read. A normal of length 0 stays 0: the mesh has none.</td></tr>
-  <tr><td>Skinned and morphed vertices</td><td>—</td><td>The <code>Skin</code> pass poses them before any view draws (<a href="skinning.html#in-rasm">skinning</a>): it adds the <a href="morph-targets.html#in-rasm">morph</a> deltas to the normal and the tangent and renormalizes them, then moves the normal with the normal matrix of the mixed joint matrix and the tangent with the mix itself, and flips <var>w</var> when the mix mirrors. A tangent with <var>w</var> = 0 stays "no tangent".</td></tr>
-  <tr><td>Tangent transform</td><td><var>M</var>, and <var>w</var> · sign(det <var>M</var>)</td><td>The same, in <code>vertMain</code>; the sign is the <code>handedness</code> output.</td></tr>
-  <tr><td>A turned or mirrored map</td><td>not covered</td><td>A texture transform (<code>KHR_texture_transform</code>) turns the map on the surface, but stored tangents still follow the mesh's own UVs. <code>transformTangent</code> turns <var>T</var> to where the transformed u grows, and flips <var>w</var> when the transform mirrors. A frame from derivatives needs nothing: it already uses the transformed UVs.</td></tr>
-  <tr><td>Derivative frame</td><td>section 8</td><td>The same idea. The bitangent's sign is chosen against d<var>P</var>/d<var>v</var>, so <var>B</var> points toward decreasing <var>v</var> and matches the authored frame (fixed in <code>B19</code>).</td></tr>
-  <tr><td>Mipmap filtering</td><td>renormalize, Toksvig</td><td>The mip levels are made on the CPU at load by averaging the stored values. Each level of a glTF PNG or JPEG normal map is then renormalized (<code>renormalize</code> in <code>src/rhi/mipChain.cpp</code>); <code>loadTexture</code> does not know that an image is a normal map, so it only averages. The shader renormalizes the final normal. No roughness adjustment.</td></tr>
-  <tr><td>No normal map</td><td>—</td><td>The surface normal, normalized; no frame is built.</td></tr>
-  <tr><td>Missing normals</td><td>—</td><td>A mesh without normals (a glTF primitive without <samp>NORMAL</samp>, an OBJ file without <samp>vn</samp> lines) keeps 0 in its vertices, and its tangents are dropped. <code>getSurfaceNormal</code> gives each triangle its plane's normal, so it is lit flat, as the glTF specification asks.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Texture format</td><td><code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit PNG. A two-channel KTX2 map is <code>BC5_UNORM</code> or <code>EAC_R11G11_UNORM</code>: the material row gets <code>MATERIAL_NORMAL_XY</code>, and the shader computes <var>z</var> (<a href="texture-compression.html#normals">texture compression</a>).</td></tr>
+  <tr><td>Convention and strength</td><td>+<var>y</var> is up in the image, as in glTF. <var>x</var> and <var>y</var> are multiplied by the glTF <code>scale</code> (default 1).</td></tr>
+  <tr><td>Tangents</td><td>Only from the file: glTF <samp>TANGENT</samp>, and only when the primitive has <samp>NORMAL</samp> too. RASM computes none, so a mesh without them gets the frame of section 8, not the MikkTSpace tangents that glTF recommends. <code>tangent.w</code> = 0 marks "no tangent": import snaps a stored <var>w</var> to ±1, so 0 is free.</td></tr>
+  <tr><td>Gram–Schmidt</td><td>Yes, in the fragment shader, with a normalized <var>N</var>. So a MikkTSpace map on a coarse, round mesh differs a little from its bake (section 6). A tangent that becomes 0 falls back to the frame of section 8.</td></tr>
+  <tr><td>To world space</td><td>The normal with <code>normalMatrix</code>, the inverse-transpose of the 3×3 model matrix, made on the CPU in <code>writeInstanceRows</code>, or by the <code>Animate</code> pass for a sub-mesh that a clip moves. The tangent with the model matrix, and its <var>w</var> × <code>handedness</code>, the sign of the determinant.</td></tr>
+  <tr><td>Skinned and morphed vertices</td><td>The <code>Skin</code> pass poses normal, tangent and sign before any view draws (<a href="skinning.html#in-rasm">skinning</a>, <a href="morph-targets.html#in-rasm">morph targets</a>).</td></tr>
+  <tr><td>A turned map</td><td><code>KHR_texture_transform</code> turns the map on the surface, but stored tangents follow the mesh's own UVs. <code>transformTangent</code> turns <var>T</var> to where the transformed <var>u</var> grows, and flips <var>w</var> when the transform mirrors.</td></tr>
+  <tr><td>Frame from derivatives</td><td>As in section 8. <var>B</var> points against d<var>P</var>/d<var>v</var>, because glTF's <var>v</var> grows downward and +<var>y</var> is up.</td></tr>
+  <tr><td>Mip levels</td><td>Averaged on the CPU at load. For a glTF PNG or JPEG normal map each level is then normalized (<code>renormalize</code> in <code>src/rhi/mipChain.cpp</code>). <code>loadTexture</code> does not know that an image is a normal map, so it only averages. No lost length goes into the roughness.</td></tr>
 </table>
 </div>
 
 <h3>A mesh without normals is flat</h3>
 
-<p>Two steps to the right and down on the screen are two steps on the triangle. Their cross product is square to it: that is the normal, and it needs no data in the vertices. The rasterizer shades pixels in blocks of 2 × 2, so <code class="lang-text">ddx</code> and <code class="lang-text">ddy</code> of the position give both steps.</p>
+<p>A mesh without normals (a glTF primitive without <samp>NORMAL</samp>, an OBJ file without <samp>vn</samp> lines) keeps 0 in its vertices. <code>getSurfaceNormal</code> then gives each triangle the normal of its plane, as the glTF specification asks. Two steps to the right and down on the screen are two steps on the triangle. Their cross product is square to it: that is the normal, and it needs no data in the vertices. The rasterizer shades pixels in blocks of 2 × 2, so <code class="lang-text">ddx</code> and <code class="lang-text">ddy</code> of the position give both steps.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="Left: a triangle on the screen with a block of 2 by 2 pixels; ddx of the position goes one pixel right, ddy one pixel down. Right: the same two steps on the triangle in the world, and the normal, cross of ddy and ddx, square to both and facing the camera.">
@@ -1016,20 +1119,19 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   <ul>
     <li><code>tangent.w</code> is +1, −1 or 0, and 0 means "no tangent". A new importer must snap <var>w</var> or leave it 0.</li>
     <li>Normal maps are UNORM: <code>R8G8B8A8_UNORM</code>, <code>R16G16B16A16_UNORM</code> from a 16-bit image, or a KTX2 format picked for a data slot. A two-channel format must set <code>MATERIAL_NORMAL_XY</code>, which <code>writeMaterialRow</code> does from the texture's format.</li>
-    <li>The authored frame and the derivative frame must agree: <var>B</var> points toward decreasing <var>v</var> in both (<code>B19</code>).</li>
+    <li>The authored frame and the derivative frame must agree: <var>B</var> points toward decreasing <var>v</var> in both.</li>
     <li>Tangents move with the model matrix, normals with <code>normalMatrix</code>, and the sign with the determinant: in <code>vertMain</code>, in the <code>Animate</code> pass and in the <code>Skin</code> pass alike.</li>
   </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Eric Lengyel, <i>Computing Tangent Space Basis Vectors for an Arbitrary Mesh</i> (2001), and his book <i>Mathematics for 3D Game Programming and Computer Graphics</i>.</li>
-  <li>Morten S. Mikkelsen, <i>Simulation of Wrinkled Surfaces Revisited</i>, master's thesis (2008): MikkTSpace.</li>
-  <li>Morten S. Mikkelsen, <i>Bump Mapping Unparametrized Surfaces on the GPU</i>, Journal of Graphics, GPU, and Game Tools (2010).</li>
-  <li>Christian Schüler, <i>Normal Mapping Without Precomputed Tangents</i>, in <i>ShaderX5</i> (2006), and its 2013 follow-up.</li>
-  <li>Michael Toksvig, <i>Mipmapping Normal Maps</i>, Journal of Graphics Tools (2005).</li>
-  <li>The Khronos <i>glTF 2.0 specification</i>: the <samp>TANGENT</samp> attribute and <samp>normalTexture</samp>.</li>
-  <li>Tomas Akenine-Möller and others, <i>Real-Time Rendering</i>, 4th edition: the chapter on texturing (bump and normal mapping).</li>
+  <li>Morten S. Mikkelsen, <a href="https://github.com/mmikk/MikkTSpace">MikkTSpace</a>: the code. The comments at the end of its header say what the shader must do. The idea is from his thesis, "Simulation of Wrinkled Surfaces Revisited" (2008).</li>
+  <li>Morten S. Mikkelsen, <a href="https://mmikk.github.io/papers3d/mm_sfgrad_bump.pdf">Bump mapping unparametrized surfaces on the GPU</a> (2010): bumps from derivatives.</li>
+  <li>Christian Schüler, <a href="http://www.thetenthplanet.de/archives/1180">Normal mapping without precomputed tangents</a> (ShaderX5, 2006, and this follow-up of 2013).</li>
+  <li>Eric Lengyel, <a href="https://terathon.com/blog/tangent-space.html">Computing tangent space basis vectors for an arbitrary mesh</a> (2001): the equations of section 5.</li>
+  <li>Michael Toksvig, <a href="https://developer.download.nvidia.com/whitepapers/2006/Mipmapping_Normal_Maps.pdf">Mipmapping normal maps</a>, and Marc Olano and Dan Baker, <a href="https://userpages.cs.umbc.edu/olano/papers/lean/">LEAN mapping</a> (2010): lost length becomes roughness.</li>
+  <li>The <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes-overview">glTF 2.0 specification</a>: the <samp>TANGENT</samp> attribute, flat normals, and the normal texture.</li>
 </ul>
 
 </main>

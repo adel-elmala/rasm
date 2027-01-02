@@ -82,7 +82,7 @@ namespace rasm
 
     // Down passes 1 to BLOOM_LEVELS halve the source again and again; up passes BLOOM_LEVELS - 1 to 1 walk back, each
     // adding the tent-blurred level below to its own level of the down chain. Up 1 divides by the levels it added, so
-    // the bloom has the source's energy. A small target runs fewer levels (getBloomLevelCount), which the first pass
+    // the bloom is a mean of them, as bright as the source. A small target runs fewer levels (getBloomLevelCount), which the first pass
     // finds from the targets' sizes every frame, since a resize changes them without a new graph, and shares with the
     // others. Every target is transient storage, sized from the source, so the graph lays their memory out together.
     // The passes share the GPU timer "Bloom", and dispatch nothing while the camera's bloom strength is 0 (the graph

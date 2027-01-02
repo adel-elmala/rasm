@@ -32,6 +32,11 @@
 <h1>MSAA and alpha-to-coverage</h1>
 <p class="lead">A pixel is a small square, but the rasterizer asks one question per pixel: is its center inside the triangle? The answer is yes or no, so a slanted edge becomes a staircase. <b>Multisample anti-aliasing</b> (MSAA) asks the question at several points in the pixel and keeps the share that is covered, while it still shades each pixel only once. This page explains how, what it costs, how to turn the samples into one color when the light is HDR, and how cut-out materials (leaves, fences) get smooth edges with <b>alpha-to-coverage</b>. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can edges be smooth without shading each pixel several times, and why do some edges stay jagged even then?</p>
+  <p><b>Read first</b> <a href="tone-mapping.html">HDR and tone mapping</a> (light above 1, and the curve that brings it to the screen). <a href="transparency.html#cutout">Cut-outs</a> help for section 4.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -540,17 +545,27 @@
 
 <p>Later passes (bloom, tone mapping, the screen) want one color per pixel. The <b>resolve</b> makes it. GPUs offer one in the hardware, at the end of a render pass (a <b>resolve attachment</b>): the plain mean of the samples. For an image in display range that is right. For HDR light it is not.</p>
 
-<p>Take one edge pixel: two samples see the sky (8.0), two see a dark roof (0.05). The screen shows bytes after the tone curve (<a href="tone-mapping.html">AgX</a>):</p>
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="The tone curve: light from 0.01 to 16 on a log scale, against the byte on screen. A roof of 0.05 gives byte 70, a sky of 8 gives 248. The plain mean of the two, 4.03, gives 239, close to the sky. The weighted mean, 0.88, gives 197. Half way between the two bytes is 159.">
+    <rect x="90" y="40" width="600" height="180" class="zone"/>
+    <path d="M90,107.8H690" class="arrow ok dashed"/>
+    <path d="M90.0,207.4L100.0,205.3L110.0,203.1L120.0,200.8L130.0,198.4L140.0,195.8L150.0,193.1L160.0,190.3L170.0,187.3L180.0,184.2L190.0,181.1L200.0,177.8L210.0,174.4L220.0,170.9L230.0,167.3L240.0,163.6L250.0,159.8L260.0,156.0L270.0,152.1L280.0,148.1L290.0,144.1L300.0,140.1L310.0,136.0L320.0,132.0L330.0,127.9L340.0,123.8L350.0,119.7L360.0,115.7L370.0,111.7L380.0,107.7L390.0,103.8L400.0,100.0L410.0,96.2L420.0,92.6L430.0,89.0L440.0,85.5L450.0,82.1L460.0,78.9L470.0,75.8L480.0,72.8L490.0,69.9L500.0,67.2L510.0,64.7L520.0,62.3L530.0,60.0L540.0,57.9L550.0,56.0L560.0,54.2L570.0,52.6L580.0,51.1L590.0,49.7L600.0,48.5L610.0,47.4L620.0,46.4L630.0,45.4L640.0,44.6L650.0,43.7L660.0,42.9L670.0,42.1L680.0,41.3L690.0,40.4" class="arrow thick"/>
+    <path d="M220.9,170.5V220M454.2,80.8V220M577.8,51.4V220M633.6,45.1V220" class="dashed"/>
+    <circle cx="220.9" cy="170.5" r="6" class="solid"/><circle cx="633.6" cy="45.1" r="6" class="light"/>
+    <circle cx="577.8" cy="51.4" r="6" class="bad"/><circle cx="454.2" cy="80.8" r="6" class="ok"/>
+    <text x="230" y="186" class="small">roof, byte 70</text>
+    <text x="633.6" y="30" class="mid small">sky, 248</text>
+    <text x="572" y="88" class="end small t-bad">plain mean, 239</text>
+    <text x="446" y="74" class="end small t-ok">weighted mean, 197</text>
+    <text x="100" y="101" class="small t-ok">half way on the screen, 159</text>
+    <text x="84" y="44" class="end small">255</text><text x="84" y="224" class="end small">0</text>
+    <text x="220.9" y="238" class="mid small">0.05</text><text x="454.2" y="238" class="mid small">0.88</text><text x="577.8" y="238" class="mid small">4.03</text><text x="633.6" y="238" class="mid small">8</text>
+    <text x="90" y="260" class="small t-faint">light of the pixel, log scale from 0.01 to 16</text>
+  </svg>
+  <figcaption>The light of a pixel (left to right) and the byte that the tone curve (<a href="tone-mapping.html">AgX</a>) gives it (bottom to top). Half the samples see a roof, half see the sky. The mean of their light lies where the curve is already flat, so the pixel looks like sky.</figcaption>
+</figure>
 
-<div class="stats">
-  <div><b>248</b><span>the sky alone</span><small>8.0 through AgX</small></div>
-  <div><b>70</b><span>the roof alone</span><small>0.05 through AgX</small></div>
-  <div><b>159</b><span>ideal: half of each on screen</span><small>(248 + 70) / 2</small></div>
-  <div><b>239</b><span>plain mean, 4.03</span><small>(8 + 8 + 0.05 + 0.05) / 4, then AgX</small></div>
-  <div><b>197</b><span>weighted mean, 0.88</span><small>each sample × 1 / (1 + value), then AgX</small></div>
-</div>
-
-<p>The plain mean is almost the sky: one bright sample outweighs the dark ones, so where bright meets dark, the stair stays. That is the most common edge of all: a roof, a tree or a character against the sky. The fix is to average after a tone curve and undo the curve. With the curve <code class="lang-text">x / (1 + x)</code>, which can be undone, that is the same as a <b>weighted mean</b>:</p>
+<p>One bright sample outweighs the dark ones, so where bright meets dark, the stair stays. That is a very common edge: a roof, a tree or a character against the sky. The fix is to average after a tone curve, and then to undo the curve. With the simple curve <code class="lang-text">x / (1 + x)</code>, this is the same as a <b>weighted mean</b> in which bright samples count less:</p>
 
 <div class="formula">
   <p class="eq">resolved = Σ c<sub>s</sub> w<sub>s</sub> / Σ w<sub>s</sub></p>
@@ -562,15 +577,15 @@
   </dl>
 </div>
 
-<p>The weighted mean lands much nearer the ideal. It is not exact, since the real tone curve is not <code class="lang-text">x / (1 + x)</code>, but the edge keeps a visible in-between shade. Move the sky's brightness and the samples below:</p>
+<p>The weighted mean is not exact, since the real tone curve is not <code class="lang-text">x / (1 + x)</code>, but the edge keeps a visible in-between shade. Change the sky's brightness and the samples:</p>
 
 <figure class="lab" data-lab="msaa-resolve" data-title="Resolve one edge pixel">
-  <figcaption>Raise the sky from 1 to 64 with two samples on the roof: the plain mean stays near the sky's byte, the weighted mean stays near the ideal. With 0 or 4 samples on the roof there is no edge, and all three agree.</figcaption>
+  <figcaption>"Ideal" is the mean of the bytes that the four samples would show on screen. The start values are the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <div class="callout">
   <strong>A pass instead of a resolve attachment</strong>
-  <p>A resolve attachment can only take the plain mean (or the minimum, maximum or first sample). The weighted mean needs a pass that reads the samples: a compute pass, or a full-screen draw. On desktop GPUs both read the samples once and cost about the same. On tile-based GPUs a resolve attachment can resolve on the chip, without storing the samples, but only for an image that no pass reads in between; a scene drawn in two passes with a depth read between them stores its samples anyway.</p>
+  <p>In Vulkan a resolve attachment of a float color image can only take the plain mean; the other modes (minimum, maximum, the first sample) are for depth, stencil and integers. So the weighted mean needs a pass that reads the samples: a compute pass, or a full-screen draw. On tile-based GPUs a resolve attachment can resolve on the chip, without storing the samples, but only for an image that no pass reads in between; a scene drawn in two passes with a depth read between them stores its samples anyway.</p>
 </div>
 
 <h2 id="a2c"><span class="n">4</span>Cut-outs: alpha-to-coverage</h2>
@@ -586,7 +601,7 @@
       <path d="M60,96 C90,40 150,40 180,96 Z" class="solid o-75"/>
     </svg>
     <h4>Alpha itself</h4>
-    <p>The soft alpha of a texture spreads over many pixels: the leaf turns see-through near its edge, and the cutoff no longer decides the edge.</p>
+    <p>The soft alpha of a texture spreads over many pixels: the leaf turns see-through near its edge, and the edge lies where alpha is 0.5, whatever the cutoff says.</p>
   </div>
   <div class="vcard good">
     <svg viewBox="0 0 240 130" role="img" aria-label="Sharpened alpha: the same leaf fully covered inside, with a soft edge one pixel wide where the cutoff is.">
@@ -594,7 +609,7 @@
       <path d="M43,99 C82,24 158,24 197,99 Z" class="solid"/>
     </svg>
     <h4>Sharpened alpha</h4>
-    <p><code class="lang-text">(alpha − cutoff) / fwidth(alpha) + 0.5</code>: 0.5 exactly at the cutoff, from 0 to 1 over one pixel. The edge stays where the cutoff puts it, and is smooth.</p>
+    <p><code class="lang-text">(alpha − cutoff) / fwidth(alpha) + 0.5</code>: 0.5 exactly at the cutoff, and it goes from 0 to 1 over one pixel, half a pixel on each side of the cutoff. The edge stays where the cutoff puts it, and is smooth.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="fwidth: how much alpha changes from one pixel to the next, from the screen-space derivatives.">
@@ -610,7 +625,7 @@
 </div>
 
 <figure class="lab" data-lab="alpha-to-coverage" data-title="Cover samples across a cut-out's edge">
-  <figcaption>Move the cutoff: the sharpened row's edge follows the dashed line, as discard's does, but over a ramp of samples. Make alpha change slowly (a near leaf) and fast (a far one): the sharpened ramp stays about one pixel wide; alpha as coverage does not.</figcaption>
+  <figcaption>The darker a cell, the more of its 4 samples are covered. Move the cutoff, and make alpha change slowly (a near leaf) and fast (a far one). Compare where each row has its edge, and how wide it is.</figcaption>
 </figure>
 
 <p>Alpha-to-coverage only helps with several samples per pixel: with one sample, it can only cover all or nothing at 0.5, which is a cutoff of 0.5 for every material. So a renderer uses it only when the target has samples, and <code class="lang-text">discard</code> otherwise. Shadow maps have one sample and keep <code class="lang-text">discard</code>.</p>
@@ -659,18 +674,119 @@
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">6</span>Pitfalls</h2>
+<h2 id="example"><span class="n">6</span>Worked example: a roof against the sky</h2>
 
-<dl class="pitfalls">
-  <div><dt>Edges against a bright sky still look jagged</dt><dd>The samples were averaged as HDR light. Resolve with weights, or after tone mapping.</dd></div>
-  <div><dt>Leaves and fences stay jagged with MSAA</dt><dd>They are cut out with <code class="lang-text">discard</code>, inside the triangle. Use alpha-to-coverage.</dd></div>
-  <div><dt>Cut-outs turn see-through, or their edge moves</dt><dd>Alpha-to-coverage with the texture's soft alpha. Sharpen it around the cutoff.</dd></div>
-  <div><dt>A shiny surface still sparkles</dt><dd>MSAA shades once per pixel, so highlights inside a triangle alias as before. That needs a temporal method (TAA) or shading per sample.</dd></div>
-  <div><dt>The pipeline does not match the pass</dt><dd>A pipeline is made for a sample count: one drawing into a 4x target must be made with 4 samples, the depth too.</dd></div>
-  <div><dt>Out of memory at 8x</dt><dd>Color and depth grow with the samples: 190 MiB at 1080p for RGBA16F and D32. 4x is the common choice.</dd></div>
-</dl>
+<p>These are the start values of <a href="#resolve">the resolve lab</a>. Two of the four samples see the sky, with light 8. Two see a dark roof, with light 0.05. The exposure is 1.</p>
 
-<h2 id="in-rasm"><span class="n">7</span>In RASM</h2>
+<div class="table-wrap">
+<table>
+  <tr><th>Sample</th><th>Light c</th><th>Weight 1 / (1 + c)</th><th>c × weight</th></tr>
+  <tr><td>sky</td><td>8</td><td>1 / 9 = 0.111</td><td>0.889</td></tr>
+  <tr><td>sky</td><td>8</td><td>0.111</td><td>0.889</td></tr>
+  <tr><td>roof</td><td>0.05</td><td>1 / 1.05 = 0.952</td><td>0.048</td></tr>
+  <tr><td>roof</td><td>0.05</td><td>0.952</td><td>0.048</td></tr>
+  <tr><td>sum</td><td>16.1</td><td>2.127</td><td>1.873</td></tr>
+</table>
+</div>
+
+<p>The plain mean is 16.1 / 4 = 4.03. The weighted mean is 1.873 / 2.127 = 0.88. A pixel of roof alone shows byte 70, a pixel of sky alone 248. The mixed pixel should lie half way:</p>
+
+<div class="stats">
+  <div><b>159</b><span>ideal: half way</span><small>(70 + 248) / 2</small></div>
+  <div><b>239</b><span>plain mean, 80 too bright</span><small>light 4.03</small></div>
+  <div><b>197</b><span>weighted mean, 38 too bright</span><small>light 0.88</small></div>
+</div>
+
+<p>From sky to roof the plain mean gives 248, 239, 70: nearly all of the step is between two pixels, as with no anti-aliasing. The weighted mean gives 248, 197, 70, a real step in between.</p>
+
+<h2 id="pitfalls"><span class="n">7</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A dark roof with stairs against a bright sky.">
+      <rect x="20" y="10" width="200" height="110" class="light"/>
+      <path d="M20,120V40H60V60H100V80H140V100H180V120Z" class="solid"/>
+      <text x="160" y="40" class="mid small t-bad">still a stair</text>
+    </svg>
+    <h4>Edges against a bright sky stay jagged</h4>
+    <p>The resolve took the mean of HDR light, and the sky wins.</p>
+    <p class="cost"><b>Fix:</b> resolve with weights, or after the tone curve (section 3).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A leaf whose outline is made of square steps.">
+      <path d="M100,110V100H80V90H60V70H50V50H60V40H80V30H100V20H140V30H160V40H180V50H190V70H180V90H160V100H140V110Z" class="gpu"/>
+      <text x="120" y="70" class="mid small t-bad">square steps</text>
+    </svg>
+    <h4>Leaves and fences stay jagged</h4>
+    <p>They are cut out with <code class="lang-text">discard</code>, inside the triangle. All samples of a pixel go together.</p>
+    <p class="cost"><b>Fix:</b> alpha-to-coverage (section 4).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A leaf that is half see-through over a wide border, with a line behind it that shows through.">
+      <path d="M20,80H220" class="arrow thick"/>
+      <path d="M30,110C80,0 160,0 210,110Z" class="gpu o-50"/>
+      <path d="M75,110C100,50 140,50 165,110Z" class="gpu"/>
+      <text x="120" y="126" class="mid small t-bad">a wide, see-through border</text>
+    </svg>
+    <h4>Cut-outs turn see-through</h4>
+    <p>The texture's soft alpha went straight into alpha-to-coverage.</p>
+    <p class="cost"><b>Fix:</b> sharpen alpha around the cutoff first.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A dark curved surface with single bright pixels along its highlight.">
+      <path d="M20,120C60,20 180,20 220,120Z" class="solid"/>
+      <path d="M84,52h8v8h-8zM108,44h8v8h-8zM140,50h8v8h-8zM124,62h8v8h-8zM164,62h8v8h-8z" class="light"/>
+      <text x="120" y="20" class="mid small t-bad">single bright pixels</text>
+    </svg>
+    <h4>A shiny surface still sparkles</h4>
+    <p>The highlight is thinner than a pixel, and the shader still runs once per pixel.</p>
+    <p class="cost"><b>Fix:</b> shade per sample, make distant surfaces rougher, or use <a href="taa.html">TAA</a>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One pixel. A triangle covers its lower left corner with one sample; the pixel's center, where the inputs are computed, is outside the triangle.">
+      <rect x="70" y="12" width="100" height="100" class="paper"/>
+      <path d="M70,50V112H132Z" class="gpu o-50"/>
+      <circle cx="107.5" cy="24.5" r="4" class="bad"/><circle cx="157.5" cy="49.5" r="4" class="bad"/><circle cx="82.5" cy="74.5" r="4" class="ok"/><circle cx="132.5" cy="99.5" r="4" class="bad"/>
+      <circle cx="120" cy="62" r="8" class="shader"/>
+      <text x="176" y="66" class="small t-bad">outside</text>
+    </svg>
+    <h4>Wrong colors along edges</h4>
+    <p>One sample is covered, but the center is not. Inputs such as texture coordinates are computed at the center, beyond the triangle's edge.</p>
+    <p class="cost"><b>Fix:</b> <code class="lang-text">centroid</code> on inputs that must not pass the edge. It picks a covered point.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Bars of memory at 1080p: 24 MiB with 1 sample, 47 with 2, 95 with 4 and 190 with 8.">
+      <path d="M30,104H220" class="arrow"/>
+      <rect x="44" y="93" width="30" height="11" class="mem"/><rect x="92" y="81.8" width="30" height="22.2" class="mem"/><rect x="140" y="59.6" width="30" height="44.4" class="mem"/><rect x="188" y="15.2" width="30" height="88.8" class="mem"/>
+      <text x="59" y="120" class="mid small">1x</text><text x="107" y="120" class="mid small">2x</text><text x="155" y="120" class="mid small">4x</text><text x="203" y="120" class="mid small">8x</text>
+      <text x="180" y="30" class="end small t-bad">190 MiB</text>
+    </svg>
+    <h4>Out of memory at 8x</h4>
+    <p>Color and depth both grow with the sample count, and with the size of the view.</p>
+    <p class="cost"><b>Fix:</b> 4 samples. Every Vulkan GPU has them, and the step from 4 to 8 is harder to see than the one from 1 to 4.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">8</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>An almost vertical wire is a tenth of a pixel wide. You turn on 4 samples. Is it a clean line?</summary>
+  <p>No. The four samples of a pixel lie at four different x positions, a quarter of a pixel apart. The wire hits one of them in about 4 of 10 pixels along its length, and there it gets a quarter of its color. In the other pixels it hits none and is gone. So the wire is a row of dashes: fainter and denser than with one sample, but not whole. A thing thinner than the gap between samples needs more samples, or samples from several frames.</p>
+</details>
+
+<details class="quiz">
+  <summary>A flat wall is made of two triangles, with the shared edge across its middle. What does MSAA change along that edge: in the image, and in the cost?</summary>
+  <p>In the image nothing. Each sample belongs to exactly one of the triangles, both give the wall's color, and the mean of equal colors is that color. In the cost there is a change: each pixel on the edge runs the shader twice, once per triangle. So a mesh of triangles as small as a pixel has edges everywhere, and there MSAA costs nearly as much as supersampling.</p>
+</details>
+
+<details class="quiz">
+  <summary>It is night: all light in the worked example is 8 times weaker, and the camera's exposure is 8. The screen shows the same image as before. What happens if the resolve's weights leave out the exposure?</summary>
+  <p>The sky samples are 8 / 8 = 1, so their weight is 1 / 2 and not 1 / 9. They count far more than they should. The resolved light times the exposure is 2.71 in place of 0.88, and the byte is 231 in place of 197: almost the plain mean's 239. The edges of bright things turn jagged at night. With the exposure in the weight, the result is the same as by day.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
 <p>A render target takes <code>RenderTargetDesc::samples</code>, and the scene passes draw into it with pipelines made for that count. <code>Renderer::addMsaaResolvePass</code> adds the weighted resolve, a compute pass that writes a single-sample <a href="bloom.html#in-rasm">storage target</a>; bloom and the tone map read that. With <code>Renderer::render</code>, one line turns it on, before the engine is made:</p>
 
@@ -715,21 +831,20 @@
     <text x="20" y="230" class="small">The shadow maps stay at 1 sample,</text>
     <text x="20" y="246" class="small">with discard for MASK.</text>
   </svg>
-  <figcaption>The shaded view's pipelines are made per sample count (<code>ShadedPipelines</code>, one set each for 1, 2, 4 and 8, its debug view pipelines included, one more for a single-sample target with a motion color, <code>MOTION_VARIANT</code>, and one per count for an <a href="tiled-export.html">export</a>, <code>EXPORT_VARIANTS</code>; a view with <a href="clipping-planes.html">clip planes</a> has the same sets again), so views with and without MSAA can share a frame.</figcaption>
+  <figcaption>The passes of a view with 4 samples. Pipelines are made per sample count (<code>ShadedPipelines</code>), so views with and without MSAA can share a frame.</figcaption>
 </figure>
 
-<h3>Where RASM follows this page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Sample counts</td><td>2, 4, 8</td><td><code>RenderTargetDesc::samples</code>: 1, 2, 4 or 8 (no more, though some GPUs have 16), whatever the device can draw and sample for color and depth (<code>RenderContext::supportsSampleCount</code>). A multisampled target has colors and no history, storage or cube. <code>EngineConfig::antiAliasing</code> (<code>NONE</code>, <code>MSAA_2X</code>, <code>MSAA_4X</code>, <code>MSAA_8X</code>) falls back to the most the device has, with a warning. Its other value, <code>TAA</code>, draws one sample and blends frames instead (<a href="taa.html">TAA</a>): <code>addScenePasses</code> takes a <code>MOTION_FORMAT</code> color only on a target with one sample.</td></tr>
-  <tr><td>Pipelines</td><td>one per sample count</td><td><code>PipelineDesc::samples</code> and <code>alphaToCoverage</code>, compared and hashed like every field. <code>Renderer::createPipeline(name, source, renderTarget)</code> takes the target's count; <code>RenderContext::bindPipeline</code> skips the draws of a pipeline whose count does not match the pass.</td></tr>
-  <tr><td>Resolve</td><td>weighted mean</td><td><code>Renderer::addMsaaResolvePass</code>: the <code>MSAA Resolve</code> compute pass, <code>resolveMain</code> in <code>shaders/passes/msaaResolve.slang</code>, weights <code>1 / (1 + luminance · exposure)</code> with the camera's exposure. It writes <samp>&lt;source&gt;_resolved</samp>, a transient storage target of the source's size. <code>addBloomPasses</code> and <code>addToneMapPass</code> refuse a multisampled source.</td></tr>
-  <tr><td>Cut-outs</td><td>sharpened alpha-to-coverage</td><td>The MASK pipeline of a multisampled view is <code>fragMain</code> with <code>RASM_ALPHA_TO_COVERAGE</code>: no discard, alpha = <code>getCoverage</code>, alpha-to-coverage on. Where alpha does not change (no edge), <code>getCoverage</code> covers all or nothing by the cutoff, as discard does, so a cutoff of 1 on opaque texels stays solid. The sharpening keeps the cutoff's edge; the amount of leaves in the far mips is kept by the mips themselves (<a href="cutout-mips.html">Cut-outs at a distance</a>).</td></tr>
-  <tr><td>Depth reads</td><td>every sample, or a resolved depth</td><td>Every sample: <code>hizMain</code> reads <code>SceneData::depthSamples</code> samples of each pixel through <code>getMsDepthTexture</code>, a <code>Sampler2DMS</code> on Vulkan (<code>loadDepth</code>). No depth resolve.</td></tr>
-  <tr><td>Shading</td><td>once per pixel</td><td>The same; the light clusters do not read depth, so they are unchanged.</td></tr>
-  <tr><td>See-through layers</td><td>—</td><td>Weighted blended surfaces (<a href="weighted-oit.html#aa">weighted blended transparency</a>) keep their sums per sample: the view's weighted target has the scene target's samples, and the composite runs once per sample (<code>RASM_PER_SAMPLE</code>, sample-rate shading), or takes each pixel's mean where <code>RenderContext::hasSampleRateShading</code> is false.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Sample counts</td><td>1, 2, 4 or 8, as far as the device can draw and sample them for color and depth (<code>RenderContext::supportsSampleCount</code>). <code>EngineConfig::antiAliasing</code> falls back to the most the device has, with a warning. A multisampled target has no history, no storage and no cube faces, so <a href="taa.html">TAA</a> is the other choice, not an addition.</td></tr>
+  <tr><td>Pipelines</td><td>One per sample count: <code>PipelineDesc::samples</code> and <code>alphaToCoverage</code>. <code>Renderer::createPipeline(name, source, renderTarget)</code> takes the target's count. <code>RenderContext::bindPipeline</code> skips the draws of a pipeline whose count does not match the pass.</td></tr>
+  <tr><td>Resolve</td><td>The weighted mean, as a compute pass with the camera's exposure. It writes <samp>&lt;source&gt;_resolved</samp>, a transient storage target of the source's size. <code>addBloomPasses</code> and <code>addToneMapPass</code> refuse a multisampled source.</td></tr>
+  <tr><td>Cut-outs</td><td>Sharpened alpha-to-coverage for MASK materials (<code>RASM_ALPHA_TO_COVERAGE</code>, <code>getCoverage</code>), with no discard. Where alpha does not change, <code>getCoverage</code> covers all or nothing by the cutoff. The amount of leaves in far mips is kept by the mips themselves (<a href="cutout-mips.html">cut-outs at a distance</a>).</td></tr>
+  <tr><td>Depth reads</td><td>Every sample: <code>hizMain</code> reads <code>SceneData::depthSamples</code> samples of each pixel. There is no depth resolve.</td></tr>
+  <tr><td>See-through layers</td><td><a href="weighted-oit.html#aa">Weighted blended surfaces</a> keep their sums per sample, and the composite runs per sample.</td></tr>
 </table>
 </div>
 
@@ -774,9 +889,11 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Matt Pettineo, "MSAA Overview" and "MSAA Resolve Filters" (therealmjp.github.io, 2012): how MSAA works, and resolves of HDR light.</li>
-  <li>Brian Karis, "Tone mapping" (graphicrants.blogspot.com, 2013): the 1 / (1 + luma) weights.</li>
-  <li>Ben Golus, "Anti-aliased Alpha Test: The Esoteric Alpha To Coverage" (2017): the sharpened alpha.</li>
+  <li><a href="https://therealmjp.github.io/posts/msaa-overview/">A Quick Overview of MSAA</a>, Matt Pettineo, 2012: coverage, depth and shading, step by step.</li>
+  <li><a href="https://therealmjp.github.io/posts/msaa-resolve-filters/">Experimenting with Reconstruction Filters for MSAA Resolve</a>, Matt Pettineo, 2012: the mean and other filters, and HDR light.</li>
+  <li><a href="https://graphicrants.blogspot.com/2013/12/tone-mapping.html">Tone mapping</a>, Brian Karis, 2013: the weight 1 / (1 + luma), and why it equals a mean after a curve.</li>
+  <li><a href="https://bgolus.medium.com/anti-aliased-alpha-test-the-esoteric-alpha-to-coverage-8b177335ae4f">Anti-aliased Alpha Test: The Esoteric Alpha To Coverage</a>, Ben Golus, 2017: the sharpened alpha.</li>
+  <li><a href="https://docs.vulkan.org/spec/latest/chapters/primsrast.html">Vulkan specification, Rasterization</a>: the standard sample positions, and where inputs are computed.</li>
 </ul>
 
 </main>

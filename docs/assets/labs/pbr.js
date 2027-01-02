@@ -15,6 +15,9 @@ RasmLab.register("pbr-sphere", function (lab) {
     const diffuseOut = lab.readout("diffuse color (R, G, B)");
     const peakOut = lab.readout("peak of D: 1 / (π α²)");
     const note = lab.note();
+    const goldTask = lab.task("Make polished gold: no diffuse light at all, and a peak of D above 100.");
+    const clayTask = lab.task("Make an orange ball with a white highlight so wide that the peak of D is below 1.");
+    const rimTask = lab.task("Light the ball from behind, so that only a thin part of its edge is lit.");
 
     const image = ctx.createImageData(SIZE, SIZE);
     function encode(c) {
@@ -86,6 +89,11 @@ RasmLab.register("pbr-sphere", function (lab) {
         if (m === 0) note.set(`A non-metal: the body shows the base color as diffuse light, and the highlight is white (F0 = 0.04). The highlight is ${spot}.`);
         else if (m === 1) note.set(`A metal: no diffuse light at all. The base color is now F0, so the highlight has the metal's color. The highlight is ${spot}.`);
         else note.set(`Part metal, part non-metal: ${Math.round(100 * (1 - m))} % of the base color is diffuse, and F0 is ${Math.round(100 * m)} % of the way from 0.04 to the base color.`);
+
+        const peak = 1 / (Math.PI * a2);
+        goldTask.reach(m === 1 && peak > 100);
+        clayTask.reach(m === 0 && peak < 1);
+        rimTask.reach(angle.value >= 130);
     });
 });
 
@@ -98,6 +106,8 @@ RasmLab.register("fresnel-angle", function (lab) {
     const powOut = lab.readout("(1 − cos θ)⁵");
     const fOut = lab.readout("F: the share reflected");
     const note = lab.note();
+    const halfTask = lab.task("Plastic (F0 = 0.04): find the angle where about half of the light is reflected, 45 to 55 %.");
+    const flatTask = lab.task("Choose F0 so that the angle hardly matters: F changes by less than 0.1 from 0° to 90°.");
 
     const P = { x: 190, y: 196 };
     const ARC = 140;
@@ -184,5 +194,141 @@ RasmLab.register("fresnel-angle", function (lab) {
         if (deg >= 89.5) note.set("At 90° the facet reflects all the light, whatever F0 is.");
         else if (rise < 0.02) note.set(`The flat part of the curve: at ${deg.toFixed(0)}°, F is still almost F0 (${f0.value.toFixed(2)}).`);
         else note.set(`The curve rises: at ${deg.toFixed(0)}°, F is ${(100 * rise).toFixed(0)} % of the way from F0 (${f0.value.toFixed(2)}) to 1.`);
+
+        halfTask.reach(Math.abs(f0.value - 0.04) < 0.005 && F >= 0.45 && F <= 0.55);
+        flatTask.reach(schlick(0) - schlick(1) < 0.0999);
+    });
+});
+
+// One point from the side, with the whole BRDF: the light moves, the eye stays at 30°. The shape around the point is the
+// light that leaves it in each direction. The page's worked example uses the start values.
+RasmLab.register("pbr-point", function (lab) {
+    const svg = lab.svg(760, 310, "A surface point from the side, with its normal, the light, the half vector and the eye at 30 degrees. A green half circle around the point is the diffuse light it sends out in each direction, and an orange outline is diffuse and specular together. On the right, the numbers D, V, F, the light's slant, and the pixel.");
+    const rough = lab.slider({ label: "Roughness r", min: 0.1, max: 1, step: 0.05, value: 0.5, format: function (v) { return v.toFixed(2); } });
+    const kind = lab.choice({ label: "Material", options: [{ value: "plastic", label: "Grey plastic" }, { value: "metal", label: "Bright metal" }], value: "plastic" });
+    const specularOut = lab.readout("specular: D · V · F");
+    const diffuseOut = lab.readout("diffuse: (1 − F) · c / π");
+    const pixelOut = lab.readout("the pixel: (specular + diffuse) · n·l");
+    const note = lab.note();
+    const brightTask = lab.task("Grey plastic: make the pixel brighter than 1.");
+    const blackTask = lab.task("Bright metal: move the light until the pixel is almost black, below 0.02. The light stays above the surface.");
+
+    const P = { x: 230, y: 262 };
+    const ARC = 200;
+    const LOBE = 150;                       // the radius of the brightest direction
+    const EYE = 30 * Math.PI / 180;
+    function at(angle, radius) { return [P.x + radius * Math.sin(angle), P.y - radius * Math.cos(angle)]; }
+
+    // All angles are in one plane, from the normal: the light's to the left is negative, the eye's to the right positive.
+    function shade(light, eye) {
+        const base = kind.value === "metal" ? 0.9 : 0.8;
+        const metallic = kind.value === "metal" ? 1 : 0;
+        const alpha = rough.value * rough.value;
+        const a2 = alpha * alpha;
+        const nl = Math.cos(light);
+        const nv = Math.max(Math.cos(eye), 1e-5);
+        const nh = Math.cos((light + eye) / 2);
+        const lh = Math.cos((light - eye) / 2);
+        const spread = nh * nh * (a2 - 1) + 1;
+        const D = a2 / (Math.PI * spread * spread);
+        const V = 0.5 / (nl * Math.sqrt(nv * nv * (1 - a2) + a2) + nv * Math.sqrt(nl * nl * (1 - a2) + a2));
+        const f0 = 0.04 + (base - 0.04) * metallic;
+        const F = f0 + (1 - f0) * Math.pow(1 - lh, 5);
+        const specular = D * V * F;
+        const diffuse = (1 - F) * base * (1 - metallic) / Math.PI;
+        return { D: D, V: V, F: F, nl: nl, specular: specular, diffuse: diffuse, pixel: (specular + diffuse) * nl };
+    }
+
+    lab.el(svg, "path", { d: `M${P.x - ARC},${P.y} A${ARC},${ARC} 0 0 1 ${P.x + ARC},${P.y}`, class: "dashed" });
+    const total = lab.el(svg, "polygon", { class: "accent" });
+    const body = lab.el(svg, "polygon", { class: "gpu" });
+    lab.el(svg, "line", { x1: P.x, y1: P.y, x2: P.x, y2: P.y - 218, class: "arrow", "marker-end": "url(#ah)" });
+    lab.el(svg, "text", { x: P.x, y: P.y - 226, class: "mid title", text: "n" });
+    const half = lab.el(svg, "line", { class: "arrow hot dashed", "marker-end": "url(#ah-hot)" });
+    const halfText = lab.el(svg, "text", { class: "mid title t-hot halo", text: "h" });
+    const ray = lab.el(svg, "line", { class: "arrow light", "marker-end": "url(#ah-light)" });
+    const lightText = lab.el(svg, "text", { class: "mid small t-light halo" });
+    const eyeTip = at(EYE, ARC + 14);
+    lab.el(svg, "line", { x1: P.x, y1: P.y, x2: eyeTip[0], y2: eyeTip[1], class: "arrow cpu", "marker-end": "url(#ah-cpu)" });
+    lab.el(svg, "text", { x: eyeTip[0] + 8, y: eyeTip[1] - 4, class: "small t-cpu", text: "the eye, at 30°" });
+    lab.el(svg, "line", { x1: 14, y1: P.y, x2: 446, y2: P.y, class: "surface" });
+    const scaleText = lab.el(svg, "text", { x: P.x, y: 290, class: "mid small" });
+
+    // the numbers
+    const rows = ["D", "V", "F", "n·l"].map(function (name, i) {
+        const y = 62 + i * 40;
+        lab.el(svg, "text", { x: 510, y: y, class: "title", text: name });
+        lab.el(svg, "text", { x: 620, y: y, class: "small", text: ["mirrors that face h", "visible / (4 n·l n·v)", "what a mirror reflects", "the light's slant"][i] });
+        return lab.el(svg, "text", { x: 606, y: y, class: "end mono" });
+    });
+    lab.el(svg, "text", { x: 510, y: 28, class: "small", text: "toward the eye:" });
+    lab.el(svg, "text", { x: 510, y: 226, class: "small", text: "the pixel, by part" });
+    const specularBar = lab.el(svg, "rect", { y: 236, height: 18, class: "accent" });
+    const diffuseBar = lab.el(svg, "rect", { x: 510, y: 236, height: 18, class: "gpu" });
+    lab.el(svg, "line", { x1: 710, y1: 230, x2: 710, y2: 262, class: "arrow" });
+    lab.el(svg, "text", { x: 710, y: 278, class: "mid small", text: "1" });
+    lab.el(svg, "text", { x: 510, y: 278, class: "mid small", text: "0" });
+
+    const start = at(-EYE, ARC);
+    const light = lab.handle(svg, { x: start[0], y: start[1], label: "Move the light", minX: P.x - ARC, maxX: P.x + ARC, minY: P.y - ARC, maxY: P.y });
+
+    lab.draw(function () {
+        // keep the light on the arc, at most 80° from the normal
+        const limit = 80 * Math.PI / 180;
+        const angle = lab.clamp(Math.atan2(light.x - P.x, P.y - light.y), -limit, limit);
+        const place = at(angle, ARC);
+        light.x = place[0];
+        light.y = place[1];
+        lab.set(light.el, { cx: light.x, cy: light.y });
+
+        // what leaves in each direction
+        const STEPS = 360;
+        const out = [];
+        let most = 0;
+        for (let i = 1; i < STEPS; i++) {
+            const a = (i / STEPS - 0.5) * Math.PI;
+            const s = shade(angle, a);
+            out.push({ a: a, all: s.pixel, diffuse: s.diffuse * s.nl });
+            most = Math.max(most, s.pixel);
+        }
+        function outline(key) {
+            return `${P.x},${P.y} ` + out.map(function (o) {
+                const q = at(o.a, LOBE * o[key] / most);
+                return `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
+            }).join(" ");
+        }
+        lab.set(total, { points: outline("all") });
+        lab.set(body, { points: outline("diffuse") });
+        lab.set(scaleText, { text: `the shape: light that leaves in each direction, at most ${most.toPrecision(2)}` });
+
+        const from = at(angle, ARC - 12);
+        const to = at(angle, 8);
+        lab.set(ray, { x1: from[0], y1: from[1], x2: to[0], y2: to[1] });
+        const name = at(angle, ARC + 24);
+        lab.set(lightText, { x: name[0], y: name[1] + 4, text: `${Math.abs(angle * 180 / Math.PI).toFixed(0)}°` });
+        const middle = (angle + EYE) / 2;
+        const tip = at(middle, 176);
+        const label = at(middle, 188);
+        lab.set(half, { x1: P.x, y1: P.y, x2: tip[0], y2: tip[1] });
+        lab.set(halfText, { x: label[0] + 12, y: label[1] + 8 });
+
+        const s = shade(angle, EYE);
+        [s.D.toPrecision(4), s.V.toFixed(3), s.F.toFixed(4), s.nl.toFixed(3)].forEach(function (text, i) { lab.set(rows[i], { text: text }); });
+        const diffuseWidth = Math.min(200, 200 * s.diffuse * s.nl);
+        const specularWidth = Math.min(220 - diffuseWidth, 200 * s.specular * s.nl);
+        lab.set(diffuseBar, { width: diffuseWidth.toFixed(1) });
+        lab.set(specularBar, { x: (510 + diffuseWidth).toFixed(1), width: specularWidth.toFixed(1) });
+
+        specularOut.set(s.specular.toPrecision(3), "hot");
+        diffuseOut.set(s.diffuse.toFixed(4), "gpu");
+        pixelOut.set(s.pixel.toFixed(3));
+        const off = Math.abs(middle) * 180 / Math.PI;
+        if (off < 2) note.set("The half vector h is the normal n: the eye looks into the center of the highlight.");
+        else if (s.diffuse === 0 && s.pixel < 0.1) note.set(`h is ${off.toFixed(0)}° from n, and few mirrors face that way. A metal has no diffuse light to fill in, so it is dark here.`);
+        else if (s.specular < s.diffuse * 0.1) note.set(`h is ${off.toFixed(0)}° from n: the highlight is somewhere else. The eye sees almost only diffuse light.`);
+        else note.set(`h is ${off.toFixed(0)}° from n: the eye sees a part of the highlight.`);
+
+        brightTask.reach(kind.value === "plastic" && s.pixel > 1);
+        blackTask.reach(kind.value === "metal" && s.pixel < 0.02);
     });
 });

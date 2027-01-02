@@ -40,8 +40,9 @@ VSOutput vertMain(uint vertexID : SV_VertexID)
 float4 fragMain(VSOutput input) : SV_TARGET
 {
     float3 color = getTexture(pc.source).Sample(input.uv).rgb;
-    // The bloom is the image blurred at every scale, with the image's energy, so mixing it in keeps the light's total.
-    // It is half the size, so the bilinear lookup also scales it up.
+    // The bloom is the image blurred at every scale, and a mix in place of a sum adds no light: the total stays the
+    // same but for what the first level's weights take from very bright pixels. It is half the size, so the bilinear
+    // lookup also scales it up.
     if (pc.bloom != INVALID_TEXTURE_INDEX)
         color = lerp(color, getTexture(pc.bloom).Sample(input.uv).rgb, pc.bloomStrength);
     return float4(agx(color * pc.exposure), 1.0);

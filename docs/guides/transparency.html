@@ -21,6 +21,7 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
     <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
   </defs>
 </svg>
@@ -33,11 +34,16 @@
 <h1>Transparency and alpha modes</h1>
 <p class="lead">Most surfaces hide what is behind them. A leaf has holes, a window lets light through, smoke is thin. A renderer marks such surfaces with <b>alpha</b>, a fourth number next to red, green and blue, and draws them in a different way. This page explains the two ways, cut-out and see-through, why see-through surfaces must be drawn last and from back to front, and how they cast shadows. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How does a renderer draw leaves with holes and glass that shows what is behind it, and why does the order of drawing decide the color?</p>
+  <p><b>Read first</b> <a href="projection-depth.html">Projection and depth</a> (what the depth buffer does) and <a href="color-spaces.html">Color spaces</a> (why colors are mixed in linear space). For section 6: <a href="shadow-mapping.html">Shadow mapping</a>.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li><b>Alpha</b> is how much of a surface is there: 1 solid, 0 nothing. glTF has three <b>alpha modes</b>: opaque (alpha ignored), mask (cut-out) and blend (see-through).</li>
-    <li>A <b>cut-out</b> throws away the pixels whose alpha is below a cutoff (<b>discard</b>). Everything else is a normal solid surface. A shader with discard can lose the <b>early depth test</b>, so keep it out of the opaque pipeline.</li>
+    <li>A <b>cut-out</b> throws away the pixels whose alpha is below a cutoff (<b>discard</b>). Everything else is a normal solid surface. A shader with discard holds back the <b>early depth test</b>, so keep it out of the opaque pipeline.</li>
     <li>A <b>see-through</b> surface mixes its color with what is behind it: the <b>over</b> operator. With <b>premultiplied alpha</b> the mix is one blend state.</li>
     <li>Over needs to know what is behind, so see-through surfaces are drawn <b>after</b> the solid ones, <b>back to front</b>, with the depth test on and the <b>depth write off</b>.</li>
     <li>Sorting whole objects is fast but not exact: two objects that cross, or one object that overlaps itself, can still mix in the wrong order.</li>
@@ -89,23 +95,23 @@
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="One pipeline for everything. Its shader may discard, so the GPU tests depth after the shader for every surface, also the solid ones, and shades pixels that turn out hidden.">
+    <svg viewBox="0 0 320 140" role="img" aria-label="One pipeline for everything. Its shader may discard, so the GPU writes depth after the shader for every surface, also the solid ones, and may shade pixels that turn out hidden.">
       <rect x="20" y="20" width="120" height="40" rx="4" class="shader"/><text x="80" y="45" class="mid small">shade (may discard)</text>
-      <rect x="180" y="20" width="120" height="40" rx="4" class="box"/><text x="240" y="45" class="mid small">depth test</text>
+      <rect x="180" y="20" width="120" height="40" rx="4" class="box"/><text x="240" y="45" class="mid small">depth test + write</text>
       <line x1="140" y1="40" x2="178" y2="40" class="arrow" marker-end="url(#ah)"/>
-      <text x="20" y="90" class="small">hidden pixels are shaded first,</text>
-      <text x="20" y="106" class="small">then thrown away by the depth test</text>
+      <text x="20" y="90" class="small">a hidden pixel can be shaded first,</text>
+      <text x="20" y="106" class="small">and thrown away after it</text>
     </svg>
     <h4>One shader with discard for all</h4>
-    <p>A shader that can discard may decide that a pixel writes no depth, so many GPUs test depth only <b>after</b> it runs. Solid surfaces lose the early test too.</p>
+    <p>The GPU cannot write a depth before it knows that the pixel stays. So it writes depth <b>after</b> the shader, and many GPUs move the test there too. Solid surfaces pay for it as well.</p>
   </div>
   <div class="good">
     <svg viewBox="0 0 320 140" role="img" aria-label="Two pipelines. The solid one tests depth before shading. Only the cut-out one shades first and tests after.">
-      <rect x="20" y="20" width="120" height="34" rx="4" class="box"/><text x="80" y="42" class="mid small">depth test</text>
+      <rect x="20" y="20" width="120" height="34" rx="4" class="box"/><text x="80" y="42" class="mid small">depth test + write</text>
       <rect x="180" y="20" width="120" height="34" rx="4" class="shader"/><text x="240" y="42" class="mid small">shade (solid)</text>
       <line x1="140" y1="37" x2="178" y2="37" class="arrow" marker-end="url(#ah)"/>
       <rect x="20" y="80" width="120" height="34" rx="4" class="shader"/><text x="80" y="102" class="mid small">shade (cut-out)</text>
-      <rect x="180" y="80" width="120" height="34" rx="4" class="box"/><text x="240" y="102" class="mid small">depth test</text>
+      <rect x="180" y="80" width="120" height="34" rx="4" class="box"/><text x="240" y="102" class="mid small">depth test + write</text>
       <line x1="140" y1="97" x2="178" y2="97" class="arrow" marker-end="url(#ah)"/>
     </svg>
     <h4>A pipeline per mode</h4>
@@ -113,26 +119,37 @@
   </div>
 </div>
 
-<h3>Alpha-to-coverage needs more than one sample</h3>
-
-<p>With <b>MSAA</b>, each pixel has several samples, and a pipeline can turn alpha into a <b>coverage mask</b>: alpha 0.5 covers half of the samples. The resolve then averages them, which gives a soft, anti-aliased edge instead of a staircase. With one sample per pixel there is nothing to average: alpha-to-coverage becomes a fixed cut at 0.5 and ignores the material's cutoff. So without MSAA, a cut-out is a discard. With MSAA, sharpen alpha around the cutoff, so the edge keeps its place and stays one pixel wide:</p>
-
-<div class="formula">
-  <p class="eq">alpha′ = (alpha − cutoff) / fwidth(alpha) + 0.5</p>
-  <dl>
-    <dt>fwidth(alpha)</dt><dd>How much alpha changes from one pixel to the next on screen.</dd>
-    <dt>alpha′</dt><dd>0.5 exactly at the cutoff, and 0 or 1 one pixel away from it; the coverage mask follows.</dd>
-  </dl>
+<div class="callout">
+  <strong>A softer edge, with several samples per pixel</strong>
+  <p>A discard keeps or drops the whole pixel, so the edge of a leaf is a staircase. With <a href="msaa.html">MSAA</a> a pixel has several samples, and alpha can choose how many of them the leaf covers. The edge then gets in-between shades. This is <b>alpha-to-coverage</b>, and it needs alpha to be made steep around the cutoff first: <a href="msaa.html#a2c">MSAA, section 4</a>. With one sample per pixel it can only do all or nothing, so there a cut-out is a discard.</p>
 </div>
-
-<dl class="pitfalls">
-  <div><dt>Leaves and fences thin out and vanish in the distance</dt><dd>The small mips average a texel's alpha with the empty texels around it, and more and more of them fall under the cutoff. Scale each mip's alpha so the share of texels above the cutoff stays that of the full-size image: <a href="cutout-mips.html">Cut-outs at a distance</a>.</dd></div>
-  <div><dt>A cut-out's edge picks a wrong mip, or a driver crashes there</dt><dd>A <code class="lang-text">discard</code> that ends the pixel's invocation (SPIR-V <code class="lang-text">OpKill</code>) takes it out of its 2×2 quad, and every texture sample after it needs that quad for its derivatives (<a href="mipmaps-sampling.html#lod">mipmaps and sampling</a>). Many GPUs keep going; the result is undefined. Discard by <b>demoting</b> the pixel to a helper (<code class="lang-text">OpDemoteToHelperInvocation</code>, core in Vulkan 1.3): it writes nothing, but still runs for its neighbors.</dd></div>
-</dl>
 
 <h2 id="over"><span class="n">3</span>Blending: the over operator</h2>
 
-<p>A see-through surface with color <var>C</var> and alpha <var>a</var>, in front of a color <var>B</var> already in the image, gives:</p>
+<p>Light from behind reaches a see-through surface. A part of it goes through. The surface adds light of its own. The eye gets the sum.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 180" role="img" aria-label="Light B comes from the background on the right as a wide band. It reaches a pane with alpha 0.5. Left of the pane, two bands of half the width go on to the eye: the pane's own light, C times a, and what is left of the background's light, B times one minus a.">
+    <rect x="640" y="30" width="24" height="120" class="solid"/>
+    <text x="652" y="168" class="mid small">background</text>
+    <rect x="384" y="70" width="256" height="40" class="light"/>
+    <text x="512" y="94" class="mid mono small">B</text>
+    <text x="512" y="60" class="mid small">all the light from behind</text>
+    <rect x="64" y="70" width="306" height="20" class="cpu"/>
+    <rect x="64" y="90" width="306" height="20" class="light"/>
+    <text x="217" y="84" class="mid mono small">C · a</text>
+    <text x="217" y="104" class="mid mono small">B · (1 − a)</text>
+    <text x="217" y="60" class="mid small">the pane's own light</text>
+    <text x="217" y="128" class="mid small">what gets through</text>
+    <rect x="370" y="36" width="14" height="108" class="cpu"/>
+    <text x="377" y="162" class="mid small">a pane with a = 0.5</text>
+    <circle cx="42" cy="90" r="12" class="box"/>
+    <text x="42" y="122" class="mid small">eye</text>
+  </svg>
+  <figcaption>The pane takes the share <var>a</var> of the pixel. What is behind it keeps the share 1 − <var>a</var>.</figcaption>
+</figure>
+
+<p>With the surface's color <var>C</var>, its alpha <var>a</var> and the color <var>B</var> that is already in the image:</p>
 
 <div class="formula">
   <p class="eq">result = C · a + B · (1 − a)</p>
@@ -171,7 +188,7 @@
 
 <h2 id="order"><span class="n">4</span>Order, and the depth buffer</h2>
 
-<p>Over is not commutative: the surface in front must be mixed in last. Two panes, a red one in front of a blue one, give a reddish purple. Drawn the other way round, the blue pane is mixed over the red one, and the result is bluish, as if the blue pane were in front.</p>
+<p>The order matters: the surface in front must be mixed in last. A red pane in front of a blue one gives a reddish purple. Drawn the other way round, the blue pane is mixed over the red one, and the result is bluish, as if the blue pane were in front.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="Seen from the side, an eye looks at a red pane and, farther away, a blue pane, in front of a gray background. Drawn back to front, blue then red, the result is reddish. Drawn front to back, red then blue, the result is bluish, which is wrong.">
@@ -204,7 +221,7 @@
 <p>Move the panes, then draw them in list order or sorted:</p>
 
 <figure class="lab" data-lab="blend-order" data-title="Mix three panes in order">
-  <figcaption>Drag the panes along the view ray and watch the mixed color. In list order the result is right only when the list happens to be back to front; sorted, it always matches.</figcaption>
+  <figcaption>Drag the panes along the view ray and watch the mixed color. The list is always red, green, blue: it is right only when that happens to be back to front. Sorted, it always matches. The start values are the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <div class="split">
@@ -255,7 +272,7 @@
   </div>
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="A glass sphere: its back half and front half overlap on screen, and the triangles are drawn in the order of the index buffer.">
-      <circle cx="120" cy="65" r="45" class="cpu o-50"/><path d="M75,65 A45,45 0 0 0 165,65" class="ghost"/>
+      <circle cx="120" cy="65" r="45" class="cpu o-50"/><path d="M75,65 A45,14 0 0 0 165,65" class="arrow cpu"/><path d="M75,65 A45,14 0 0 1 165,65" class="ghost"/>
       <text x="120" y="125" class="mid small">front and back half overlap</text>
     </svg>
     <h4>One object over itself</h4>
@@ -266,7 +283,7 @@
 
 <div class="callout">
   <strong>Order-independent transparency</strong>
-  <p>Methods like <b>weighted blended OIT</b>, depth peeling or per-pixel lists need no sort at all: they collect every layer of a pixel, or an approximation of them, and mix them later. They cost memory or accuracy, and suit dense data (point clouds, particles, CAD). Sorted blending is still the usual answer for a game or a map with a few panes and sprites.</p>
+  <p>Other methods (OIT) need no sorted draws. Depth peeling and per-pixel lists keep every layer of a pixel and mix them later: exact, but slow or large. <a href="weighted-oit.html">Weighted blending</a> keeps a few sums per pixel: cheap, but the color is approximate. They suit dense data, such as CAD parts and volume slices. For a few panes and sprites, sorted blending is enough.</p>
 </div>
 
 <h2 id="shadows"><span class="n">6</span>Shadows of see-through surfaces</h2>
@@ -308,17 +325,139 @@
   <figcaption>Hashed alpha in a shadow map. Each texel keeps the surface where alpha is above its threshold, so the filtered shadow is as dense as the surface is opaque.</figcaption>
 </figure>
 
+<figure class="lab" data-lab="hashed-shadow" data-title="Shadow of a pane with hashed alpha">
+  <figcaption>Change the pane's alpha and the size of the shadow filter. The mean density follows alpha. What is left of the noise depends on how many texels the filter reads.</figcaption>
+</figure>
+
 <div class="callout rule">
   <strong>Make the noise stable</strong>
-  <p>Take the threshold from a hash of a position <b>on the object</b>, not of the frame number or the screen pixel. Scale the position so one noise cell is about one shadow-map texel, from the derivatives of the position, and blend the two nearest power-of-two scales so cells do not pop as the object moves nearer (Wyman and McGuire). Then the shadow keeps still while the camera and the object move.</p>
+  <p>Take the threshold from a hash of a position <b>on the object</b>, not of the frame number or the screen pixel. Scale the position so that one noise cell is about one shadow-map texel. Use only power-of-two scales, and blend the two nearest, so the cells do not jump when the object gets larger or smaller in the map (Wyman and McGuire, 2017). Then the noise keeps still while the camera and the object move.</p>
 </div>
 
-<h2 id="in-rasm"><span class="n">7</span>In RASM</h2>
+<h2 id="example"><span class="n">7</span>Worked example: three panes, two orders</h2>
+
+<p>These are the start values of <a href="#order">the first lab</a>. Each pane has alpha 0.5. The background is light gray, 0.85 in each channel. From the eye, the red pane (0.9, 0.15, 0.1) is first, then the green one (0.15, 0.75, 0.2), then the blue one (0.1, 0.25, 0.9). Each step is over: half of the pane plus half of what is there.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Back to front: blue, green, red</th><th>In list order: red, green, blue</th></tr>
+  <tr><td>Start</td><td>(0.850, 0.850, 0.850)</td><td>(0.850, 0.850, 0.850)</td></tr>
+  <tr><td>First pane</td><td>blue: (0.475, 0.550, 0.875)</td><td>red: (0.875, 0.500, 0.475)</td></tr>
+  <tr><td>Second pane</td><td>green: (0.313, 0.650, 0.538)</td><td>green: (0.513, 0.625, 0.338)</td></tr>
+  <tr><td>Third pane</td><td>red: <b class="c-ok">(0.606, 0.400, 0.319)</b></td><td>blue: <b class="c-bad">(0.306, 0.438, 0.619)</b></td></tr>
+</table>
+</div>
+
+<p>For example, the last red value on the left is 0.9 · 0.5 + 0.313 · 0.5 = 0.606. The two results differ most in red: 0.606 − 0.306 = 0.30, the lab's 30 %. Look at how much each layer counts in the result:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 160" role="img" aria-label="Two bars that show each layer's share of the result. Back to front: red 0.5, green 0.25, blue 0.125, the background 0.125. In list order: blue 0.5, green 0.25, red 0.125, the background 0.125.">
+    <text x="180" y="50" class="end small">back to front</text>
+    <rect x="196" y="24" width="264" height="44" class="bad"/><rect x="460" y="24" width="132" height="44" class="gpu"/><rect x="592" y="24" width="66" height="44" class="cpu"/><rect x="658" y="24" width="66" height="44" class="box"/>
+    <text x="328" y="50" class="mid small">red 0.5</text><text x="526" y="50" class="mid small">green 0.25</text><text x="625" y="43" class="mid small">blue</text><text x="625" y="58" class="mid small">0.125</text><text x="691" y="43" class="mid small">behind</text><text x="691" y="58" class="mid small">0.125</text>
+    <text x="180" y="120" class="end small">in list order</text>
+    <rect x="196" y="94" width="264" height="44" class="cpu"/><rect x="460" y="94" width="132" height="44" class="gpu"/><rect x="592" y="94" width="66" height="44" class="bad"/><rect x="658" y="94" width="66" height="44" class="box"/>
+    <text x="328" y="120" class="mid small">blue 0.5</text><text x="526" y="120" class="mid small">green 0.25</text><text x="625" y="113" class="mid small">red</text><text x="625" y="128" class="mid small">0.125</text><text x="691" y="113" class="mid small">behind</text><text x="691" y="128" class="mid small">0.125</text>
+  </svg>
+  <figcaption>The pane that is mixed in last counts most. The background's share is (1 − 0.5)³ = 0.125 in both: how much the panes hide does not depend on the order, only their color does.</figcaption>
+</figure>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A tree near the camera is full of leaves. The same tree far away has only a few leaves left inside its dashed outline.">
+      <path d="M62,120V84" class="surface"/><circle cx="62" cy="56" r="32" class="gpu"/>
+      <text x="62" y="16" class="mid small">near</text>
+      <path d="M178,120V92" class="surface"/><circle cx="178" cy="72" r="22" class="ghost"/>
+      <circle cx="170" cy="64" r="4" class="gpu"/><circle cx="186" cy="76" r="3" class="gpu"/><circle cx="174" cy="82" r="3" class="gpu"/>
+      <text x="178" y="42" class="mid small t-bad">far: bare</text>
+    </svg>
+    <h4>Trees lose their leaves far away</h4>
+    <p>A small mip holds the mean alpha of a leaf and the empty texels around it. The mean falls under the cutoff.</p>
+    <p class="cost"><b>Fix:</b> scale each mip's alpha to keep the covered share (<a href="cutout-mips.html">Cut-outs at a distance</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A leaf's edge with a row of blocks of two by two pixels along it in a wrong color.">
+      <path d="M20,118V60C70,30 130,24 220,20V118Z" class="gpu"/>
+      <rect x="36" y="46" width="20" height="20" class="bad"/><rect x="76" y="32" width="20" height="20" class="bad"/><rect x="116" y="24" width="20" height="20" class="bad"/><rect x="176" y="18" width="20" height="20" class="bad"/>
+      <text x="130" y="90" class="mid small">blocks of 2 × 2 pixels</text>
+    </svg>
+    <h4>Wrong blocks along a cut-out's edge</h4>
+    <p>A discard that ends the shader leaves a hole in the 2 × 2 quad. Texture reads after it need the whole quad to pick a mip, so their result is undefined.</p>
+    <p class="cost"><b>Fix:</b> demote the pixel to a helper: it writes nothing but runs on. Or read the textures before the discard.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A green round sprite on a light background with a dark ring around it.">
+      <rect x="20" y="10" width="200" height="108" class="light"/>
+      <circle cx="96" cy="64" r="44" class="shade"/><circle cx="96" cy="64" r="38" class="gpu"/>
+      <text x="152" y="60" class="small t-bad">a dark</text><text x="152" y="76" class="small t-bad">outline</text>
+    </svg>
+    <h4>Dark lines around sprites</h4>
+    <p>The empty texels of the image are black. The texture filter mixes that black into the edge, as straight alpha is applied only later.</p>
+    <p class="cost"><b>Fix:</b> premultiply the image before it is filtered, or fill the empty texels with the sprite's color.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two frames of the same two panes. In frame 1 the red pane is on top, in frame 2 the blue pane is on top.">
+      <text x="62" y="16" class="mid small">frame 1</text><text x="178" y="16" class="mid small">frame 2</text>
+      <rect x="42" y="50" width="62" height="56" class="cpu"/><rect x="18" y="28" width="62" height="56" class="bad"/>
+      <rect x="134" y="28" width="62" height="56" class="bad"/><rect x="158" y="50" width="62" height="56" class="cpu"/>
+      <text x="120" y="124" class="mid small t-bad">the color jumps</text>
+    </svg>
+    <h4>Colors jump when the camera moves</h4>
+    <p>Two objects change places in the sort, because one key per object is all the sort knows.</p>
+    <p class="cost"><b>Fix:</b> split large objects, or use <a href="weighted-oit.html">a method with no order</a>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A glass pane that is half in front of a house and half in front of the sky. Only the half in front of the house is visible.">
+      <rect x="20" y="10" width="200" height="108" class="light"/>
+      <rect x="20" y="40" width="96" height="78" class="solid"/>
+      <rect x="66" y="54" width="50" height="48" class="cpu"/><rect x="116" y="54" width="64" height="48" class="ghost"/>
+      <text x="148" y="82" class="mid small t-bad">gone</text><text x="176" y="28" class="mid small">sky</text>
+    </svg>
+    <h4>Glass is missing in front of the sky</h4>
+    <p>The sky was drawn after the glass. The glass wrote no depth, so the sky saw an empty pixel and painted over it.</p>
+    <p class="cost"><b>Fix:</b> draw the sky before the see-through surfaces.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The noise of a shadow in two frames. Other texels are dark in the second frame.">
+      <text x="62" y="18" class="mid small">frame 1</text><text x="178" y="18" class="mid small">frame 2</text>
+      <rect x="22" y="28" width="80" height="80" class="paper"/><rect x="138" y="28" width="80" height="80" class="paper"/>
+      <path d="M22,28h20v20h-20zM62,28h20v20h-20zM42,48h20v20h-20zM82,68h20v20h-20zM22,68h20v20h-20zM62,88h20v20h-20z" class="shade"/>
+      <path d="M158,28h20v20h-20zM198,48h20v20h-20zM138,48h20v20h-20zM178,68h20v20h-20zM138,88h20v20h-20zM198,88h20v20h-20z" class="shade"/>
+      <text x="120" y="124" class="mid small t-bad">the grain moves</text>
+    </svg>
+    <h4>A glass shadow swarms</h4>
+    <p>The threshold comes from the texel or the frame number, so each frame keeps other texels.</p>
+    <p class="cost"><b>Fix:</b> hash a position on the object (section 6).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>Three sheets of the same gray glass hang one behind the other. The renderer draws them in the wrong order. What do you see?</summary>
+  <p>The right picture. Order only decides which color counts most, and here all colors are the same. The sheets hide the same share of the background in any order. So smoke of one color does not need a sort.</p>
+</details>
+
+<details class="quiz">
+  <summary>With premultiplied alpha, a texel holds the color (0.4, 0.2, 0) and the alpha 0. What does it do to the image?</summary>
+  <p>It adds its color and hides nothing: S + B · (1 − 0) = S + B. That is a glow, such as a flame. With straight alpha the same texel would be multiplied by 0 and vanish.</p>
+</details>
+
+<details class="quiz">
+  <summary>A pane with alpha 0.3 casts a hashed shadow. The filter takes the mean of 3 × 3 texels. Which densities can one point of the shadow get, and what would make the shadow smoother?</summary>
+  <p>Each of the 9 texels is kept or not, so a point gets 0/9, 1/9, 2/9 and so on. None of them is 0.3: only the mean over many points is. So the shadow is grainy. A wider filter has finer steps and less noise, and costs more texture reads. Try alpha 0.3 in <a href="#shadows">the second lab</a>.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
 <p>A material's <code>AlphaMode</code> (<code>NONE</code> is glTF's opaque) picks its draw run and its pipeline. Every alpha mode has its own pipeline; <code>MASK</code> and <code>BLEND</code> pipelines are made only once a scene has such draws.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 236" role="img" aria-label="A shaded view's passes. Cull 1 culls the opaque and mask runs; Scene 1 draws them; Hi-Z; Cull 2 culls everything, the blend run included, then sorts the blend run back to front; Scene 2 draws the late opaque and mask draws and the sky; Transparent draws the blend run with blending on and depth writes off.">
+  <svg viewBox="0 28 760 214" role="img" aria-label="A shaded view's passes. Cull 1 culls the opaque and mask runs; Scene 1 draws them; Hi-Z; Cull 2 culls everything, the blend run included, then sorts the blend run back to front; Scene 2 draws the late opaque and mask draws and the sky; Transparent draws the blend run with blending on and depth writes off.">
     <rect x="10" y="40" width="100" height="56" rx="6" class="gpu"/><text x="60" y="64" class="mid title">Cull 1</text><text x="60" y="82" class="mid small">no blend draws</text>
     <rect x="125" y="40" width="100" height="56" rx="6" class="shader"/><text x="175" y="64" class="mid title">Scene 1</text><text x="175" y="82" class="mid small">opaque, mask</text>
     <rect x="240" y="40" width="80" height="56" rx="6" class="gpu"/><text x="280" y="72" class="mid title">Hi-Z</text>
@@ -330,7 +469,7 @@
     <line x1="320" y1="68" x2="333" y2="68" class="arrow" marker-end="url(#ah)"/>
     <line x1="465" y1="68" x2="478" y2="68" class="arrow" marker-end="url(#ah)"/>
     <line x1="600" y1="68" x2="613" y2="68" class="arrow" marker-end="url(#ah)"/>
-    <rect x="10" y="130" width="740" height="90" rx="6" class="zone"/>
+    <rect x="10" y="130" width="740" height="102" rx="6" class="zone"/>
     <text x="24" y="152" class="title">the draw list, as runs</text>
     <rect x="24" y="166" width="80" height="34" rx="4" class="mem"/><text x="64" y="188" class="mid mono small">NONE·NONE</text>
     <rect x="108" y="166" width="80" height="34" rx="4" class="mem"/><text x="148" y="188" class="mid mono small">NONE·FRONT</text>
@@ -339,24 +478,24 @@
     <rect x="360" y="166" width="80" height="34" rx="4" class="mem"/><text x="400" y="188" class="mid mono small">MASK·FRONT</text>
     <rect x="444" y="166" width="80" height="34" rx="4" class="mem"/><text x="484" y="188" class="mid mono small">MASK·BACK</text>
     <rect x="528" y="166" width="96" height="34" rx="4" class="mem"/><rect x="526" y="164" width="100" height="38" rx="5" class="hot"/><text x="576" y="188" class="mid mono small">BLEND·NONE</text>
-    <text x="736" y="152" class="end small">alpha mode, then cull mode; the point run and the</text><text x="736" y="214" class="end small">weighted and additive runs (not shown) come before BLEND</text>
+    <text x="180" y="152" class="small">by alpha mode, then cull mode</text><text x="24" y="221" class="small">Not shown: the point run, the weighted run and the additive run. They come between MASK and BLEND.</text>
   </svg>
   <figcaption>A shaded view with occlusion culling. The early cull keeps none of the blend run, so every see-through draw is drawn once, after the late draws and the sky, in the order the sort left. A frame that skips occlusion culling leaves out Hi-Z, Cull 2 and Scene 2, and Cull 1 then keeps and sorts the blend run. A frame with nothing to draw in Transparent leaves the pass out. A depth-only view (a shadow map) draws the blend run like the others, with the cut-out depth pipeline.</figcaption>
 </figure>
 
-<h3>Where RASM follows the page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Alpha</td><td>factor × texture × vertex color</td><td>The same (<code>getBaseAlpha</code> in <code>core.slang</code>); the factor is the fourth float of <code>PbrParam::ALBEDO</code>.</td></tr>
-  <tr><td>Pipelines</td><td>one per mode</td><td>One entry point, <code>fragMain</code> of <code>rasm.slang</code>, compiled once per mode: with no define for opaque, with <code>RASM_ALPHA_MASK</code> and with <code>RASM_ALPHA_BLEND</code> (<code>Renderer::createScenePipeline</code> puts the define before the source). Opaque and MASK runs of <a href="uber-shaders.html#plain">plain materials</a> have a smaller variant of their own, <code>RASM_PLAIN</code>. Moving the shading into a shared function would read every varying up front, which cost the opaque draws about 5% in <code>05_city</code>.</td></tr>
-  <tr><td>Cut-out</td><td>discard, or alpha-to-coverage with MSAA</td><td>Discard below <code>alphaCutoff</code>, as a demote to a helper, so the material's other samples after it keep their derivatives (<code>B33</code>; the session's <code>spvDemoteToHelperInvocation</code> capability in <code>getTargetDesc</code>). With MSAA (a target with <code>RenderTargetDesc::samples</code> above 1) the MASK pipeline uses alpha-to-coverage with the sharpened alpha <code>getCoverage</code> instead (<a href="msaa.html#a2c">MSAA and alpha-to-coverage</a>); shadow maps keep discard. A glTF's cut-out images get <a href="cutout-mips.html">mips that keep their coverage</a>.</td></tr>
-  <tr><td>Blend state</td><td>premultiplied or straight</td><td>Premultiplied: <code>BlendMode::PREMULTIPLIED_ALPHA</code> in the <code>PipelineDesc</code>, with <code>depthWrite</code> false. The shader multiplies color by alpha at the end (<code>toTarget</code>).</td></tr>
-  <tr><td>Order</td><td>solid, sky, then see-through back to front</td><td>The <code>Transparent</code> pass after <code>Scene 2</code> and its sky. The sort runs on the GPU after culling (<a href="gpu-sorting.html">sorting on the GPU</a>), keyed by the view depth of each draw's bounding sphere center.</td></tr>
-  <tr><td>Back faces of see-through objects</td><td>cull them, or draw them first</td><td>The blend run is one run with cull mode <code>NONE</code>, so all of it is in one order; a single-sided material discards its back faces in the shader instead (<code>MATERIAL_DOUBLE_SIDED</code>).</td></tr>
-  <tr><td>Shadows</td><td>cutoff for cut-outs; hashed alpha for see-through</td><td>Both, in <code>fragMask</code> of <code>shadow.slang</code> (<code>getHashedAlphaThreshold</code>), with a PCG hash of the object-space position.</td></tr>
-  <tr><td>Exactness</td><td>per object, per triangle or OIT</td><td>Per draw (one sub-mesh of one entity) for the default <code>BlendMethod::SORTED</code>. A material can pick <code>BlendMethod::WEIGHTED</code>, order-independent transparency (<a href="weighted-oit.html">weighted blended transparency</a>), or <code>BlendMethod::ADDITIVE</code>; each has a run of its own before the sorted one, and both go under the sorted draws.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Alpha</td><td>factor × texture × vertex color (<code>getBaseAlpha</code> in <code>core.slang</code>). The factor is the fourth float of <code>PbrParam::ALBEDO</code>.</td></tr>
+  <tr><td>Pipelines</td><td>One entry point, <code>fragMain</code> of <code>rasm.slang</code>, compiled once per mode: no define for opaque, <code>RASM_ALPHA_MASK</code>, <code>RASM_ALPHA_BLEND</code>. Opaque and MASK runs of <a href="uber-shaders.html#plain">plain materials</a> have a smaller variant, <code>RASM_PLAIN</code>.</td></tr>
+  <tr><td>Cut-out</td><td>Discard where alpha &lt; <code>alphaCutoff</code>, as a demote to a helper (<code>B33</code>: the <code>spvDemoteToHelperInvocation</code> capability in <code>getTargetDesc</code>). With MSAA, <a href="msaa.html#a2c">alpha-to-coverage</a> instead; shadow maps keep the discard. A glTF's cut-out images get <a href="cutout-mips.html">mips that keep their coverage</a>.</td></tr>
+  <tr><td>Blend state</td><td>Premultiplied: <code>BlendMode::PREMULTIPLIED_ALPHA</code> in the <code>PipelineDesc</code>, with <code>depthWrite</code> false. The shader multiplies color by alpha at the end (<code>toTarget</code>).</td></tr>
+  <tr><td>Order</td><td>The <code>Transparent</code> pass comes after the last draws and the sky. The GPU sorts after culling (<a href="gpu-sorting.html">sorting on the GPU</a>), by the view depth of each draw's bounding sphere center. A draw is one sub-mesh of one entity.</td></tr>
+  <tr><td>Other methods</td><td><code>BlendMethod::SORTED</code> is the default. <code>BlendMethod::WEIGHTED</code> (<a href="weighted-oit.html">weighted blended transparency</a>) and <code>BlendMethod::ADDITIVE</code> have a run each, before the sorted one, and go under the sorted draws.</td></tr>
+  <tr><td>Back faces</td><td>The blend run has cull mode <code>NONE</code>, so all of it is in one order. A material without <code>MATERIAL_DOUBLE_SIDED</code> discards its back faces in the shader.</td></tr>
+  <tr><td>Shadows</td><td>The cutoff for MASK, hashed alpha for BLEND: <code>fragMask</code> and <code>getHashedAlphaThreshold</code> in <code>shadow.slang</code>, with a PCG hash of the object-space position.</td></tr>
 </table>
 </div>
 
@@ -387,11 +526,10 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Thomas Porter and Tom Duff, <i>Compositing Digital Images</i>, SIGGRAPH 1984: the over operator and premultiplied alpha.</li>
-  <li>Chris Wyman and Morgan McGuire, <i>Hashed Alpha Testing</i>, I3D 2017.</li>
-  <li>Morgan McGuire and Louis Bavoil, <i>Weighted Blended Order-Independent Transparency</i>, JCGT 2013.</li>
-  <li>Ignacio Castaño, <i>Computing Alpha Mipmaps</i>, 2010; and Ben Golus, <i>Anti-aliased Alpha Test: The Esoteric Alpha To Coverage</i>, 2017.</li>
-  <li>The glTF 2.0 specification, section "Alpha Coverage".</li>
+  <li>Thomas Porter and Tom Duff, <a href="https://keithp.com/~keithp/porterduff/p253-porter.pdf">Compositing Digital Images</a>, SIGGRAPH 1984: the over operator and premultiplied alpha.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#alpha-coverage">glTF 2.0, "Alpha Coverage"</a>: the three modes and what a renderer writes for each.</li>
+  <li>Fabian Giesen, <a href="https://fgiesen.wordpress.com/2011/07/08/a-trip-through-the-graphics-pipeline-2011-part-7/">A trip through the Graphics Pipeline, part 7</a>, 2011: early and late depth tests, and what discard does to them.</li>
+  <li>Chris Wyman and Morgan McGuire, <a href="https://cwyman.org/papers/i3d17_hashedAlpha.pdf">Hashed Alpha Testing</a>, I3D 2017: the stable noise of section 6.</li>
 </ul>
 
 </main>

@@ -259,7 +259,7 @@ A "G" item is taken after the items of the phase it names, and before the next p
 - [x] **G5, with phase 11** (moved from phase 8 by the owner, 2026-12-26; done 2027-01-02, `examples/43_guide_labs`). Labs that run RASM itself, for a few guides where the real renderer shows more than a drawing: shadows, lighting, anti-aliasing. A real scene adds several MB to its page, so only those that need it.
 - [x] **G6, with phase 9** (done 2026-12-28). Maps and visualization: point clouds, octrees, tiles, vectors, text, large worlds, picking, cameras.
 - [x] **G9, with phase 10** (done 2026-12-29, [benchmarking](guides/benchmarking.html)). A new guide: how to measure a renderer, and how to compare two fairly.
-- [ ] **G7, with phase 11.** Light, materials, shadows, post-processing and animation.
+- [x] **G7, with phase 11** (done 2027-01-02, 16 pages). Light, materials, shadows, post-processing and animation.
 - [ ] **G8, with phase 12.** All the rest: culling, the frame, and tools. History is removed from `image-tests`.
 
 **Done when:** every guide is marked as meeting the bar, those the phases add included, and three readers who are new to graphics have followed a path and reported where they got stuck.
