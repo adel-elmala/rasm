@@ -1030,6 +1030,26 @@ namespace
         return buildLocalShadows(engine, bare, content);
     }
 
+    // The corner of a turned 1 m cube in an orthographic view from 20 m away that is 1 mm high: a pixel is 3.5 um. (The
+    // rounding of the positions cannot tilt the plane of a face along the axes.)
+    bool buildDeepZoom(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const glm::quat turn = glm::angleAxis(0.4f, glm::normalize(glm::vec3(0.3f, 1.0f, 0.2f)));
+        addEntity(engine, content, "cube", assets.cube, createColorMaterial(engine, glm::vec3(0.6f, 0.65f, 0.7f), 0.3f, 1.0f), rasm::Transform{glm::vec3(0.3f, 0.2f, 0.1f), turn});
+        content.center = glm::vec3(0.3f, 0.2f, 0.1f) + turn * glm::vec3(0.5f);
+        content.eye = content.center + 20.0f * glm::normalize(glm::vec3(0.5f, 0.45f, 0.75f));
+        content.orthoHeight = 0.001f;
+        return addSunsetLight(engine, assets, content, 1.0f, glm::vec3(-0.5f, -0.8f, -0.6f), 2.0f);
+    }
+
+    // The same corner without a normal on any vertex: the same image (D88).
+    bool buildDeepZoomFlat(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        Assets bare = assets;
+        bare.cube = createCube(engine, false);
+        return buildDeepZoom(engine, bare, content);
+    }
+
     // Every pair of wrap modes (B29), and a normal map under a texture transform with and without tangents (D26), lit from
     // the upper left.
     bool buildTextureSettings(rasm::Engine &engine, const Assets &assets, Content &content)
@@ -2525,6 +2545,8 @@ namespace
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
+        {.name = "deep_zoom",     .build = buildDeepZoom},
+        {.name = "deep_zoom_flat", .build = buildDeepZoomFlat, .sameAs = "deep_zoom"},
         {.name = "soft_shadows",  .build = buildSoftShadows,   .d3d12Threshold = 16, .d3d12Fraction = 0.0057, .webgpuThreshold = 16, .webgpuFraction = 0.0057, .metalThreshold = 16, .metalFraction = 0.0057},
         {.name = "soft_shadows_far", .build = buildSoftShadows, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "soft_shadows"},
         {.name = "soft_corners",  .build = buildSoftCorners,   .d3d12Threshold = 16, .d3d12Fraction = 0.0041, .webgpuThreshold = 16, .webgpuFraction = 0.0041, .metalThreshold = 16, .metalFraction = 0.0041},

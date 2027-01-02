@@ -708,6 +708,11 @@ float4 transformTangent(TextureTransform transform, float3 normal, float4 tangen
     return float4((tangent.xyz * (m.w * length(normal)) + bitangent * m.z) * side, tangent.w * side);
 }
 
+bool isOrthographic(GpuPtr<SceneData> scene)
+{
+    return (*scene).projection[3][3] != 0.0;
+}
+
 // The UV set one texture asked for, through its KHR_texture_transform. The flag is the same for the whole draw, so the
 // branch is uniform, and a material without transforms does not load them. A shader that reads several textures
 // branches once for all of them instead (fragMain): a branch per texture costs the opaque draws about 6% (05_city).

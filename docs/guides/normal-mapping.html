@@ -1098,6 +1098,8 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   <figcaption>The position is the posed one, so the normal follows a skin or a morph target by itself. On a back face <code>getSurfaceNormal</code> negates it, because the shading negates it again.</figcaption>
 </figure>
 
+<p>Both steps are small differences of two large numbers, and a float has only about 7 digits. In a perspective view that is no problem, because the step grows with the distance. An orthographic zoom makes the step smaller and leaves the camera where it is. With the camera 20 m away and 1 mm of the model on a view 288 pixels high, a step is 3.5 µm, but a float near 20 m moves in steps of 1.9 µm, so the normal would be wrong in most pixels. In such a view the vertex shader therefore takes the object's own distance along the view out of the position. What is left is as small as the object, and the plane is the same. It travels in the place of the normal, which this mesh does not have (<code>FLAT_POSITION</code> in the tangent's <var>w</var> says so).</p>
+
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
