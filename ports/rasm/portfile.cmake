@@ -26,6 +26,7 @@ vcpkg_cmake_configure(
         -DRASM_TRACY=OFF
         -DRASM_C_API=OFF
         -DRASM_BUILD_EXAMPLES=OFF
+        -DRASM_BUILD_GAME=OFF
         -DRASM_BUILD_TESTS=OFF
         -DRASM_BUILD_VIEWER=OFF
         -DRASM_BUILD_TOOLS=OFF
