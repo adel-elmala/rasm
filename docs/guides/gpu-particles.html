@@ -648,7 +648,7 @@ graph.execute(camera);</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
-  <tr><td>Ring</td><td><code>getParticleRing</code> rounds the capacity up to whole groups of 256. Each frame slot has its own pool (<code>GpuParticles::pools</code>). The step reads the pool of the frame before and writes its own, so it never changes what that frame still draws.</td></tr>
+  <tr><td>Ring</td><td><code>getParticleRing</code> rounds the capacity up to whole groups of 256. Each frame slot has its own pool (<code>GpuParticles::pools</code>). The step reads the pool that the last step wrote, normally the other one, and writes its own, so it never changes what that frame still draws.</td></tr>
   <tr><td>Spawning</td><td><code>stepParticleSpawns</code> runs on the CPU, in doubles, on the animation clock: the rate's particles, then up to <code>PARTICLE_BURST_EVENTS</code> (4) bursts per step with their ages. A new transform in <code>updateParticleEmitter</code> is a jump. <code>setParticleEmitterTransform</code> moves the emitter along.</td></tr>
   <tr><td>Positions</td><td>Floats from an anchor in doubles. When the emitter is more than <code>PARTICLE_ANCHOR_RANGE</code> (1024 m) from the anchor, the anchor moves to it, and the step moves the live particles by the difference (<code>ParticleEmitterFrame::shift</code>). See <a href="large-world-precision.html">large-world precision</a>.</td></tr>
   <tr><td>Step</td><td><code>simulateMain</code>, in the <code>Animate</code> pass (async compute when <code>RendererConfig::asyncCompute</code> is on). A step longer than 1/30 s is cut into at most 16 parts. The curl noise is read in the anchor's space, so it jumps when the anchor moves (<code>D68</code>).</td></tr>

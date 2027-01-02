@@ -90,6 +90,7 @@ PR_SUITE = [
     "no_light", "flat_normals",                                 # a mesh without normals
     "texture_settings",                                         # sampler wrap modes, a turned normal map
     "occlusion_ortho",                                          # ambient occlusion
+    "bloom_firefly",                                            # bloom
     "environment_shadows",                                      # environment shadows
     "fog",                                                      # fog on every kind of surface
     "auto_exposure",                                            # auto exposure

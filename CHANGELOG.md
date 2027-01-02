@@ -42,6 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The simplified meshes that are drawn at a distance keep a surface's shading: folds in cloth and curved wood no longer turn smooth or blotchy close to the camera (`B65`). Models cooked with an earlier version must be cooked again.
 - With `EngineConfig::occlusionCulling` off, each view logged a wrong error about its depth (`B62`).
 - In Safari, picking found nothing and could drop the frame that asked: clicking a point in the viewer, and zooming toward the pointer, now work there as in Chrome (`B64`).
+- One very bright pixel no longer makes a bloom that flashes as it comes and goes (`B70`). Very small lights glow less for it.
+- Particles stay whole after a frame in which the GPU memory for their step could not be had (`B69`).
 
 ## [0.3.0] - 2026-12-28
 
