@@ -270,18 +270,31 @@ def make_shards(exe, selected, count, seconds):
     return [sorted(shard, key=order.get) for shard in sorted(shards, key=cost, reverse=True)]
 
 
+# One rasm_image_tests process. After timeout seconds (None: no limit) it is stopped and fails, and its log ends with the
+# test that was running: the first of names without a result line.
+def run_tests(command, env, names, timeout):
+    try:
+        return subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as stopped:
+        log = stopped.stdout or ""
+        if isinstance(log, bytes):   # as Python gives it on Linux and macOS
+            log = log.decode(errors="replace")
+        done = set(re.findall(r"^(\S+) +(?:pass|FAIL|update|skip) ", log, re.M))
+        running = next((name for name in names if name not in done), "none")
+        return subprocess.CompletedProcess(command, 1, f"{log}\n  stopped after {timeout} s, {len(done)} tests done: {running} was running\n")
+
+
 # Runs each shard in a process of its own, at most jobs at once, and returns one log: each shard's lines, then the
 # result lines of every shard in the tests' order, and the total.
 # A process's cache folder (--cache-dir) is a subfolder of its own: on Windows a file one process reads cannot be
 # replaced by another's write, which logs a warning.
-def run_shards(command, env, shards, jobs):
+def run_shards(command, env, shards, jobs, timeout):
     def run(index, shard):
         own = list(command)
         if "--cache-dir" in own:
             at = own.index("--cache-dir") + 1
             own[at] = str(Path(own[at]) / f"shard-{index}")
-        return subprocess.run(own + ["--scenes", ",".join(shard)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace")
+        return run_tests(own + ["--scenes", ",".join(shard)], env, shard, timeout)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         results = list(pool.map(run, range(len(shards)), shards))
     logs = [result.stdout for result in results]
@@ -330,6 +343,8 @@ def main():
                         help="run the tests in this many processes at once, each a share of them (default 1); a test stays with the tests it is compared with")
     parser.add_argument("--shard", metavar="K/N",
                         help="run only the K-th of N shares of the tests (1 <= K <= N), so N machines split one run; each share runs in --jobs processes")
+    parser.add_argument("--timeout", type=int, metavar="SECONDS",
+                        help="stop a process of tests after this long and fail, naming the test it was in (default: no limit)")
     args = parser.parse_args()
     shard = re.fullmatch(r"(\d+)/(\d+)", args.shard or "1/1")
     if not shard or not 1 <= int(shard[1]) <= int(shard[2]) or args.jobs < 1:
@@ -435,10 +450,9 @@ def main():
         if shard_count > 1:
             print(f"--shard {args.shard}: {sum(len(shard) for shard in shards)} tests in {len(shards)} processes", flush=True)
     if sharded:
-        returncode, log = run_shards(command, env, shards, args.jobs)
+        returncode, log = run_shards(command, env, shards, args.jobs, args.timeout)
     else:
-        result = subprocess.run(command + (["--scenes", scenes] if args.scenes else []), cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, errors="replace")
+        result = run_tests(command + (["--scenes", scenes] if args.scenes else []), env, scenes.split(",") if scenes else [], args.timeout)
         returncode, log = result.returncode, result.stdout
     (ROOT / "build" / args.preset / "image-tests.log").write_text(log, encoding="utf-8")
 

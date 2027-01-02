@@ -572,13 +572,20 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                 if (translation < 0 && rotation < 0 && scale < 0)
                     continue;
                 NodePose sample = sampleNode(mesh, node, translation, rotation, scale, trackTimes[t]);
-                // Root motion: the root's translation stays at the first key, and the application moves the entity.
-                if (int(n) == rootNode && translation >= 0)
-                    sample.translation = sampleChannel(mesh, translation, 0.0, false).xyz;
-                if (int(n) == rootNode && rotation >= 0 && any(rootUp != 0.0))
-                    sample.rotation = removeTurn(sample.rotation, sampleChannel(mesh, rotation, 0.0, true), rootUp);
-                if (additive)
-                    sample = getAdditiveDelta(sample, sampleNode(mesh, node, translation, rotation, scale, 0.0));
+                bool isRoot = int(n) == rootNode;
+                if (isRoot || additive)
+                {
+                    // Sampled once for root motion and the additive change: each copy of the key search in this loop
+                    // counts on WARP (sampleNode's comment, B68).
+                    NodePose first = sampleNode(mesh, node, translation, rotation, scale, 0.0);
+                    // Root motion: the root's translation stays at the first key, and the application moves the entity.
+                    if (isRoot && translation >= 0)
+                        sample.translation = first.translation;
+                    if (isRoot && rotation >= 0 && any(rootUp != 0.0))
+                        sample.rotation = removeTurn(sample.rotation, first.rotation, rootUp);
+                    if (additive)
+                        sample = getAdditiveDelta(sample, first);
+                }
                 addToLayer(sum, sample, trackWeights[t], additive ? IDENTITY_ROTATION : pose.rotation);
             }
             float cover = min(sum.weight, 1.0) * layerWeights[layer];

@@ -284,10 +284,12 @@ jobs:
       # a push to main, a manual run and the weekly one run all 103, about half an hour in one job. One process per job:
       # WARP already draws on every hardware thread (four processes took 28 minutes against 31 for one), and WARP
       # processes that starve each other made its validation report a new shadow map's layout at a test's first frames (B47).
+      # A share takes 11 to 18 minutes on a pull request and up to about an hour on main. WARP can also hang (B68): the
+      # script then stops it and names the test, where the job used to run until GitHub's limit of 6 hours.
       - name: D3D12 image tests on WARP
         id: warp
         if: ${{ matrix.tests == 'warp' && !cancelled() && steps.build-release.outcome == 'success' }}
-        run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }} --shard ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && '--suite pr' || '' }}
+        run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }} --shard ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && '--suite pr --timeout 3600' || '--timeout 7200' }}
 
       # The UI from C: cimgui, a copy of Dear ImGui of its own, draws a window into RASM's context from a UI
       # callback, and a scripted click moves its slider. The example checks the frame and exits with 1 on a failure.
