@@ -270,9 +270,10 @@ namespace rasm
         view.drawWeighted = weightedRun || view.drawWeightedGlyphs || weightedParticles;
     }
 
-    // At the end of the view's last draw pass, after its sky: the pass's rendering stops, the weighted draws go into the
-    // weighted target against the pass's depth (tested, not written), and the pass goes on where it was. The textures
-    // are the view's own, used only here and by the composite on this queue, so their barriers are recorded here.
+    // Before the Transparent pass begins, in a render pass of its own: all weighted draws go into the weighted target
+    // against the depth that the draw passes left (tested, not written). So the scene's color stays out of a tiled GPU's
+    // tiles here, and no pass is broken in two (P36). The textures are the view's own, used only here and by the
+    // composite on this queue, so their barriers are recorded here. The particles also need the depth copy of Label Depth.
     void Renderer::drawWeighted(uint32_t viewIndex)
     {
         const SceneView &view = gpuScene->views[viewIndex];
@@ -281,15 +282,16 @@ namespace rasm
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Weighted");
+        if (view.ready)
+            addSceneTextures(viewIndex);
         const RenderTarget &sceneTarget = ctx.getRenderTarget(view.renderTarget);
         const RenderTarget &weighted = ctx.getRenderTarget(view.weightedTarget);
-        const RenderTargetAttachments &sceneAttachments = sceneTarget.attachments[frame];
+        const TextureHandle depth = sceneTarget.attachments[frame].depth;
         const RenderTargetAttachments &weightedAttachments = weighted.attachments[frame];
-        ctx.endRendering(commandBuffer);
         for (uint32_t i = 0; i < weighted.colorCount; ++i)
             ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::COLOR_ATTACHMENT, true);
-        ctx.transitionTexture(commandBuffer, sceneAttachments.depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, false);
-        ctx.beginRendering(commandBuffer, weightedAttachments.color, weighted.colorCount, sceneAttachments.depth, glm::vec4(0.0f), {.loadDepth = true, .storeDepth = true}, view.face);
+        ctx.transitionTexture(commandBuffer, depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, false);
+        ctx.beginRendering(commandBuffer, weightedAttachments.color, weighted.colorCount, depth, glm::vec4(0.0f), {.loadDepth = true, .storeDepth = true}, view.face);
         ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));
         ctx.setScissor(commandBuffer, 0, 0, sceneTarget.width, sceneTarget.height);
         const ShadedPipelines &shaded = getShadedPipelines(*gpuScene, ctx, view);
@@ -304,14 +306,10 @@ namespace rasm
             drawGlyphs(getSceneDataAddress(ctx, *gpuScene, frame, viewIndex), view.glyphCull[frame], 0, layout.weightedCommands, layout.commandCapacity,
                        gpuScene->drawLists[view.scene.index].weightedGlyphChunks, true, shaded.weightedGlyphPipeline, cullMode, 0);
         }
+        drawParticles(viewIndex, ParticleBlend::WEIGHTED);
         ctx.endRendering(commandBuffer);
         for (uint32_t i = 0; i < weighted.colorCount; ++i)
             ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::SAMPLED);
-        ctx.beginRendering(commandBuffer, sceneAttachments.color, sceneTarget.colorCount, sceneAttachments.depth, sceneTarget.clearColor, {.loadColor = true, .loadDepth = true, .storeDepth = true},
-                           view.face);
-        ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));
-        ctx.setScissor(commandBuffer, 0, 0, sceneTarget.width, sceneTarget.height);
-        ctx.setCullMode(commandBuffer, CullMode::NONE);
         endGpuTimer(commandBuffer, timer);
     }
 
@@ -345,6 +343,7 @@ namespace rasm
             return;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Additive");
+        addSceneTextures(viewIndex);
         drawBlendRun(viewIndex, view.additiveRun, getShadedPipelines(*gpuScene, ctx, view).additivePipeline);
         endGpuTimer(commandBuffer, timer);
     }

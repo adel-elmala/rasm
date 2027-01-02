@@ -308,15 +308,15 @@ material.blendMethod = rasm::BlendMethod::WEIGHTED;
 engine.updateMaterial(handle, material);</code></pre>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="A shaded view's passes. The cull keeps the weighted, additive and sorted runs for the late phase and measures the weighted draws' depth range. At the end of the last draw pass, after the sky, the weighted run and the weighted glyphs are drawn into the view's weighted target against the scene depth. The Transparent pass draws the grid, the weighted composite, the additive run, then the sorted run, labels included.">
+  <svg viewBox="0 0 760 300" role="img" aria-label="A shaded view's passes. The cull keeps the weighted, additive and sorted runs for the late phase and measures the weighted draws' depth range. Before the Transparent pass begins, the weighted run, glyphs and particles are drawn into the view's weighted target against the scene depth, in a render pass of their own. The Transparent pass then draws the grid, the weighted composite, the additive run, then the sorted run, labels included.">
     <rect x="10" y="30" width="120" height="60" rx="6" class="gpu"/><text x="70" y="54" class="mid title">Cull 2</text><text x="70" y="72" class="mid small">range of weighted</text>
-    <rect x="150" y="30" width="250" height="60" rx="6" class="shader"/><text x="275" y="54" class="mid title">Scene 2</text><text x="275" y="72" class="mid small">late draws, glyphs, points, sky, then …</text>
+    <rect x="150" y="30" width="250" height="60" rx="6" class="shader"/><text x="275" y="54" class="mid title">Scene 2</text><text x="275" y="72" class="mid small">late draws, glyphs, points, sky</text>
     <rect x="420" y="30" width="330" height="60" rx="6" class="shader"/><text x="585" y="54" class="mid title">Transparent</text><text x="585" y="72" class="mid small">grid · composite · additive · sorted · ghosts</text>
     <line x1="130" y1="60" x2="148" y2="60" class="arrow" marker-end="url(#ah)"/>
     <line x1="400" y1="60" x2="418" y2="60" class="arrow" marker-end="url(#ah)"/>
     <rect x="150" y="120" width="250" height="60" rx="6" class="hot o-25"/>
-    <text x="275" y="144" class="mid title">Weighted (in Scene 2)</text>
-    <text x="275" y="162" class="mid small">weighted run + weighted glyphs</text>
+    <text x="275" y="144" class="mid title">Weighted</text>
+    <text x="275" y="162" class="mid small">weighted run + glyphs + particles</text>
     <line x1="275" y1="90" x2="275" y2="118" class="arrow" marker-end="url(#ah)"/>
     <rect x="150" y="210" width="120" height="44" rx="6" class="mem"/><text x="210" y="236" class="mid small">sums RGBA16F</text>
     <rect x="280" y="210" width="120" height="44" rx="6" class="mem"/><text x="340" y="236" class="mid small">coverage R8</text>
@@ -327,7 +327,7 @@ engine.updateMaterial(handle, material);</code></pre>
     <text x="610" y="176" class="small">reads them</text>
     <text x="10" y="284" class="small">The weighted target is the view's own, made the first frame the view has weighted draws: no memory and no pass without them.</text>
   </svg>
-  <figcaption>Where the weighted draws go in a shaded view's passes. The draw pass stops its rendering, draws the weighted surfaces into the view's weighted target with the scene's depth (tested, not written), and goes on.</figcaption>
+  <figcaption>Where the weighted draws go in a shaded view's passes. They get a render pass of their own, between the last draw pass and Transparent, on the view's weighted target with the scene's depth (tested, not written).</figcaption>
 </figure>
 
 <h3>Where RASM follows the page, and where it differs</h3>
@@ -340,7 +340,7 @@ engine.updateMaterial(handle, material);</code></pre>
   <tr><td>Blend states</td><td>add; over for coverage</td><td><code>BlendMode::WEIGHTED</code>: color 1 premultiplied, the others add; <code>BlendMode::WEIGHTED_MOTION</code> (TAA): color 1's rg add and its alpha is premultiplied (<code>VulkanDevice::createGraphicsPipeline</code>). Without <code>RenderContext::hasIndependentBlend</code> weighted and additive materials are drawn sorted, with a warning.</td></tr>
   <tr><td>Weight</td><td>place in the content's range</td><td><code>getWeight</code> and <code>getWeightedPlace</code> in <code>shaders/lib/weightedBlend.slang</code>; <code>WEIGHT_HALVINGS</code> is 5. The cull writes the nearest and farthest view depth of the kept weighted draws and weighted glyph chunks (their bounding spheres, <code>getSphereDepths</code>) to two words of the view (<code>SceneData::weightedRangePtr</code>, with <code>getDepthBits</code>).</td></tr>
   <tr><td>Steady weights</td><td>snap, hysteresis, smoothing</td><td><code>stepWeightedRange</code> in <code>src/renderer/weightedBlend.cpp</code>: steps of √2 (perspective) or an eighth of the range (orthographic), two steps of hysteresis, <code>WEIGHTED_RANGE_SECONDS</code> 0.25. It reads the words the cull wrote two frames before (the frame slot's), so the first two frames use the cull's own words of the frame.</td></tr>
-  <tr><td>Accumulate</td><td>a pass</td><td><code>Renderer::drawWeighted</code>, at the end of the view's last draw pass: its rendering stops, the weighted run (<code>rasm.slang</code> with <code>RASM_ALPHA_BLEND</code> and <code>RASM_WEIGHTED</code>) and the weighted glyphs draw into the weighted target with the scene's depth, and the pass goes on. GPU timer <code>Weighted</code>.</td></tr>
+  <tr><td>Accumulate</td><td>a pass</td><td><code>Renderer::drawWeighted</code>, a render pass just before <code>Transparent</code> begins (<code>Pass::beforeRendering</code>): the weighted run (<code>rasm.slang</code> with <code>RASM_ALPHA_BLEND</code> and <code>RASM_WEIGHTED</code>), the weighted glyphs and the weighted particles draw into the weighted target with the scene's depth. No pass of the scene is broken in two for it, which a <a href="load-store-ops.html">tile-based GPU</a> would pay for. GPU timer <code>Weighted</code>.</td></tr>
   <tr><td>Composite</td><td>a full-screen pass</td><td><code>Renderer::drawWeightedComposite</code> in the <code>Transparent</code> pass, after the grid (<code>shaders/passes/weightedComposite.slang</code>). With MSAA per sample (<code>RASM_PER_SAMPLE</code>), or the pixel's mean where <code>RenderContext::hasSampleRateShading</code> is false. GPU timer <code>OIT Composite</code>.</td></tr>
   <tr><td>Additive</td><td>straight into the scene</td><td><code>Renderer::drawAdditive</code> after the composite: <code>BlendMode::ADDITIVE_COLOR</code> adds the light, and lays its motion over the motion behind by its alpha. An additive surface casts no shadow; a weighted one casts a hashed-alpha shadow like a sorted one.</td></tr>
   <tr><td>Glyphs</td><td>—</td><td>The glyph cull puts a weighted chunk's draw commands after the opaque chunks' room (<code>appendGlyphChunk</code>, <code>GlyphCullHeader::weightedCommandCount</code>), so each list is one indirect draw.</td></tr>

@@ -697,9 +697,20 @@ namespace rasm
                     renderer->endGpuTimer(commandBuffer, timer);
                 continue;
             }
+            if (pass.beforeRendering)
+            {
+                pass.beforeRendering(ctx);
+                // Its draws named textures of their own, and the group has few places.
+                if (ctx.bindsPassTextures())
+                    setPassTextures(ctx, pass, commandBuffer);
+            }
             renderer->setRenderTarget(pass.outputRenderTarget, pass.outputFace);
             renderer->currentWindow = pass.window;
-            renderer->beginPass(pass.name, pass.attachmentOps);
+            AttachmentOps ops = pass.attachmentOps;
+            // Renderer::readTexture may copy a readable target's depth at the frame's end, which no pass declares.
+            const TextureHandle depth = pass.outputRenderTarget.isValid() ? ctx.getRenderTargetDepthTexture(pass.outputRenderTarget) : TextureHandle{};
+            ops.storeDepth = (ops.storeDepth && isDepthUsed(position)) || (depth.isValid() && ctx.getTextureDesc(depth).readable);
+            renderer->beginPass(pass.name, ops);
             pass.execute(ctx);
             renderer->endPass();
             renderer->resetRenderTarget();
@@ -766,7 +777,7 @@ namespace rasm
             if (!pass.compute)
             {
                 const AttachmentOps &ops = pass.attachmentOps;
-                const std::string depth = pass.writesSwapchain ? "no depth" : std::string(ops.loadDepth ? "load depth" : "clear depth") + ", " + (ops.storeDepth ? "store depth" : "discard depth");
+                const std::string depth = pass.writesSwapchain ? "no depth" : std::string(ops.loadDepth ? "load depth" : "clear depth") + ", " + (ops.storeDepth ? "store depth if read" : "discard depth");
                 const bool cube = renderer && pass.outputRenderTarget.isValid() && renderer->getRenderContext().getRenderTargetDesc(pass.outputRenderTarget).cube;
                 const std::string face = cube ? ", face " + std::to_string(pass.outputFace) + (ops.firstWrite ? ", first write" : "") : "";
                 text += std::string("    attachments: ") + (ops.loadColor ? "load color" : "clear color") + ", " + depth + face + "\n";
@@ -838,8 +849,7 @@ namespace rasm
         for (uint32_t passIdx : order)
         {
             Pass &pass = passes[passIdx];
-            // A pass whose rendering the renderer ends and begins again keeps its depth for the second part.
-            pass.attachmentOps = {.storeDepth = pass.restartsRendering, .encodedColor = pass.encodedSwapchain};
+            pass.attachmentOps = {.encodedColor = pass.encodedSwapchain};
             for (auto renderTarget : pass.depthRenderTargets)
             {
                 auto it = lastWriters.find(renderTarget);
@@ -866,6 +876,25 @@ namespace rasm
             }
             *previous = passIdx;
         }
+    }
+
+    // Whether a later pass reads the depth that the pass at position draws, or draws on with it. The ops above count
+    // every pass, but this frame may leave the readers out, and storing a depth costs a tiled GPU a write of the whole
+    // image. They answer now as they will at their turn: a view's first culling pass, which runs before its draws,
+    // decides what its frame needs.
+    bool RenderGraph::isDepthUsed(uint32_t position) const
+    {
+        const Pass &drawn = passes[executionOrder[position]];
+        for (uint32_t i = position + 1; i < executionOrder.size(); ++i)
+        {
+            const Pass &pass = passes[executionOrder[i]];
+            const bool reads = std::find(pass.depthRenderTargets.begin(), pass.depthRenderTargets.end(), drawn.outputRenderTarget) != pass.depthRenderTargets.end();
+            const bool draws = !pass.compute && pass.outputRenderTarget == drawn.outputRenderTarget && pass.outputFace == drawn.outputFace;
+            if ((!reads && !draws) || (pass.isNeeded && !pass.isNeeded()))
+                continue;
+            return reads || !pass.clearsOutput;
+        }
+        return false;
     }
 
     // Each transient render target lives from the first pass in the order that uses it to the last, as positions in the

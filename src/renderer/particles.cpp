@@ -839,36 +839,4 @@ namespace rasm
             ctx.drawIndexedIndirect(commandBuffer, view.particleDraws[frame], static_cast<uint32_t>(command), 1, drawStride);
         endGpuTimer(commandBuffer, timer);
     }
-
-    // In the Transparent pass, before the composite: the pass's rendering stops, the weighted particles go into the
-    // weighted target over what the last draw pass left there (drawWeighted), against the depth, and the pass goes on.
-    // They need the depth copy, which exists only after the last draw pass.
-    void Renderer::drawWeightedParticles(uint32_t viewIndex)
-    {
-        const SceneView &view = gpuScene->views[viewIndex];
-        const auto list = static_cast<uint32_t>(ParticleBlend::WEIGHTED);
-        if (!(view.ready || view.particlesOnly) || !view.drawParticles || !view.particleLists[list] || !view.drawWeighted)
-            return;
-        const auto frame = static_cast<uint32_t>(frameCount);
-        const auto commandBuffer = frameResources[frame].commandBuffer;
-        const RenderTarget &sceneTarget = ctx.getRenderTarget(view.renderTarget);
-        const RenderTarget &weighted = ctx.getRenderTarget(view.weightedTarget);
-        const RenderTargetAttachments &sceneAttachments = sceneTarget.attachments[frame];
-        const RenderTargetAttachments &weightedAttachments = weighted.attachments[frame];
-        ctx.endRendering(commandBuffer);
-        for (uint32_t i = 0; i < weighted.colorCount; ++i)
-            ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::COLOR_ATTACHMENT, false);
-        ctx.beginRendering(commandBuffer, weightedAttachments.color, weighted.colorCount, sceneAttachments.depth, glm::vec4(0.0f), {.loadColor = true, .loadDepth = true, .storeDepth = true}, view.face);
-        ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));
-        ctx.setScissor(commandBuffer, 0, 0, sceneTarget.width, sceneTarget.height);
-        drawParticles(viewIndex, ParticleBlend::WEIGHTED);
-        ctx.endRendering(commandBuffer);
-        for (uint32_t i = 0; i < weighted.colorCount; ++i)
-            ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::SAMPLED);
-        ctx.beginRendering(commandBuffer, sceneAttachments.color, sceneTarget.colorCount, sceneAttachments.depth, sceneTarget.clearColor, {.loadColor = true, .loadDepth = true, .storeDepth = true},
-                           view.face);
-        ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));
-        ctx.setScissor(commandBuffer, 0, 0, sceneTarget.width, sceneTarget.height);
-        ctx.setCullMode(commandBuffer, CullMode::NONE);
-    }
 }

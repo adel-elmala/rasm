@@ -947,8 +947,9 @@ namespace rasm::rhi
         metalPool->heap->invalidateCounterRange(NS::Range(0, pool->count));
     }
 
-    // Nanoseconds since the first of the queries, as on Vulkan; false while one is not written (an invalidated entry
-    // reads 0).
+    // Nanoseconds since the first of the queries, as on Vulkan; false while that one is not written (an invalidated entry
+    // reads 0). Metal leaves out a timestamp with no work since the one before it, as the end of a timer whose draws had no
+    // fragments: it takes the time of the query before it in the pool. So a timer inside another one may read 0.
     bool MetalDevice::getTimestamps(QueryPool *pool, uint32_t firstQuery, uint32_t count, uint64_t *nanoseconds)
     {
         AutoreleaseScope scope;
@@ -959,14 +960,13 @@ namespace rasm::rhi
         if (data == nullptr || data->length() < count * sizeof(MTL4::TimestampHeapEntry))
             return false;
         const auto *entries = static_cast<const MTL4::TimestampHeapEntry *>(getDataBytes(data));
+        if (entries[0].timestamp == 0)
+            return false;
+        uint64_t ticks = 0;
         for (uint32_t i = 0; i < count; ++i)
         {
-            if (entries[i].timestamp == 0)
-                return false;
-        }
-        for (uint32_t i = 0; i < count; ++i)
-        {
-            const uint64_t ticks = entries[i].timestamp < entries[0].timestamp ? 0 : entries[i].timestamp - entries[0].timestamp;
+            if (entries[i].timestamp != 0)
+                ticks = entries[i].timestamp - std::min<uint64_t>(entries[i].timestamp, entries[0].timestamp);
             nanoseconds[i] = static_cast<uint64_t>(static_cast<double>(ticks) * nanosecondsPerTick);
         }
         return true;

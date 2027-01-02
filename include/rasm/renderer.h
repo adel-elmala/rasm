@@ -719,7 +719,6 @@ namespace rasm
         void                        recordParticleCull(uint32_t view);
         void                        recordParticleDepth(uint32_t view);
         void                        drawParticles(uint32_t view, ParticleBlend blend);
-        void                        drawWeightedParticles(uint32_t view);
         void                        recordAnimation();
         void                        recordSkinning();
         SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc, const RenderTargetHandle& map);
