@@ -231,6 +231,7 @@ The [`examples/`](examples) folder has 41 programs, each built around one featur
 | [`30_glyphs`](examples/30_glyphs) | A vector field drawn with instanced arrows and streamlines |
 | [`40_web_model`](examples/40_web_model) | A glTF model you can turn, in a window or in a web page that fetches it |
 | [`41_sky`](examples/41_sky) | A day in a valley, under a sky computed from the sun's direction, with fog |
+| [`42_fox_game`](examples/42_fox_game) | A small game: a fox lights five lanterns in a ruin until the sun rises, with a character, a level and a camera that stays out of the walls |
 
 ## Documentation
 

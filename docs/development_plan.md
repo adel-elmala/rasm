@@ -208,7 +208,7 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
 - [x] Passes that cost nothing when empty, for tiled GPUs such as the Mac's (`P13`, `P36`). (done 2027-01-01)
 - [x] Animation a game needs: root turns (`D64`), empty socket nodes kept at import (`D66`). (done 2027-01-01)
 - [ ] A small playable game as an example:
-  - [ ] A character, a level and a camera.
+  - [x] A character, a level and a camera. (done 2027-01-01)
   - [ ] Enemies, particles, decals, and sound from a library outside RASM.
 
 **Done when:** the game runs on all four backends, each new effect can be turned off and has its cost in the docs, and the Mac's frame times are in the PRs.

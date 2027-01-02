@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Character and Its Camera · RASM</title>
+<meta name="description" content="How a game character runs, stops at walls, climbs stairs and jumps, and how a camera follows it: short steps, a circle against boxes, step height, the numbers of a jump, keys that come early or late, feet that do not slide, a ray that keeps the camera out of walls, easing that is the same at every frame rate, pitfalls, a worked example. Then how the game in examples/42_fox_game does it.">
+<meta name="rasm-sources" content="examples/42_fox_game/main.cpp examples/42_fox_game/game.cpp examples/42_fox_game/game.h examples/42_fox_game/level.cpp examples/42_fox_game/level.h examples/42_fox_game/followCamera.cpp examples/42_fox_game/followCamera.h examples/42_fox_game/scenery.cpp tests/foxGameTests.cpp include/rasm/renderer.h include/rasm/input.h include/rasm/animation.h">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/character-movement.js"></script>
+</head>
+<body data-root="../" data-page="guides/character-movement.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>A character and its camera</h1>
+<p class="lead">Press a key and a fox runs. It stops at a wall, slides along it, goes up the stairs and jumps over a gap. A camera comes after it and never looks out of a wall. None of this is drawing, and none of it is physics as in a textbook. It is a handful of small rules. This page explains each of them, and why a game feels wrong without it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a character move through a level, and how does a camera follow it, the same on a slow and on a fast computer?</p>
+  <p><b>Read first</b> Nothing is needed. <a href="camera-controllers.html#easing">Easing</a> and <a href="animation-blending.html">Animation blending</a> go deeper into two of the parts.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>Cut every frame into <b>short, equal steps</b>. Then nothing can go through a wall.</li>
+    <li>For walls the character is a <b>circle</b>. Find the nearest point of the wall, and push the circle away from it.</li>
+    <li>What is lower than a <b>step height</b> is floor. What is higher is a wall.</li>
+    <li>A jump is one speed upward and gravity. Forgive a key that comes a moment too late or too early.</li>
+    <li>The camera stands on a <b>line</b> behind the character. The first wall on the line stops it: in at once, out slowly.</li>
+  </ul>
+</div>
+
+<h2 id="steps"><span class="n">1</span>Short steps</h2>
+
+<p>A game runs in frames. Each frame moves the character by its speed times the time since the last frame. At 5 m/s and 60 frames a second this is 8 cm. But once in a while a frame takes much longer, because a file loads or another program wakes up. Then one step is meters long.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="From above. One long step leads from one side of a wall to the other. Both ends are free, so the wall is never noticed.">
+      <rect x="150" y="14" width="30" height="100" class="solid"/>
+      <circle cx="70" cy="64" r="18" class="gpu"/><circle cx="260" cy="64" r="18" class="bad"/>
+      <path d="M90,64H238" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <text x="160" y="132" class="mid small t-bad">half a second in one step: 2.5 m</text>
+    </svg>
+    <h4>One step for a long frame</h4>
+    <p>The start is free and the end is free. Nobody asked what was between them.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same way in short steps. The third step touches the wall and the character stops there.">
+      <rect x="150" y="14" width="30" height="100" class="solid"/>
+      <circle cx="70" cy="64" r="18" class="arrow dashed"/><circle cx="90" cy="64" r="18" class="arrow dashed"/><circle cx="110" cy="64" r="18" class="arrow dashed"/><circle cx="131" cy="64" r="18" class="gpu"/>
+      <path d="M70,64H124" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <text x="160" y="132" class="mid small t-ok">many steps of at most 1/60 s: 8 cm each</text>
+    </svg>
+    <h4>The frame cut into steps</h4>
+    <p>Each step is much shorter than the wall is thick. One of them must touch it.</p>
+  </div>
+</div>
+
+<div class="callout rule">
+  <strong>How short?</strong>
+  <p>speed · step time must be smaller than the character's radius. At 5 m/s and 1/60 s a step is 0.08 m, and the radius on this page is 0.55 m. So there is room for a character that is six times as fast.</p>
+  <p>Make the steps <b>equal</b>: a frame of 17 ms is two steps of 8.5 ms, and not one of 16.7 and one of 0.3. The rest can be so short that a division by it gives nonsense.</p>
+</div>
+
+<h2 id="walls"><span class="n">2</span>Walls push back</h2>
+
+<p>Nobody tests the fox's real triangles against the walls. Its ears would catch at every door frame, and its tail would hit the wall when it turns. From above the fox is a <b>circle</b>, and the level is made of <b>boxes</b>. First it goes where the keys say. Then each box that it touches pushes it out.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 240" role="img" aria-label="Three pictures from above. First the circle overlaps a box after its step. Then the nearest point of the box is found, and the distance from it to the middle of the circle. Last the circle is pushed along this line until the distance is the radius.">
+    <rect x="30" y="110" width="200" height="80" class="solid"/>
+    <circle cx="150" cy="88" r="42" class="arrow dashed"/><path d="M70,50L143,84" class="arrow thick" marker-end="url(#ah)"/>
+    <circle cx="150" cy="88" r="4" class="accent"/>
+    <text x="130" y="220" class="mid small">1. the step leads into the wall</text>
+
+    <rect x="290" y="110" width="200" height="80" class="solid"/>
+    <circle cx="410" cy="88" r="42" class="arrow dashed"/>
+    <line x1="410" y1="88" x2="410" y2="110" class="arrow hot thick"/>
+    <circle cx="410" cy="88" r="4" class="accent"/><circle cx="410" cy="110" r="5" class="hot"/>
+    <text x="420" y="104" class="small halo">distance</text>
+    <text x="362" y="104" class="end small">nearest point</text>
+    <text x="390" y="220" class="mid small">2. the nearest point of the box</text>
+
+    <rect x="550" y="110" width="200" height="80" class="solid"/>
+    <circle cx="670" cy="88" r="42" class="arrow dashed"/><circle cx="670" cy="68" r="42" class="gpu"/>
+    <path d="M670,88V71" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="650" y="220" class="mid small">3. pushed until it only touches</text>
+  </svg>
+  <figcaption>The push goes straight away from the nearest point. So it takes the part of the step that leads <b>into</b> the wall, and leaves the part that leads <b>along</b> it. This is why a character slides along a wall and does not stick to it.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">nearest = clamp(middle, box.min, box.max)</p>
+  <p class="eq">push = (middle − nearest) / distance · (radius − distance)</p>
+  <dl>
+    <dt>clamp</dt><dd>on each axis alone: the middle's own coordinate, or the box's edge when the middle is beyond it</dd>
+    <dt>distance</dt><dd>the length of middle − nearest. Push only when it is smaller than the radius, and not 0</dd>
+  </dl>
+</div>
+
+<p>There are more boxes than one. The pushes go through the list, one after the other. Try what happens in a corner and between two things:</p>
+
+<figure class="lab" data-lab="push-out" data-title="Push the circle out">
+  <figcaption>Drag the point. It is where the step leads, and the green circle is where the character ends. The space behind the column is too narrow to go through.</figcaption>
+</figure>
+
+<p>A push also takes the part of the speed that leads <b>into</b> the wall. A fox that runs against a wall for a second has no speed toward it. Else it would shoot off when the wall ends. But a push never <b>gives</b> speed: it corrects a place, and a correction of 20 cm in one step would be 12 m/s.</p>
+
+<h2 id="floor"><span class="n">3</span>Floor or wall?</h2>
+
+<p>A box is a wall for a character that stands beside it, and a floor for one that stands on it. One number decides: the <b>step height</b>, the highest edge that the character walks up without a jump.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="A character from the side with three boxes. The first is lower than the step height and is a floor. The second is higher and is a wall. The third hangs over its head and is neither.">
+    <line x1="10" y1="190" x2="750" y2="190" class="surface"/>
+    <path d="M10,158H750" class="arrow dashed"/><text x="744" y="152" class="end small">feet + step height</text>
+    <path d="M10,100H750" class="arrow dashed"/><text x="744" y="94" class="end small">head</text>
+    <rect x="70" y="100" width="76" height="90" rx="36" class="gpu"/><text x="108" y="150" class="mid small">fox</text>
+    <rect x="210" y="166" width="110" height="24" class="ok"/><text x="265" y="212" class="mid small t-ok">low: a floor</text>
+    <rect x="390" y="126" width="110" height="64" class="bad"/><text x="445" y="212" class="mid small t-bad">high: a wall</text>
+    <rect x="560" y="30" width="110" height="50" class="solid"/><text x="615" y="22" class="mid small">over the head: neither</text>
+  </svg>
+  <figcaption>The walls push. The highest floor under the circle carries the feet. A stair is a row of boxes, each a little higher than the last, and needs no rule of its own.</figcaption>
+</figure>
+
+<ol class="flow">
+  <li><b>Move</b> By the speed, in x and z only.</li>
+  <li><b>Push out</b> Of each box whose top is over the step height and whose bottom is under the head.</li>
+  <li><b>Find the floor</b> The highest top that is not over the step height, under the circle.</li>
+  <li><b>Stand, rise or fall</b> On the floor the feet take its height. Else gravity has them.</li>
+</ol>
+
+<p>Going <b>down</b> a stair needs one more thing. The floor is suddenly 30 cm lower, and a character with gravity alone would fly off each step. So a character that stood on the floor and did not jump is set down on the new floor, when it is at most one step height lower.</p>
+
+<h2 id="jump"><span class="n">4</span>The jump</h2>
+
+<p>A jump is one moment: the feet get a speed upward. From then on gravity takes a part of it in every step, until the character comes down.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="The curve of a jump. It starts with the speed v upward, is slowest at its top at the height h, and lands after the time 2 v over g.">
+    <line x1="20" y1="190" x2="740" y2="190" class="surface"/>
+    <path d="M120,186Q380,-98 640,186" class="arrow cpu thick"/>
+    <path d="M120,186L160,138" class="arrow hot thick" marker-end="url(#ah-hot)"/><text x="110" y="150" class="end small t-hot">speed up: v</text>
+    <path d="M380,186V50" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="390" y="124" class="small">h = v² / 2g</text>
+    <path d="M124,208H636" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="380" y="226" class="mid small">time in the air = 2v / g, far = running speed · time</text>
+    <text x="380" y="30" class="mid small">at the top the speed up is 0</text>
+  </svg>
+  <figcaption>Two numbers make the whole jump. Choose the height you want and the time in the air, and compute the speed and the gravity from them.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">v ← v − g · step &nbsp; then &nbsp; y ← y + v · step</p>
+  <p class="eq">height = v² / (2g) &nbsp;&nbsp; time = 2v / g</p>
+  <dl>
+    <dt>v</dt><dd>the speed upward at the start, in m/s</dd>
+    <dt>g</dt><dd>gravity. The Earth has 9.8 m/s², and nearly every game takes more: real jumps feel slow on a screen</dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="jump" data-title="Over the gap">
+  <figcaption>At the start the jump is a little too short. There are three ways to change it. Each dot is one step of the game.</figcaption>
+</figure>
+
+<h3>Be on the player's side</h3>
+
+<p>Players press the key a few frames late or early, and are sure that they did not. Two small times make the game believe them:</p>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A character runs off an edge. Within a tenth of a second after the edge, a jump still works.">
+      <path d="M10,80H150V130" class="surface"/>
+      <rect x="150" y="30" width="60" height="50" class="ok o-25"/><text x="180" y="24" class="mid small t-ok">0.1 s</text>
+      <circle cx="120" cy="62" r="14" class="arrow dashed"/><circle cx="190" cy="66" r="14" class="gpu"/>
+      <path d="M196,52L232,18" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <text x="240" y="100" class="mid small">the key comes here</text>
+    </svg>
+    <h4>Late: after the edge</h4>
+    <p>For 0.1 seconds after the floor ended, a jump still works.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A character falls toward the floor. A jump key shortly before it lands is kept and used when it lands.">
+      <line x1="10" y1="110" x2="310" y2="110" class="surface"/>
+      <path d="M40,24Q110,40 150,90" class="arrow dashed"/>
+      <circle cx="122" cy="58" r="14" class="arrow dashed"/><circle cx="160" cy="95" r="14" class="gpu"/>
+      <path d="M170,82L214,36" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <text x="96" y="86" class="end small">the key</text><text x="222" y="76" class="small">the jump</text>
+      <text x="160" y="132" class="mid small t-ok">kept for 0.12 s</text>
+    </svg>
+    <h4>Early: before the landing</h4>
+    <p>The key is kept for a moment and used when the feet touch the floor.</p>
+  </div>
+</div>
+
+<h2 id="feet"><span class="n">5</span>Feet that do not slide</h2>
+
+<p>The animation does not move the character. The rules above do, and the clip must fit to them. In a run clip the feet go back under the body with some speed. When the body moves at another speed, the feet slide over the ground like on ice.</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Weights over the speed. Standing fades to walking, and walking to running.">
+      <path d="M24,20V104H226" class="arrow"/>
+      <path d="M24,30L70,100" class="arrow mem thick"/><path d="M24,100L70,30L110,30L160,100" class="arrow cpu thick"/><path d="M110,100L160,30H222" class="arrow hot thick"/>
+      <text x="34" y="26" class="small">stand</text><text x="90" y="22" class="mid small">walk</text><text x="192" y="22" class="mid small">run</text>
+      <text x="125" y="122" class="mid small">speed of the character</text>
+    </svg>
+    <h4>Which clip</h4>
+    <p>All three clips play all the time. The speed gives their weights, as in <a href="animation-blending.html">animation blending</a>.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The clip's own ground speed of 3.6 meters per second, and the character's of 5. The clip plays 1.39 times as fast.">
+      <text x="16" y="34" class="small">the clip's feet</text><rect x="16" y="40" width="130" height="16" class="hot"/><text x="152" y="53" class="small">3.6 m/s</text>
+      <text x="16" y="80" class="small">the character</text><rect x="16" y="86" width="180" height="16" class="gpu"/><text x="200" y="99" class="small">5</text>
+      <text x="120" y="124" class="mid small">play it 5 / 3.6 = 1.39 times as fast</text>
+    </svg>
+    <h4>How fast</h4>
+    <p>speed of the clip = speed of the character / ground speed of the clip's feet.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A stair. The character's height jumps at each step, and the drawn height follows in a smooth line.">
+      <path d="M16,108H60V86H104V64H148V42H224" class="surface"/>
+      <path d="M16,98H56C74,98 82,76 104,74C124,72 130,52 152,50C172,46 190,32 224,32" class="arrow gpu thick"/>
+      <text x="224" y="104" class="end small">the rules: steps</text><text x="120" y="20" class="mid small t-gpu">drawn: a smooth line</text>
+    </svg>
+    <h4>How high</h4>
+    <p>On stairs the height jumps. Draw a height that follows softly, and keep the exact one for the rules.</p>
+  </div>
+</div>
+
+<h2 id="camera"><span class="n">6</span>A camera on a line</h2>
+
+<p>The camera looks at a point a little over the character's back. From there, go backward along the direction of view. At the full distance stands the camera, if nothing is in between.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 240" role="img" aria-label="From the side. A line leads from a point over the fox backward to the camera's wanted place, which is behind a wall. The line meets the wall, which is drawn with a margin around it. The camera stands at that point, in front of the wall.">
+    <line x1="10" y1="200" x2="750" y2="200" class="surface"/>
+    <rect x="556" y="158" width="76" height="42" rx="20" class="gpu"/><text x="594" y="184" class="mid small">fox</text>
+    <circle cx="594" cy="120" r="5" class="accent"/><text x="606" y="116" class="small">what it looks at</text>
+    <rect x="254" y="30" width="78" height="170" class="hot o-25"/><text x="293" y="22" class="mid small">a wall and its margin</text>
+    <rect x="270" y="46" width="46" height="154" class="solid"/>
+    <path d="M594,120L140,58" class="arrow dashed"/>
+    <path d="M594,120L336,85" class="arrow ok thick"/>
+    <rect x="120" y="44" width="34" height="24" rx="4" class="arrow dashed"/><text x="137" y="86" class="mid small">where it wants to be</text>
+    <rect x="334" y="72" width="34" height="24" rx="4" class="cpu"/><text x="354" y="64" class="mid small">camera</text>
+    <text x="380" y="226" class="mid small">distance = the free part of the line</text>
+  </svg>
+  <figcaption>The margin is there because a camera is not a point. Its near plane is a small rectangle in front of it, and a wall must not cut through that.</figcaption>
+</figure>
+
+<p>To find the first wall, ask each box where the line goes in and where it comes out. On one axis a box is the space between two planes. The line is inside the box where it is between <b>all</b> pairs at once:</p>
+
+<div class="formula">
+  <p class="eq">enter = max( min(a, b) of each axis )</p>
+  <p class="eq">leave = min( max(a, b) of each axis )</p>
+  <p class="eq">hit, if enter &lt; leave</p>
+  <dl>
+    <dt>a, b</dt><dd>(plane − start) / way: where on the line, from 0 to 1, it crosses the two planes of this axis</dd>
+    <dt>enter</dt><dd>start with 0. The smallest enter of all boxes is the free part of the line.</dd>
+    <dt>margin</dt><dd>added to every side of every box first</dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="camera-ray" data-title="A camera that stays in the room">
+  <figcaption>Drag the fox and turn the camera. The light part is what the camera sees first.</figcaption>
+</figure>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 130" role="img" aria-label="The distance over time. It falls at once when a wall comes, and rises slowly when the wall is gone.">
+      <path d="M24,14V104H306" class="arrow"/>
+      <path d="M24,30H90V86H170C200,46 240,32 300,30" class="arrow cpu thick"/>
+      <text x="96" y="26" class="small">in: at once</text><text x="216" y="74" class="small">out: slowly</text>
+      <text x="165" y="124" class="mid small">time</text>
+    </svg>
+    <h4>In fast, out slowly</h4>
+    <p>A wall must never hide the character, so the camera jumps in. Going back out is not urgent, and a slow move does not disturb.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 130" role="img" aria-label="From above. When the fox runs to the side, the camera turns behind it. When the fox runs toward the camera, the camera stays.">
+      <circle cx="90" cy="50" r="12" class="gpu"/><path d="M104,50H146" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <rect x="78" y="98" width="24" height="16" rx="3" class="arrow dashed"/><rect x="22" y="58" width="24" height="16" rx="3" class="cpu"/>
+      <path d="M76,104C54,102 40,92 36,78" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <circle cx="238" cy="40" r="12" class="gpu"/><path d="M238,54V80" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <rect x="226" y="98" width="24" height="16" rx="3" class="cpu"/>
+      <text x="84" y="26" class="mid small">it comes around</text><text x="238" y="20" class="mid small">it stays</text>
+    </svg>
+    <h4>Behind the character, with good sense</h4>
+    <p>Without the mouse it turns behind the character by itself. Not when the character runs toward it: then every step back would turn the whole world.</p>
+  </div>
+</div>
+
+<h2 id="same"><span class="n">7</span>The same on every computer</h2>
+
+<p>Everything soft on this page (the speed, the turn, the camera, the drawn height) goes a part of the way to its goal in each step. A fixed part, such as 10 % a frame, is wrong: a fast computer has more frames, and so a stiffer camera. The part must come from the time.</p>
+
+<div class="formula">
+  <p class="eq">part = 1 − e<sup>−k · time</sup></p>
+  <dl>
+    <dt>k</dt><dd>how stiff: after 1/k seconds 63 % of the way is done. Two frames of 8 ms do exactly as much as one of 16 ms.</dd>
+  </dl>
+</div>
+
+<p><a href="camera-controllers.html#easing">Camera controllers and easing</a> shows where this formula comes from, and has a lab for it.</p>
+
+<h2 id="example"><span class="n">8</span>Worked example: does the fox reach the next pillar?</h2>
+
+<p>These are the start values of the jump lab, and the ones of the game below. The fox runs at 5 m/s, its jump starts with 5.6 m/s upward, and gravity is 15 m/s². The next pillar is 0.7 m higher.</p>
+
+<div class="stats">
+  <div><b>1.05 m</b><span>highest point</span><small>5.6² / (2 · 15)</small></div>
+  <div><b>0.75 s</b><span>in the air, on flat ground</span><small>2 · 5.6 / 15</small></div>
+  <div><b>0.59 s</b><span>until it is 0.7 m high again</span><small>(5.6 + √(5.6² − 2 · 15 · 0.7)) / 15</small></div>
+  <div><b>2.9 m</b><span>far in that time</span><small>5 · 0.59</small></div>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Gap</th><th>Needs</th><th>Has</th><th>Result</th></tr>
+  <tr><td>1.4 m, as in the game</td><td>0.28 s</td><td>0.59 s</td><td>lands, with time for a late key</td></tr>
+  <tr><td>2.5 m</td><td>0.50 s</td><td>0.59 s</td><td>lands, if the key comes in the last 40 cm</td></tr>
+  <tr><td>3.2 m, as in the lab</td><td>0.64 s</td><td>0.59 s</td><td>falls</td></tr>
+</table>
+</div>
+
+<p>A game that steps 60 times a second jumps a little lower than the formula: 1.00 m and not 1.05 m. Gravity takes its part before the first move, and this is half a step of speed, 5.6 / 120 = 0.05 m. Build levels for the smaller number.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A character whose middle is inside a wall. The nearest point is the middle itself, so there is no direction to push.">
+      <rect x="70" y="26" width="100" height="74" class="solid"/>
+      <circle cx="120" cy="62" r="24" class="bad"/><circle cx="120" cy="62" r="4" class="hot"/>
+      <text x="120" y="122" class="mid small t-bad">which way is out?</text>
+    </svg>
+    <h4>Stuck inside a wall</h4>
+    <p>The middle is in the box. The distance is 0, and the push has no direction.</p>
+    <p class="cost"><b>Fix:</b> shorter steps, so that this never happens. And start the level in a free place.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Going down a stair, the character flies off each step.">
+      <path d="M16,40H70V62H120V84H170V106H224" class="surface"/>
+      <path d="M40,30H76Q96,32 104,52M126,52Q146,54 154,74M176,74Q196,76 204,96" class="arrow bad"/>
+      <text x="120" y="126" class="mid small t-bad">hop, hop, hop</text>
+    </svg>
+    <h4>Hops down the stairs</h4>
+    <p>At each edge the floor is gone for a few frames. The fall animation starts again and again, and a jump key is lost.</p>
+    <p class="cost"><b>Fix:</b> who stood and did not jump is set down on a floor that is at most one step lower.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A jump that is high on a slow computer and low on a fast one.">
+      <line x1="16" y1="104" x2="224" y2="104" class="surface"/>
+      <path d="M24,100Q66,-10 108,100" class="arrow bad thick"/><path d="M136,100Q176,40 216,100" class="arrow cpu thick"/>
+      <text x="66" y="124" class="mid small">30 fps</text><text x="176" y="124" class="mid small">144 fps</text>
+    </svg>
+    <h4>The jump depends on the frame rate</h4>
+    <p>Somebody takes a fixed amount from the speed in each frame, and not for each second.</p>
+    <p class="cost"><b>Fix:</b> every change is multiplied by the step's time.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Diagonal keys give a longer arrow than one key alone.">
+      <path d="M60,90H130" class="arrow cpu thick" marker-end="url(#ah-cpu)"/><path d="M60,90V26" class="arrow cpu thick" marker-end="url(#ah-cpu)"/>
+      <path d="M60,90L126,30" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <text x="96" y="108" class="mid small">1</text><text x="46" y="60" class="mid small">1</text><text x="140" y="40" class="small t-bad">1.41</text>
+      <text x="120" y="126" class="mid small t-bad">faster at an angle</text>
+    </svg>
+    <h4>Two keys are faster than one</h4>
+    <p>Forward and right add up to an arrow of length 1.41.</p>
+    <p class="cost"><b>Fix:</b> make the sum 1 long before it is multiplied by the speed.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The ray starts inside a wall behind the character, so the camera sits in its head.">
+      <rect x="20" y="14" width="44" height="90" class="solid"/>
+      <circle cx="92" cy="70" r="24" class="gpu"/><circle cx="58" cy="60" r="5" class="hot"/>
+      <rect x="44" y="50" width="26" height="18" rx="3" class="bad"/>
+      <text x="140" y="60" class="small">the line starts</text><text x="140" y="76" class="small">in the wall</text>
+      <text x="120" y="124" class="mid small t-bad">only fur on the screen</text>
+    </svg>
+    <h4>The line starts in a wall</h4>
+    <p>The point the camera looks at lies outside of the circle, so it can be inside a wall. Then the free part is 0.</p>
+    <p class="cost"><b>Fix:</b> put the point over the middle, where the circle keeps walls away.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A designer wants the same height of a jump, but it should take half the time. What happens to gravity and to the start speed?</summary>
+  <p>The time is 2v / g and the height v² / 2g, which is the same as v · time / 4. With the same height and half the time, v must be <b>twice</b> as large. Then g = 2v / time is <b>four</b> times as large. And the fox gets only half as far over a gap.</p>
+</details>
+
+<details class="quiz">
+  <summary>A fox runs at an angle of 45° against a long wall. How fast does it move along the wall, and what does a player feel?</summary>
+  <p>The push takes only the part of the step into the wall. The part along it is left: 5 · cos 45° = 3.5 m/s. The player feels a wall that leads the fox on, and not one that holds it.</p>
+</details>
+
+<details class="quiz">
+  <summary>Why is a pillar with a round floor plan no harder for these rules than a box? And why is a house with a slanted roof?</summary>
+  <p>For a round pillar the nearest point is on the line to its middle, at the pillar's radius. All the rest stays as it is. But a slanted roof has no single height, and "top" has no meaning for it: the floor's height depends on where the character stands. This is where games begin to use real triangles and a physics library.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>RASM draws. It has no rules for characters, and it does not want to own your game's. The example <samp>examples/42_fox_game</samp> shows both sides: a small game whose rules know nothing of the engine, and one file that brings the two together.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="Input events go into the rules. The rules hold the level's boxes, the fox, the lanterns and the camera. From them, one file moves entities, sets animation weights, lights and the sky, and renders. The unit test plays the same rules without an engine.">
+    <rect x="10" y="40" width="150" height="56" rx="6" class="box"/><text x="85" y="64" class="mid mono">getInputEvents</text><text x="85" y="82" class="mid small">keys and mouse</text>
+    <rect x="220" y="14" width="250" height="190" rx="8" class="cpu o-25"/><text x="345" y="34" class="mid title">the rules: no engine</text>
+    <rect x="236" y="48" width="218" height="40" rx="6" class="cpu"/><text x="345" y="66" class="mid mono">game.cpp</text><text x="345" y="81" class="mid small">fox, lanterns, gate</text>
+    <rect x="236" y="98" width="218" height="40" rx="6" class="cpu"/><text x="345" y="116" class="mid mono">level.cpp</text><text x="345" y="131" class="mid small">boxes, and a ray through them</text>
+    <rect x="236" y="148" width="218" height="40" rx="6" class="cpu"/><text x="345" y="166" class="mid mono">followCamera.cpp</text><text x="345" y="181" class="mid small">the camera on its line</text>
+    <rect x="530" y="14" width="220" height="190" rx="8" class="gpu o-25"/><text x="640" y="34" class="mid title">main.cpp, every frame</text>
+    <text x="546" y="60" class="mono small">updateTransform</text><text x="546" y="82" class="mono small">setAnimationWeight</text><text x="546" y="104" class="mono small">setAnimationSpeed</text><text x="546" y="126" class="mono small">updateLight, updateSky</text><text x="546" y="148" class="mono small">setCameraTransform</text><text x="546" y="170" class="mono small">render</text>
+    <path d="M160,68H218" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <path d="M470,110H528" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="220" y="226" width="250" height="34" rx="6" class="box"/><text x="345" y="248" class="mid small">tests/foxGameTests.cpp plays it all</text>
+    <path d="M345,226V208" class="arrow" marker-end="url(#ah)"/>
+  </svg>
+  <figcaption>The demo's player is a list of points. The unit test lets it run the whole game on the CPU, and checks that it wins and was never inside a wall. So was the camera.</figcaption>
+</figure>
+
+<h3>What the game chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>The fox</th></tr>
+  <tr><td>Step</td><td>at most 1/60 s (<code>updateGame</code>)</td></tr>
+  <tr><td>Circle</td><td><code>FOX_RADIUS</code> 0.55 m, <code>FOX_HEIGHT</code> 0.9 m. It goes through the boxes twice.</td></tr>
+  <tr><td>The end of the world</td><td>the middle of the outer walls (<code>COURT_HALF</code>). The fox can climb them and look over, and no more. Only the open gate leads on.</td></tr>
+  <tr><td>Step height</td><td>0.35 m. The stairs of the tower have steps of 0.3 m.</td></tr>
+  <tr><td>Jump</td><td>5.6 m/s up, gravity 15 m/s²; 0.1 s late and 0.12 s early</td></tr>
+  <tr><td>Clips</td><td><samp>Survey</samp> on layer 0; <samp>Walk</samp> and <samp>Run</samp> on layer 1, whose weight is the share of moving (<code>setAnimationLayer</code>)</td></tr>
+  <tr><td>Camera</td><td>5.2 m behind, 0.25 m from walls; <code>castRay</code> goes through all boxes, about 220</td></tr>
+  <tr><td>The mouse</td><td><code>Renderer::setMouseGrab</code> hides the pointer and sends motion only (<code>InputEvent::dx</code>, <code>dy</code>)</td></tr>
+</table>
+</div>
+
+<p>The light does the rest: a <a href="sky-atmosphere.html">sky</a> whose sun rises with each lantern, <a href="fog.html">fog</a>, <a href="soft-shadows.html">soft shadows</a>, <a href="environment-shadows.html">environment shadows</a> in the hall, and <a href="auto-exposure.html">auto exposure</a> between night and morning. <samp>--plain</samp> keeps the sky and the exposure and turns the rest off, with bloom, ambient occlusion and TAA.</p>
+
+<h3>What it costs</h3>
+
+<p>GPU time of a frame at 1920 × 1080 on an Apple M4 Pro (Metal, Release), over the whole demo:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Frames</th><th>all effects</th><th><samp>--plain</samp></th></tr>
+  <tr><td>the middle one</td><td>6.2 ms</td><td>2.3 ms</td></tr>
+  <tr><td>95 of 100 are faster than</td><td>9.0 ms</td><td>3.2 ms</td></tr>
+  <tr><td>5 of 100 are faster than</td><td>3.7 ms</td><td>1.7 ms</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The fox's rules</td><td><code>updateGame</code>, <code>pushOutOfWalls</code>, <code>getFloor</code> in <code>examples/42_fox_game/game.cpp</code></td></tr>
+  <tr><td>The level</td><td><code>makeLevel</code> and <code>castRay</code> in <code>examples/42_fox_game/level.cpp</code></td></tr>
+  <tr><td>The camera</td><td><code>updateFollowCamera</code> in <code>examples/42_fox_game/followCamera.cpp</code></td></tr>
+  <tr><td>Its look</td><td><code>createScenery</code> in <code>examples/42_fox_game/scenery.cpp</code>: stone, grass and hills made in code</td></tr>
+  <tr><td>Both together</td><td><code>animateFox</code> and <code>main</code> in <code>examples/42_fox_game/main.cpp</code></td></tr>
+  <tr><td>The tests</td><td><code>tests/foxGameTests.cpp</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>The rules include no header of the engine. This is what makes them testable without a GPU.</li>
+    <li>The level's boxes are the only truth. What is drawn is made from them, so the fox never stops at something that is not there.</li>
+    <li>For slopes, moving crates or ragdolls, bring a physics library, and give its results to <code>updateTransform</code> as this game does with its own.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li><a href="https://gafferongames.com/post/fix_your_timestep/">Glenn Fiedler, "Fix Your Timestep!"</a>: why a long frame is cut, and how to draw between two steps.</li>
+  <li><a href="https://www.gdcvault.com/play/1023559/Math-for-Game-Programmers-Building">Kyle Pittman, "Math for Game Programmers: Building a Better Jump"</a> (GDC 2016): gravity and speed from the height and the distance you want.</li>
+  <li><a href="https://tavianator.com/2011/ray_box.html">Tavian Barnes, "Fast, Branchless Ray/Bounding Box Intersections"</a>: the test of the camera's line, and how to make it fast.</li>
+  <li><a href="https://github.com/jrouwe/JoltPhysics">Jolt Physics</a>: an open physics library for games, with a character controller that follows the same ideas on real triangles.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>
