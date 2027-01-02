@@ -650,11 +650,11 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
 </div>
 <h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
-<p>RASM uses vertex pulling for every graphics pipeline: no pipeline has a vertex input layout. All meshes live in one <b>geometry pool</b>: one vertex buffer, one buffer with a copy of the positions alone, one index buffer, one color buffer for the meshes with vertex colors, one skin buffer for the skinned meshes' joints and weights, one morph buffer for the morph targets' deltas, and one table of sub-mesh rows, sized by <code>EngineConfig</code>. They are created at startup, but for the color, skin and morph buffers, which are made with the first mesh that needs them.</p>
+<p>RASM uses vertex pulling for every graphics pipeline: no pipeline has a vertex input layout. All meshes live in one <b>geometry pool</b>: one vertex buffer, one buffer with a copy of the positions alone, one index buffer, one color buffer for the meshes with vertex colors, one skin buffer for the skinned meshes' joints and weights, one morph buffer for the morph targets' deltas, and one table of sub-mesh rows, sized by <code>EngineConfig</code>. They are created at startup, but for the color, skin and morph buffers, which are made with the first mesh that needs them. Each buffer starts small and grows with the meshes, up to its size in <code>EngineConfig</code>; only the table has its full size from the start.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 604" role="img" aria-label="GeometryPool holds five buffers and a table. The vertex pool holds Vertex records of 64 bytes, read by vertMain through SceneData's vertsPtr. The index pool holds 32-bit indices: each sub-mesh's LOD 0 indices, then its coarser LODs. It is bound once with bindIndexBuffer. The color pool holds packed vertex colors of the sub-meshes that have them. The skin pool holds a skinned vertex's 4 joints and 4 weights, 16 bytes, which the Skin pass reads. The morph pool holds a 24-byte MorphDelta per vertex and morph target, target by target, which the Skin pass reads too. The geometry table holds one GeometryData row of 200 bytes per sub-mesh: vertexOffset, bounding sphere, lodCount, 8 LOD ranges with their meshlet ranges, colorOffset, skinOffset, morphOffset and morphTargetCount. vertMain reads vertsPtr at SV_VertexID plus the draw's vertexOffset, or a skinned or morphed sub-mesh's posed vertex.">
-    <text x="20" y="22" class="title">GeometryPool, created once</text>
+    <text x="20" y="22" class="title">GeometryPool, one per renderer</text>
 
     <rect x="20" y="34" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="54" class="title">Geometry Vertex Pool</text>
@@ -684,7 +684,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
     <rect x="20" y="414" width="360" height="64" rx="6" class="mem"/>
     <text x="34" y="434" class="title">Geometry Table</text>
     <text x="34" y="452" class="small">GeometryData, 200 B per sub-mesh · read by pointer</text>
-    <text x="34" y="468" class="small">geometryPoolSubMeshes = 2¹⁴ rows · meshlets: a pool of their own</text>
+    <text x="34" y="468" class="small">geometryPoolSubMeshes = 2¹⁴ rows · meshlets: own pool</text>
 
     <text x="420" y="22" class="title">One sub-mesh in the pool</text>
     <rect x="420" y="34"  width="320" height="30" rx="3" class="mem"/>
@@ -721,7 +721,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
     <text x="380" y="573" class="mid mono small">color: colorsPtr[colorOffset + input.vertexID], or white for -1</text>
     <text x="380" y="588" class="mid small">SV_VertexID is the raw index value here, so the shader adds the draw's offsets back</text>
   </svg>
-  <figcaption>Sizes are the <code>EngineConfig</code> defaults. A destroyed mesh gives its ranges back, and the next mesh that fits takes them.</figcaption>
+  <figcaption>Sizes are the limits that <code>EngineConfig</code> sets by default. A destroyed mesh gives its ranges back, and the next mesh that fits takes them.</figcaption>
 </figure>
 
 <h3 id="optional-streams">One cache line per vertex, and optional streams</h3>
@@ -780,7 +780,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The pool and its buffers</td><td><code>GeometryPool::create</code>, <code>GeometryPool::check</code>, <code>GeometryPool::allocate</code>, <code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
+  <tr><td>The pool and its buffers</td><td><code>GeometryPool::create</code>, <code>GeometryPool::check</code>, <code>GeometryPool::allocate</code>, <code>GeometryPool::write</code>, and <code>fitStream</code>, which grows a buffer, in <code>src/renderer/geometryPool.cpp</code></td></tr>
   <tr><td>Pool sizes</td><td><code>geometryPoolVertices</code>, <code>geometryPoolIndices</code>, <code>geometryPoolColors</code>, <code>geometryPoolSkins</code>, <code>geometryPoolMorphs</code>, <code>geometryPoolSubMeshes</code> in <code>EngineConfig</code>, <code>include/rasm/types.h</code></td></tr>
   <tr><td>Skin joints and weights</td><td><code>SkinVertex</code> in <code>include/rasm/mesh.h</code>; <code>readSkinVertices</code> in <code>src/assets/skinImport.cpp</code>; read by <code>skinMain</code> in <code>shaders/passes/skin.slang</code></td></tr>
   <tr><td>Morph target deltas</td><td><code>MorphDelta</code> in <code>include/rasm/mesh.h</code>; <code>readMorphTargets</code>, <code>packMorphDelta</code> in <code>src/assets/morphImport.cpp</code>; read by <code>skinMain</code></td></tr>

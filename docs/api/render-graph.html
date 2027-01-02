@@ -277,7 +277,7 @@ void read(RenderTargetHandle handle);</pre>
   <div class="body">
     <p>This pass samples the depth of <code>handle</code>. The swapchain has no depth to read. Fetch the texture with <a href="#getRenderTargetDepthTexture">getRenderTargetDepthTexture</a> and its index with <a href="low-level.html#getBindlessTextureIndex">getBindlessTextureIndex</a>. It orders like <code>read(handle)</code>: after the last pass added before it that draws the target.</p>
     <ul>
-      <li>The last pass before it that drew the target stores its depth.</li>
+      <li>The last pass before it that drew the target stores its depth, in the frames where this pass runs.</li>
       <li>The graph moves the depth to <code>SAMPLED</code> before this pass.</li>
       <li>The next pass that draws the target moves the depth back to an attachment and loads it.</li>
     </ul>
@@ -529,7 +529,7 @@ Lifetimes (W write, R read, P read of the frame before, - alive between uses, . 
   <tr><td><code>read(texture)</code></td><td><code>transitionTexture(texture, SAMPLED)</code></td><td>unless it is <code>SAMPLED</code> already</td></tr>
   <tr><td><code>read(renderTarget)</code></td><td><code>transitionTexture(color, SAMPLED)</code> for each color of this slot</td><td>after a compute write; after a draw <code>endPass</code> left it sampled, and it records nothing</td></tr>
   <tr><td><code>readPrevious(renderTarget)</code></td><td><code>transitionTexture(previous copy, SAMPLED)</code> for each color, after a clear if no frame drew it yet</td><td>the clear only once per copy, and never for a storage target (its writer starts over, as <code>TAA</code> does)</td></tr>
-  <tr><td><code>readDepth(renderTarget)</code></td><td><code>transitionTexture(depth, SAMPLED)</code></td><td>the pass before that drew the target stores its depth; for an async pass, the graphics queue that drew it records this</td></tr>
+  <tr><td><code>readDepth(renderTarget)</code></td><td><code>transitionTexture(depth, SAMPLED)</code></td><td>the pass before that drew the target stores its depth, in the frames where the reader runs; for an async pass, the graphics queue that drew it records this</td></tr>
   <tr><td><code>write(renderTarget)</code> or <code>writeSwapchain()</code></td><td><code>beginPass</code> moves color and depth (the swapchain has only color) to attachments, dropping their contents</td><td>the first pass on the target, which clears it</td></tr>
   <tr><td>the same, after an earlier pass on the target</td><td><code>beginPass</code> moves them to attachments and keeps the contents</td><td>later passes, which load, also after a depth read</td></tr>
   <tr><td><code>read(buffer)</code></td><td><code>memoryBarrier</code>: last write's stage → this pass's stage</td><td>once per stage after each write</td></tr>
@@ -602,7 +602,7 @@ Lifetimes (W write, R read, P read of the frame before, - alive between uses, . 
     <text x="630" y="93" class="mid small">first clears, later ones load color</text>
     <text x="20" y="132" class="small">The graph sets each pass's AttachmentOps in compile. A pass that loads waits for the one before; nothing is cleared twice.</text>
   </svg>
-  <figcaption>Each graphics pass gets <a href="engine.html#AttachmentOps">AttachmentOps</a> from <code>compile</code>: the first pass on a target clears it, each later one loads color and depth (only color on the swapchain, which has no depth), and the pass before a loading one, or before a depth read, stores its depth. Color is always stored. Read the result in <code>Pass::attachmentOps</code>.</figcaption>
+  <figcaption>Each graphics pass gets <a href="engine.html#AttachmentOps">AttachmentOps</a> from <code>compile</code>: the first pass on a target clears it, each later one loads color and depth (only color on the swapchain, which has no depth), and the pass before a loading one, or before a depth read, stores its depth. Color is always stored. Read the result in <code>Pass::attachmentOps</code>. When the pass's turn comes, <code>execute</code> drops a stored depth that no pass of this frame uses, as the passes that want it can be left out (<code>Pass::isNeeded</code>): a tiled GPU then does not write it to memory. The depth of a <code>readable</code> target is always stored.</figcaption>
 </figure>
 
 <h3>What one frame records: <code>examples/04_compute</code></h3>
@@ -651,7 +651,7 @@ Lifetimes (W write, R read, P read of the frame before, - alive between uses, . 
 <table>
   <tr><th>What <code>createRenderTarget</code> makes</th><th>How many</th><th>Notes</th></tr>
   <tr><td>Color textures</td><td>1 per color format, or that many per frame slot (2) with <code>history</code>; usage <code>SAMPLED_COLOR_ATTACHMENT</code></td><td>Added to the bindless set with <code>LINEAR_CLAMP</code>. <code>endPass</code> leaves it in the sampled layout, so later passes can read it.</td></tr>
-  <tr><td>Depth texture</td><td>One per color set; usage <code>SAMPLED_DEPTH_ATTACHMENT</code> for <code>D32_SFLOAT</code> with <code>EngineConfig::occlusionCulling</code>, on a depth-only target or a target with a <code>MOTION_FORMAT</code> color, else <code>DEPTH_STENCIL_ATTACHMENT</code></td><td>Cleared to 0 by the first pass that draws the target, and stored only when a later pass loads it or reads it. A sampleable one is added to the bindless set (<code>NEAREST_CLAMP</code>) when it is created; a pass reads it with <a href="#readDepth">readDepth</a>, as the scene's <code>Hi-Z</code> pass and a shadowed scene view do.</td></tr>
+  <tr><td>Depth texture</td><td>One per color set; usage <code>SAMPLED_DEPTH_ATTACHMENT</code> for <code>D32_SFLOAT</code> with <code>EngineConfig::occlusionCulling</code>, on a depth-only target or a target with a <code>MOTION_FORMAT</code> color, else <code>DEPTH_STENCIL_ATTACHMENT</code></td><td>Cleared to 0 by the first pass that draws the target, and stored only in a frame where a later pass loads it or reads it, or where the target is <code>readable</code>. A sampleable one is added to the bindless set (<code>NEAREST_CLAMP</code>) when it is created; a pass reads it with <a href="#readDepth">readDepth</a>, as the scene's <code>Hi-Z</code> pass and a shadowed scene view do.</td></tr>
   <tr><td>Bindless slots used</td><td colspan="2">1 per color texture, of the <code>EngineConfig::maxBindlessTextures</code> (16384 by default), and 1 per sampleable depth texture. A resize keeps the slots and the texture handles (<a href="engine.html#resizeRenderTarget"><code>resizeRenderTarget</code></a>, a window resize), not the contents.</td></tr>
   <tr><td>First contents</td><td colspan="2">A target that is not transient starts with its colors cleared to <code>clearColor</code> and <code>SAMPLED</code> (except a storage target), so a pass may sample it before any pass draws it: a view texture, a history copy.</td></tr>
   <tr><td>Memory</td><td colspan="2">Its own allocation, or, for a <a href="#transient">transient</a> target, a place in a heap that other transient targets share</td></tr>

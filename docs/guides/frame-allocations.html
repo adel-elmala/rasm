@@ -575,7 +575,7 @@ moved.clear();</code></pre>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Lists</td><td>Swap, then clear: <code>syncGpuScene</code> trades <code>settlingEntities</code> (moved in the last frame) and <code>movedEntities</code>.</td></tr>
   <tr><td>Text</td><td><code>drawCullingSection</code> writes its longest line into a buffer on the stack. <code>prepareSceneView</code> builds a debug view's defines only while a pipeline is missing.</td></tr>
-  <tr><td>Copies</td><td><code>RenderContext::getTextureDesc</code> returns a reference. It is good until the texture is destroyed, its render target is resized or the swapchain is made again.</td></tr>
+  <tr><td>Copies</td><td><code>RenderContext::getTextureDesc</code> returns a reference. It is good until the texture is destroyed or replaced (<code>replaceTexture</code>), its render target is resized or the swapchain is made again.</td></tr>
   <tr><td>Arena</td><td>None. A steady frame has no small temporary objects to put in one.</td></tr>
   <tr><td>Big frees</td><td>On a worker, and the bytes go back after the free. One exception: when several textures share a glTF image, the first one gives the bytes back.</td></tr>
   <tr><td>Allowed</td><td>Dear ImGui allocates when it draws a glyph for the first time or needs a bigger vertex buffer. To create or destroy an object may allocate too.</td></tr>
@@ -599,7 +599,7 @@ moved.clear();</code></pre>
   <strong>Keep these true</strong>
   <ul>
     <li>A steady frame makes no heap allocation on the main thread. A new per-frame list is a member that keeps its capacity, never a local or a moved-away one.</li>
-    <li>Do not keep a <code>getTextureDesc</code> reference across a destroy, a resize or a new swapchain.</li>
+    <li>Do not keep a <code>getTextureDesc</code> reference across a destroy, a <code>replaceTexture</code>, a resize or a new swapchain.</li>
     <li>A finished load's data is freed through <code>freeOnWorker</code>, and its budget bytes go back after the free.</li>
     <li>Build an arena or a pool only when a measurement shows the need.</li>
   </ul>

@@ -141,6 +141,7 @@
     std::vector&lt;CameraHandle&gt; cameras;
     std::vector&lt;LightHandle&gt;  lights;
     SceneEnvironment          environment;
+    SceneFog                  fog;
 };</pre>
   <div class="body">
     <p>The record the engine keeps for each scene. There is no getter for it; it is in the public header because <code>Engine</code> stores it.</p>

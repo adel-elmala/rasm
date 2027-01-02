@@ -600,7 +600,7 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
 
 <h2 id="gltf"><span class="n">6</span>What glTF import creates</h2>
 
-<p><a href="scene.html#loadGLTF"><code>loadGLTF</code></a> turns each glTF material into a <code>Material</code> and each image into a texture. The worker that reads the file also makes each image's mip levels (once per kind of slot: color, data, or a normal map, whose levels are renormalized). The materials and textures are created on the main thread when the file's upload starts, in <code>beginFrame</code>, and the textures are filled a few per frame after that.</p>
+<p><a href="scene.html#loadGLTF"><code>loadGLTF</code></a> turns each glTF material into a <code>Material</code> and each image into a texture. The worker that reads the file also makes each image's mip levels (once per kind of slot: color, data, or a normal map, whose levels are renormalized). The levels of a <code>MASK</code> material's base color keep the share of texels that pass its cutoff (<a href="../guides/cutout-mips.html">Cut-out mips</a>). The materials and textures are created on the main thread when the file's upload starts, in <code>beginFrame</code>, and the textures are filled a few per frame after that. Until its fill starts, a texture is a 4 × 4 placeholder; it then takes its full size and memory, and keeps its handle.</p>
 
 <div class="table-wrap">
 <table>

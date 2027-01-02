@@ -1355,7 +1355,7 @@ namespace rasm
 
     // The scene in passes of the graph: culling, the draws, and with occlusion culling the Hi-Z build, the late culling
     // and the late draws. They draw into renderTarget, so later passes on that target load what they drew. A
-    // depth-only target gets only depth (passes named "Shadow ...", or "Cascade i ...", "Spot ..." and "Face i ..." for
+    // depth-only target gets only depth (passes named "Shadow ...", or "Cascades", "Spot i" and "Cube i Face j" for
     // a shadow's maps). Each view (scene, camera, target, face, shadows) culls into buffers of its own, kept from frame
     // to frame while a graph holds the view, which its passes declare: per-slot buffers by both slots, so their handles
     // hold for every frame. The cull stats are not declared: the views only add to them atomically, and only the CPU

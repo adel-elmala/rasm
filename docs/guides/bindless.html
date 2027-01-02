@@ -909,7 +909,7 @@ slots needed = textures alive + textures freed in the last F frames
   <tr><td>Allocation and freeing</td><td>As in sections 5 and 6: <code>freeBindlessSlots</code>, then <code>nextBindlessTextureIndex</code>. The release queue is the retire list (<a href="resource-lifetime.html">deferred destruction</a>).</td></tr>
   <tr><td>No texture</td><td>The number <code>INVALID_TEXTURE_INDEX</code> (0xFFFFFFFF) and a branch, <code>hasTexture</code>. There are no default textures.</td></tr>
   <tr><td>Samplers</td><td>18 shared ones, one for each <code>SamplerType</code>. A texture has one slot, so one sampler. An image that a glTF file uses with two samplers is uploaded twice.</td></tr>
-  <tr><td>Texture still loading</td><td>No placeholder. It may have a slot already, but RASM does not draw an entity until all of its textures are loaded (<a href="asset-streaming.html">streaming assets</a>).</td></tr>
+  <tr><td>Texture still loading</td><td>No placeholder is shown. A glTF texture has its slot at once, but is one block of 4 × 4 texels until its upload starts (<code>RenderContext::replaceTexture</code> then puts the full one in the same slot). RASM does not draw an entity until all of its textures are loaded (<a href="asset-streaming.html">streaming assets</a>).</td></tr>
 </table>
 </div>
 

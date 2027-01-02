@@ -491,7 +491,7 @@
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>A new pipeline gets its shaders in <code>listWarmupShaders</code>, <code>listSceneShaders</code> or <code>listDebugShaders</code>, with the name, entry points and <code class="lang-text">#define</code> lines its pass uses. One the lists miss is compiled in a frame and is missing from the shader pack (<a href="asset-cooking.html#shader-pack">Asset cooking</a>), so a RASM built without Slang cannot draw it.</li>
+    <li>A new pipeline gets its shaders in <code>listWarmupShaders</code>, <code>listSceneShaders</code>, <code>listDebugShaders</code> or the list of its effect (<code>listFogShaders</code>, ...), with the name, entry points and <code class="lang-text">#define</code> lines its pass uses. One the lists miss is compiled in a frame and is missing from the shader pack (<a href="asset-cooking.html#shader-pack">Asset cooking</a>), so a RASM built without Slang cannot draw it.</li>
     <li>A device feature or option that changes a shader's source gets its case in <code>listPackShaders</code>.</li>
     <li>A variant's <code class="lang-text">#define</code> lines go before the file (<code>getShaderVariant</code>). A renderer with only a pack reads no file and finds a shader by those lines.</li>
     <li>A draw that is optional may pass <code>pending</code> and draw without its pipeline. A scene draw waits.</li>

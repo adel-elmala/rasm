@@ -690,7 +690,7 @@
 
 <h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
 
-<p>RASM frustum-culls every draw (one sub-mesh of one entity) on the GPU, every frame, in the <code>Cull</code> pass that <code>Renderer::addScenePasses</code> adds for each scene view (a scene, a camera and a target); with occlusion culling it is <code>Cull 1</code> and <code>Cull 2</code>, and the maps of one shadow share one culling pass. It uses the plain sphere test from <a href="#sphere-test">section 5</a>, with planes taken from the matrix as in <a href="#planes">section 6</a>.</p>
+<p>RASM frustum-culls every draw (one sub-mesh of one entity) on the GPU, every frame, in the <code>Cull</code> pass that <code>Renderer::addScenePasses</code> adds for each scene view (a scene, a camera and a target); with occlusion culling it is <code>Cull 1</code> and <code>Cull 2</code>, and the maps of one shadow share one culling pass. The map of the <a href="environment-shadows.html#in-rasm">environment's shadows</a> is culled in the first culling pass of the view that reads it. It uses the plain sphere test from <a href="#sphere-test">section 5</a>, with planes taken from the matrix as in <a href="#planes">section 6</a>.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="At load, computeBounds builds a sphere per sub-mesh into the geometry table. Each frame, for each scene view, the CPU builds 6 world-space planes from projection times view into SceneData. On the GPU, countMain runs one thread per draw: getWorldSphere moves the sphere with the instance's world matrix, and isInFrustum tests it against the planes.">

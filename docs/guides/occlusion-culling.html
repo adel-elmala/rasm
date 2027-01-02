@@ -1981,13 +1981,13 @@
   <tr><td>Level sizes and offsets (GPU)</td><td><code>getHizLevel</code> in <code>shaders/lib/occlusionCulling.slang</code></td></tr>
   <tr><td>Level sizes (CPU)</td><td><code>getHizLevelCount</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Hi-Z build</td><td><code>hizMain</code> in <code>shaders/passes/hiz.slang</code></td></tr>
-  <tr><td>Early and late phases</td><td><code>countMain</code> in <code>shaders/passes/cull.slang</code>; <code>CULL_EARLY</code>, <code>CULL_LATE</code> in <code>shaders/lib/meshletCulling.slang</code> and <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Early and late phases</td><td><code>countMain</code> in <code>shaders/passes/cull.slang</code>; <code>CULL_EARLY</code>, <code>CULL_LATE</code> in <code>shaders/lib/meshletCulling.slang</code> and <code>src/renderer/gpuScene.h</code></td></tr>
   <tr><td>The five passes</td><td><code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code>; <code>RenderGraph::addAsyncComputePass</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
   <tr><td>Per-view buffers</td><td><code>SceneView::visibility</code>, <code>SceneView::hiz</code> in <code>src/renderer/gpuScene.h</code>; made by <code>Renderer::createSceneView</code>, grown by <code>Renderer::prepareSceneView</code></td></tr>
   <tr><td>When to occlusion-cull this frame</td><td><code>Renderer::prepareSceneView</code> (sets <code>hizLevelCount</code>)</td></tr>
   <tr><td>Early and late dispatches</td><td><code>Renderer::recordSceneCulling</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Hi-Z dispatches</td><td><code>Renderer::recordHiz</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Depth stored, moved to <code>SAMPLED</code></td><td><code>RenderGraph::assignAttachmentOps</code>, <code>PassBuilder::readDepth</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
+  <tr><td>Depth stored, moved to <code>SAMPLED</code></td><td><code>RenderGraph::assignAttachmentOps</code>, <code>RenderGraph::isDepthUsed</code> (only when a later pass of this frame uses it), <code>PassBuilder::readDepth</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
   <tr><td>Depth sampleable</td><td><code>RenderContext::createAttachments</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Switch</td><td><code>EngineConfig::occlusionCulling</code> in <code>include/rasm/types.h</code></td></tr>
   <tr><td>Shader inputs</td><td><code>hizPtr</code>, <code>visibilityPtr</code>, <code>hizLevelCount</code>, <code>depthTexture</code>, <code>viewportWidth</code>, <code>viewportHeight</code> in <code>SceneData</code> (<code>shaders/lib/core.slang</code>)</td></tr>
@@ -1999,7 +1999,7 @@
   <ul>
     <li>The test must stay conservative. Compare the image with <code>EngineConfig::occlusionCulling</code> on and off: it must not change.</li>
     <li>Reversed-Z: the Hi-Z keeps the <b>min</b>, and a draw is occluded when its nearest depth is <b>smaller</b>.</li>
-    <li><code>getHizLevelCount</code> and <code>getHizLevel</code> must agree on the level sizes. <code>HIZ_GROUP_SIZE</code>, <code>CULL_EARLY</code> and <code>CULL_LATE</code> are defined in a shader and in <code>gpuScene.cpp</code>: change both.</li>
+    <li><code>getHizLevelCount</code> and <code>getHizLevel</code> must agree on the level sizes. <code>HIZ_GROUP_SIZE</code> is defined in <code>hiz.slang</code> and in <code>gpuScene.cpp</code>, <code>CULL_EARLY</code> and <code>CULL_LATE</code> in <code>meshletCulling.slang</code> and in <code>gpuScene.h</code>: change both.</li>
     <li>No dispatch or barrier inside a render pass: <code>RenderContext</code> refuses them. That is why the Hi-Z and the late culling are compute passes of their own.</li>
     <li>A pass declares every buffer and depth it touches (<code>readPrevious</code> for the visibility flags in <code>Cull 1</code>): the graph records the barriers, and the waits between queues, only from those declarations.</li>
     <li>A view is one scene, camera and target, with its own flags, at most <code>MAX_SCENE_VIEWS</code> of them. A new camera or target is a new view, whose flags start at 0.</li>

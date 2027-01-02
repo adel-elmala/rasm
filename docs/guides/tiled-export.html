@@ -377,7 +377,7 @@
     <text x="20" y="180" class="small">one frame of the tiles phase; its scene view takes the tile's clip matrix and jitter</text>
     <text x="20" y="198" class="small">the output buffer is read two frames later, after the frame's fence, into the band</text>
   </svg>
-  <figcaption>An export is a hidden view in the view graph, with a copy of the camera made when it starts and a target of one render rect. Exports run one after another. The survey and the drain are skipped when the view has no labels and no weighted see-through draws. An export does not draw the view's shadows yet (<code>D58</code>).</figcaption>
+  <figcaption>An export is a hidden view in the view graph, with a copy of the camera made when it starts and a target of one render rect. Exports run one after another. The survey and the drain are skipped when the view has no labels and no weighted see-through draws. An export does not draw the view's shadows yet (<code>D58</code>), and it has no <a href="ambient-occlusion.html">ambient occlusion</a> and no <a href="environment-shadows.html">environment shadows</a>.</figcaption>
 </figure>
 
 <h3>What RASM chose</h3>
@@ -400,7 +400,7 @@
   <tr><td>Guard band</td><td><code>EXPORT_GUARD</code> (64) without bloom, <code>EXPORT_BLOOM_GUARD</code> (384) with it: the bloom reaches 189 pixels down its 6 levels and 186 back up.</td></tr>
   <tr><td>Rays and pixel sizes</td><td>An export's view has its own variant of the shaded pipelines (<code>EXPORT_VIEW_DEFINE</code>). In it, <code>shaders/passes/sky.slang</code> and <code>grid.slang</code> add the projection's shift to their rays, and sizes in pixels are multiplied by <code>getPixelScale</code>. The shaded pipelines of other views do not have this code.</td></tr>
   <tr><td>For the whole image</td><td><code>placeViewLabels</code> gets the image's size. The survey tests each anchor in its own tile (<code>getExportLabelProbe</code>). The weighted depth range is the union over the survey (<code>gatherExportWeightedWords</code>).</td></tr>
-  <tr><td>A still scene</td><td>The camera is copied at the start. A <a href="tile-streaming.html"><code>TileStreamer</code></a> loads what the export needs, then keeps the drawn set of all its scenes until the last tile (<code>isExportFrozen</code>). The application must hold its own animation still.</td></tr>
+  <tr><td>A still scene</td><td>The camera is copied at the start. With <a href="auto-exposure.html">auto exposure</a>, all tiles use the one exposure it has found when the settle phase ends. A <a href="tile-streaming.html"><code>TileStreamer</code></a> loads what the export needs, then keeps the drawn set of all its scenes until the last tile (<code>isExportFrozen</code>). The application must hold its own animation still.</td></tr>
   <tr><td>Samples</td><td><code>ExportDesc::samples</code> (16): <code>getExportJitter</code> gives a 4 × 4 grid, and the Export pass sums into 32-bit floats. TAA is off, and MSAA too unless <code>ExportDesc::msaa</code>.</td></tr>
   <tr><td>Pixel scale</td><td><code>ExportDesc::pixelScale</code>: lines, text, points, the grid's lines, label cells and LODs. Bloom keeps its reach in output pixels (<code>D55</code>).</td></tr>
   <tr><td>Files</td><td><code>ImageWriter</code> on its own thread, with at most <code>EXPORT_MAX_QUEUED_BANDS</code> (1) band waiting. <code>ExportFormat</code>: PNG8, PNG16, EXR_HALF, EXR_FLOAT. Without a path the image stays in memory for <code>takeExport</code>.</td></tr>
