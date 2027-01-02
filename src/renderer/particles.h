@@ -84,6 +84,7 @@ namespace rasm
         uint32_t                        maxGroups                                                           = 0;
         GpuTable                        table;                                                                      // ParticleEmitterData by row
         BufferHandle                    pools[MAX_FRAMES_IN_FLIGHT]                                         = {};   // the group bounds, then the particles; made small, grown at the first emitter
+        uint32_t                        lastPool                                                            = 0;    // the pool the last step wrote: this slot's own after a frame whose step could not run
         BufferHandle                    frames[MAX_FRAMES_IN_FLIGHT]                                        = {};   // host-visible: ParticleFrame, the views' ParticleView, the steps, the groups
         uint64_t                        frameBytes[MAX_FRAMES_IN_FLIGHT]                                    = {};
         BufferHandle                    quadIndices                                                         = {};   // 0 1 2 2 1 3

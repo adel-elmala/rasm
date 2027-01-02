@@ -11,7 +11,7 @@
 // GPU particles (src/renderer/particles.cpp). Each emitter owns a ring of slots in one pool, a whole number of groups
 // of PARTICLE_GROUP_SIZE; a spawn takes slot (spawn index mod ring), and its random numbers come from a hash of the
 // emitter's seed and its spawn index, so the same clock gives the same particles on every run, with no free list and
-// no atomics. The pool has a copy per frame slot: the step reads the frame before's and writes its own.
+// no atomics. The pool has a copy per frame slot: the step reads the last step's and writes its own.
 //
 //   simulateMain   once per frame, a group per pool group (the Animate pass): spawns, moves, collides, ages each
 //                  particle and reduces the group's bounds

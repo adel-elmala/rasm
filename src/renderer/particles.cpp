@@ -436,10 +436,10 @@ namespace rasm
             return;
         ZoneScoped;
         const auto frame = static_cast<uint32_t>(frameCount);
-        const uint32_t previous = (frame + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT;
         const double clock = gpuAnimation->clock;
         const auto rows = static_cast<uint32_t>(particles.emitters.size());
-        // Nothing moves unless the step can run: a step the GPU skips would leave spawned slots unwritten.
+        // Nothing moves unless the step can run: a step the GPU skips would leave spawned slots unwritten. So all that can
+        // fail comes first, and the next frame's step covers the time of one that did.
         if (!particleKernelsReady())
             return;
         uint32_t groupCount = 0;
@@ -456,6 +456,27 @@ namespace rasm
             }
             particles.frameBytes[frame] = grown;
         }
+        for (const uint32_t row : particles.order)
+        {
+            ParticleEmitterState &state = particles.emitters[row];
+            // A texture that loads, or goes, changes the row.
+            const TextureHandle texture = state.desc.texture;
+            uint32_t textureSlot = INVALID_TEXTURE_INDEX;
+            if (texture.isValid() && isLoaded(texture))
+            {
+                // A texture no material samples yet gets its slot here, as a material would give it.
+                textureSlot = ctx.getBindlessTextureIndex(texture);
+                if (textureSlot == INVALID_TEXTURE_INDEX)
+                    textureSlot = ctx.addBindlessTexture(texture);
+            }
+            if (textureSlot != state.textureSlot)
+            {
+                state.textureSlot = textureSlot;
+                writeParticleEmitterRow(row);
+            }
+        }
+        if (!particles.table.upload(ctx, frame))
+            return;
         particles.groups.clear();
         particles.steps.assign(rows, gfx::ParticleEmitterFrame{});
         for (auto &scene : particles.sceneRings)
@@ -526,22 +547,6 @@ namespace rasm
             state.scale = scale;
             state.time = now;
 
-            // A texture that loads, or goes, changes the row.
-            const TextureHandle texture = state.desc.texture;
-            uint32_t textureSlot = INVALID_TEXTURE_INDEX;
-            if (texture.isValid() && isLoaded(texture))
-            {
-                // A texture no material samples yet gets its slot here, as a material would give it.
-                textureSlot = ctx.getBindlessTextureIndex(texture);
-                if (textureSlot == INVALID_TEXTURE_INDEX)
-                    textureSlot = ctx.addBindlessTexture(texture);
-            }
-            if (textureSlot != state.textureSlot)
-            {
-                state.textureSlot = textureSlot;
-                writeParticleEmitterRow(row);
-            }
-
             for (uint32_t g = 0; g < state.ring / PARTICLE_GROUP_SIZE; ++g)
                 particles.groups.push_back({.emitter = row, .first = state.first + g * PARTICLE_GROUP_SIZE});
             particles.sceneRings[state.scene.index][static_cast<uint32_t>(getDrawnBlend(state.desc, ctx.hasIndependentBlend()))] += state.ring;
@@ -550,13 +555,11 @@ namespace rasm
         const uint64_t frameAddress = ctx.getGpuReference(particles.frames[frame]);
         const uint64_t pool = ctx.getGpuReference(particles.pools[frame]);
         const uint64_t boundsBytes = getBoundsBytes(particles.maxGroups);
-        if (!particles.table.upload(ctx, frame))
-            return;
         const gfx::ParticleFrame header{.emitters = ctx.getGpuReference(particles.table.buffer(frame)),
                                         .emitterFrames = frameAddress + getParticleStepsOffset(),
                                         .groups = frameAddress + getParticleGroupsOffset(rows),
                                         .particles = pool + boundsBytes,
-                                        .previousParticles = ctx.getGpuReference(particles.pools[previous]) + boundsBytes,
+                                        .previousParticles = ctx.getGpuReference(particles.pools[particles.lastPool]) + boundsBytes,
                                         .bounds = pool,
                                         .groupCount = static_cast<uint32_t>(particles.groups.size()),
                                         .zero = 0};
@@ -567,6 +570,7 @@ namespace rasm
         if (!particles.groups.empty())
             ctx.fillBuffer(particles.frames[frame], particles.groups.data(), particles.groups.size() * sizeof(gfx::ParticleGroup), getParticleGroupsOffset(rows));
         particles.simulate = !particles.groups.empty();
+        particles.lastPool = frame;
     }
 
     // The particle kernels, made at the first frame with particles; a shader error logs once and retries each frame.

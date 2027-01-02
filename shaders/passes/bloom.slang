@@ -39,11 +39,15 @@ float getLuma(float3 color)
     return dot(color, float3(0.2126, 0.7152, 0.0722));
 }
 
-// The mean of a 2x2 box, weighted down by its brightness (Karis 2013): one very bright pixel then adds about as much
-// as a dim one instead of flashing as the camera moves.
-float getKarisWeight(float3 box)
+// The mean of a 2x2 box of taps. With karis, each tap is weighted down by its brightness (Karis 2013): one very bright
+// pixel then adds about as much as a dim one instead of flashing as the camera moves. The weights are inside the box: one
+// bright pixel makes all five boxes of the filter as bright, so a weight per box would change nothing.
+float3 averageBox(float3 a, float3 b, float3 c, float3 d, bool karis)
 {
-    return 1.0 / (1.0 + getLuma(box));
+    if (!karis)
+        return (a + b + c + d) * 0.25;
+    float4 weights = 1.0 / (1.0 + float4(getLuma(a), getLuma(b), getLuma(c), getLuma(d)));
+    return (a * weights.x + b * weights.y + c * weights.z + d * weights.w) / dot(weights, float4(1.0));
 }
 
 // 13 bilinear taps around the target texel, which sits on a corner of 2x2 source texels: each tap is the mean of
@@ -73,19 +77,9 @@ float3 downsample(float2 uv, bool karis)
     float3 l = sampleSource(pc.source, uv + t * float2(-1.0,  1.0));
     float3 m = sampleSource(pc.source, uv + t * float2( 1.0,  1.0));
 
-    float3 boxes[5] = { (j + k + l + m) * 0.25, (a + b + d + e) * 0.25, (b + c + e + f) * 0.25,
-                        (d + e + g + h) * 0.25, (e + f + h + i) * 0.25 };
-    float  weights[5] = { 0.5, 0.125, 0.125, 0.125, 0.125 };
-    float3 sum = float3(0.0);
-    float  weightSum = 0.0;
-    DXIL_UNROLL
-    for (uint n = 0; n < 5; ++n)
-    {
-        float w = weights[n] * (karis ? getKarisWeight(boxes[n]) : 1.0);
-        sum += boxes[n] * w;
-        weightSum += w;
-    }
-    return sum / weightSum;
+    return averageBox(j, k, l, m, karis) * 0.5 +
+           (averageBox(a, b, d, e, karis) + averageBox(b, c, e, f, karis) +
+            averageBox(d, e, g, h, karis) + averageBox(e, f, h, i, karis)) * 0.125;
 }
 
 // The first level reads the scene, where a single pixel can be very bright.

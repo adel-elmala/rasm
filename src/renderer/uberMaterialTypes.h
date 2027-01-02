@@ -665,7 +665,7 @@ namespace rasm::gfx
         uint64_t        emitterFrames;              // ParticleEmitterFrame by emitter row
         uint64_t        groups;                     // ParticleGroup[groupCount]
         uint64_t        particles;                  // this slot's pool
-        uint64_t        previousParticles;          // the other slot's: what the frame before left
+        uint64_t        previousParticles;          // what the step before left: the other slot's, or this one's after a step that could not run
         uint64_t        bounds;                     // ParticleBounds per group, this slot's
         uint32_t        groupCount;
         uint32_t        zero;                       // always 0 (renderSpace.slang)

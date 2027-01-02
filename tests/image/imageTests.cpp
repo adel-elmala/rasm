@@ -293,6 +293,16 @@ namespace
                   rasm::Transform{glm::vec3(0.0f, -0.05f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(2.0f * halfSize, 0.1f, 2.0f * halfSize)});
     }
 
+    rasm::MaterialHandle createUnlitMaterial(rasm::Engine &engine, float brightness)
+    {
+        const rasm::MaterialHandle material = engine.createMaterial(rasm::MaterialType::UNLIT);
+        rasm::Material values = engine.getMaterial(material);
+        for (uint32_t i = 0; i < 3; ++i)
+            values.params[static_cast<uint32_t>(rasm::PbrParam::ALBEDO) + i] = brightness;
+        engine.updateMaterial(material, values);
+        return material;
+    }
+
     rasm::EntityHandle addModel(rasm::Engine &engine, Content &content, const char *name, rasm::MeshHandle mesh, const rasm::Transform &transform)
     {
         return addEntity(engine, content, name, mesh, {}, transform);
@@ -449,6 +459,16 @@ namespace
         content.eye = glm::vec3(0.0f, 1.6f, 6.0f);
         content.center = glm::vec3(0.0f, 1.2f, 0.0f);
         return emissive.isValid() && addSunsetLight(engine, assets, content, 0.15f, glm::vec3(0.45f, -0.75f, -0.5f), 0.3f);
+    }
+
+    // A dark wall and one pixel of 1000 on it, a firefly: a cube smaller than a pixel (0.01 here), around a pixel's centre.
+    // The bloom leaves it a pixel (B70).
+    bool buildFirefly(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        addEntity(engine, content, "wall", assets.cube, createUnlitMaterial(engine, 0.05f), rasm::Transform{glm::vec3(0.0f, 0.0f, -1.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(10.0f, 10.0f, 1.0f)});
+        addEntity(engine, content, "firefly", assets.cube, createUnlitMaterial(engine, 1000.0f), makeTransform(glm::vec3(0.005f, 0.005f, 0.0f), 0.008f));
+        content.orthoHeight = 0.01f * static_cast<float>(HEIGHT);
+        return assets.cube.isValid();
     }
 
     // CesiumMan and two foxes, each held at its clip's pose at the test's time.
@@ -2487,6 +2507,7 @@ namespace
          .webgpuFraction = 0.0065},
         {.name = "bloom",         .build = buildEmissive,      .bloom = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0038, .webgpuThreshold = 16,
          .webgpuFraction = 0.0038},
+        {.name = "bloom_firefly", .build = buildFirefly,       .bloom = true},
         // Occlusion from the depth of cut-outs and far walls, from parallel rays, and from a mesh shader's depth.
         {.name = "occlusion",     .build = buildSponza,        .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
          .metalFraction = 0.031},
