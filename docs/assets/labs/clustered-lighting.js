@@ -124,3 +124,41 @@ RasmLab.register("clusters", function (lab) {
         else note.set(`Growing slices keep the clusters about as deep as they are wide. A pixel shades only its cluster's lights, ${(sum / Math.max(lit, 1)).toFixed(1)} on average instead of ${all.length}.`, "ok");
     });
 });
+
+// RASM itself draws a yard with up to 1000 lights, with and without clusters.
+RasmLab.register("lights-live", function (lab) {
+    const live = lab.live({
+        scene: "lights",
+        picture: "lights.jpg",
+        label: "A dark yard with rows of pillars and hundreds of small colored lights that drift between them.",
+        settings: function () {
+            return { lights: lights.value, range: range.value, heat: heat.value ? 1 : 0, every: shaded.value === "all" ? 1 : 0 };
+        },
+        restart: ["every"],
+    });
+    const lights = lab.slider({ label: "Lights", min: 0, max: 1000, step: 50, value: 300 });
+    const range = lab.slider({ label: "Range", min: 1, max: 12, step: 0.5, value: 3.5, format: function (v) { return `${v.toFixed(1)} m`; } });
+    const shaded = lab.choice({ label: "A pixel shades", options: [{ value: "cluster", label: "its cluster's lights" }, { value: "all", label: "every light" }], value: "cluster" });
+    const heat = lab.toggle({ label: "Show how many", value: false });
+    const timeOut = lab.readout("from frame to frame");
+    const visibleOut = lab.readout("lights in view");
+    const droppedOut = lab.readout("lights left out of full clusters");
+    const note = lab.note();
+    const taskAll = lab.task("Measure both ways with 1000 lights.");
+    const taskFull = lab.task("Fill a cluster: more than 256 lights reach it.");
+    const measured = {};
+
+    lab.draw(function () {
+        const frame = live.frame;
+        timeOut.set(frame ? `${frame.frameMs.toFixed(1)} ms` : "–");
+        visibleOut.set(frame ? String(frame.lightsVisible) : "–");
+        droppedOut.set(frame && shaded.value === "cluster" ? String(frame.lightsDropped) : "–", frame && frame.lightsDropped > 0 ? "bad" : "");
+        if (!frame) note.set("The numbers come from the renderer: run it first.");
+        else if (frame.lightsDropped > 0 && shaded.value === "cluster") note.set("A cluster holds 256 lights. The others are missing there, so the picture is a little too dark.", "bad");
+        else if (shaded.value === "all") note.set("Every pixel works through the whole list, also for lights at the other end of the yard.", "bad");
+        else note.set("The mean time of a frame never goes below your screen's refresh, 16.7 ms at 60 Hz: the browser waits for it.");
+        if (frame && frame.settings.lights === 1000) measured[frame.settings.every ? "all" : "cluster"] = true;
+        taskAll.reach(measured.cluster && measured.all);
+        taskFull.reach(frame && shaded.value === "cluster" && frame.lightsDropped > 0);
+    });
+});

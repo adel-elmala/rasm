@@ -92,6 +92,7 @@ function builds the picture once, then gives `lab.draw` the one function that up
 | `lab.note()` | one sentence under the controls that says what the picture shows now: `.set(text, "ok" / "bad")` |
 | `lab.task(text)` | a goal in a list under the note: call `.reach(condition)` in the draw function, and it is ticked when the reader gets there |
 | `lab.animate(fn(dt, t))` | calls `fn` every frame while the lab is on screen, with a Play / Pause button |
+| `lab.live({ scene, picture, label, settings, restart })` | RASM itself (`examples/43_guide_labs`) in place of a drawing, after a click. Only where the real picture shows more than a drawing, and where the reader can change it. `settings()` returns the numbers the program reads with `getSetting`. Such a lab may have five controls |
 | `lab.draw(fn)`, `lab.redraw()` | the update function; controls call it by themselves |
 
 Rules:

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MSAA and Alpha-to-Coverage · RASM</title>
 <meta name="description" content="How multisample anti-aliasing works: coverage and depth per sample, shading once per pixel, the memory it takes, why a plain resolve of HDR light keeps bright edges jagged and a brightness-weighted resolve does not, alpha-to-coverage with a sharpened alpha for cut-outs, and passes that read a multisampled depth. Then how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/msaaResolve.cpp shaders/passes/msaaResolve.slang shaders/passes/rasm.slang shaders/passes/hiz.slang src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/viewGraph.cpp src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp src/renderer/renderer.cpp include/rasm/types.h include/rasm/renderer.h include/rasm/render/resource.h include/rasm/render/renderContext.h src/renderer/uberMaterialTypes.h examples/09_gltf_materials/main.cpp examples/02_gltf/main.cpp">
+<meta name="rasm-sources" content="src/renderer/msaaResolve.cpp shaders/passes/msaaResolve.slang shaders/passes/rasm.slang shaders/passes/hiz.slang src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/viewGraph.cpp src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp src/renderer/renderer.cpp include/rasm/types.h include/rasm/renderer.h include/rasm/render/resource.h include/rasm/render/renderContext.h src/renderer/uberMaterialTypes.h examples/09_gltf_materials/main.cpp examples/02_gltf/main.cpp examples/43_guide_labs/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -614,6 +614,14 @@
 </figure>
 
 <p>Alpha-to-coverage only helps with several samples per pixel: with one sample, it can only cover all or nothing at 0.5, which is a cutoff of 0.5 for every material. So a renderer uses it only when the target has samples, and <code class="lang-text">discard</code> otherwise. Shadow maps have one sample and keep <code class="lang-text">discard</code>.</p>
+
+<h3 id="real">See it on real edges</h3>
+
+<p>The worst case for an edge is a thing thinner than a pixel. These wires and spokes are drawn by RASM itself, in this page. <a href="taa.html">TAA</a> is here too, to compare: it takes its samples over several frames and not inside one.</p>
+
+<figure class="lab" data-lab="edges-live" data-title="Thin wires, real pixels">
+  <figcaption>Start RASM, go close to the far wires and change the anti-aliasing. The close views show the picture's own pixels, seven times as large. It needs a browser with WebGPU.</figcaption>
+</figure>
 
 <h2 id="depth"><span class="n">5</span>Passes that read the depth</h2>
 

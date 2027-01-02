@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clustered Lighting · RASM</title>
 <meta name="description" content="How a renderer shades thousands of lights: each light's reach as a sphere, screen tiles, clusters (tiles cut into depth slices), building the light lists on the GPU in a fixed order, the cap per cluster, and how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/lightClusters.cpp src/renderer/lightClusters.h shaders/lib/lightClusters.slang shaders/passes/lightClusters.slang shaders/lib/pbr.slang src/scene/light.cpp include/rasm/light.h examples/11_many_lights/main.cpp">
+<meta name="rasm-sources" content="src/renderer/lightClusters.cpp src/renderer/lightClusters.h shaders/lib/lightClusters.slang shaders/passes/lightClusters.slang shaders/lib/pbr.slang src/scene/light.cpp include/rasm/light.h examples/11_many_lights/main.cpp examples/43_guide_labs/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -250,6 +250,20 @@
 </div>
 
 <p>Far clusters are big. With thousands of short-range lights, one far cluster can cover hundreds of them, and every pixel in it loops over all of them. Finer tiles far away, or culling the empty depth of each cluster, help there.</p>
+
+<h3 id="real">See it on a real yard</h3>
+
+<p>This yard is drawn by RASM itself, in this page. Its lights drift, so their lists are built again in every frame:</p>
+
+<figure class="lab" data-lab="lights-live" data-title="A thousand lights, with clusters and without">
+  <figcaption>Start RASM and turn the lights up. "Show how many" paints each pixel by the number of lights it works through: blue is few, red is 32, white is 64 and more. It needs a browser with WebGPU.</figcaption>
+</figure>
+
+<div class="stats">
+  <div><b>2.6 ms</b><span>of GPU time a frame, 1000 lights in clusters</span></div>
+  <div><b>100 ms</b><span>the same picture, every light at every pixel</span></div>
+  <div><b>39 ×</b><span>the difference</span><small>this yard at 1920 × 1080, 4x MSAA, Apple M4 Pro</small></div>
+</div>
 
 <h2 id="variants"><span class="n">7</span>Variants</h2>
 

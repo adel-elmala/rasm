@@ -139,3 +139,39 @@ RasmLab.register("alpha-to-coverage", function (lab) {
         note.set(`The dashed line is where alpha crosses ${cutoff.value.toFixed(2)}. Discard turns the pixels at once; the sharpened alpha covers 0 to 4 samples over about one pixel around that line, so the edge is smooth and stays where the cutoff puts it. Alpha as coverage spreads it over ${Math.round(1 / steep.value)} pixels and moves it.`, "ok");
     });
 });
+
+// RASM itself draws thin things in front of a bright sky, with each kind of anti-aliasing.
+RasmLab.register("edges-live", function (lab) {
+    const PLACES = { all: [1, 0.5, 0.5], fence: [7, 0.36, 0.6], wires: [7, 0.68, 0.28], wheel: [7, 0.53, 0.44] };
+    const live = lab.live({
+        scene: "edges",
+        picture: "edges.jpg",
+        label: "A wire fence, a large wheel with thin spokes, a house and wires between poles, in front of a clear sky.",
+        settings: function () {
+            const place = PLACES[look.value];
+            return { aa: Number(mode.value), zoom: place[0], zoomX: place[1], zoomY: place[2], moving: turn.value ? 1 : 0 };
+        },
+    });
+    const mode = lab.choice({ label: "Anti-aliasing", options: [{ value: "0", label: "none" }, { value: "1", label: "MSAA 4x" }, { value: "2", label: "TAA" }], value: "0" });
+    const look = lab.choice({ label: "Look at", options: [{ value: "all", label: "everything" }, { value: "fence", label: "the fence" }, { value: "wires", label: "the wires" }, { value: "wheel", label: "the wheel" }], value: "all" });
+    const turn = lab.toggle({ label: "Turn the wheel", value: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
+    const note = lab.note();
+    const taskWires = lab.task("Look at the far wires in all three ways.");
+    const taskWheel = lab.task("Find the way that softens the spokes only while the wheel turns.");
+    const seen = {};
+    let spokes = false;
+
+    const NOTES = {
+        0: "A pixel is a wire or it is sky. A wire thinner than a pixel is hit here and missed there, so it breaks into dots.",
+        1: "Four samples a pixel: an edge has five steps in place of two. A wire thinner than the gap between the samples still breaks.",
+        2: "Each frame looks at another place in the pixel, and the frames are averaged. What stands still becomes smooth. What moves gets a little soft.",
+    };
+
+    lab.draw(function () {
+        note.set(NOTES[mode.value]);
+        if (live.frame && look.value === "wires") seen[mode.value] = true;
+        taskWires.reach(seen[0] && seen[1] && seen[2]);
+        if (live.frame && look.value === "wheel" && mode.value === "2" && turn.value) spokes = true;
+        taskWheel.reach(spokes && mode.value === "2" && look.value === "wheel" && !turn.value);
+    });
+});

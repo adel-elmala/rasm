@@ -210,7 +210,7 @@ int main()
 
 ## Examples
 
-The [`examples/`](examples) folder has 41 programs, each built around one feature. Some highlights:
+The [`examples/`](examples) folder has 44 programs, each built around one feature. Some highlights:
 
 | Example | Shows |
 |---|---|
@@ -232,6 +232,7 @@ The [`examples/`](examples) folder has 41 programs, each built around one featur
 | [`40_web_model`](examples/40_web_model) | A glTF model you can turn, in a window or in a web page that fetches it |
 | [`41_sky`](examples/41_sky) | A day in a valley, under a sky computed from the sun's direction, with fog |
 | [`42_fox_game`](examples/42_fox_game) | A small game: a fox lights five lanterns in a ruin until the sun rises, and runs from the shades that hunt it, which you hear before you see them |
+| [`43_guide_labs`](examples/43_guide_labs) | The scenes that run inside the guides: [shadows](https://adel-elmala.github.io/rasm/guides/cascaded-shadows.html#splits), [lights](https://adel-elmala.github.io/rasm/guides/clustered-lighting.html#real), [anti-aliasing](https://adel-elmala.github.io/rasm/guides/msaa.html#real) |
 
 ## Documentation
 

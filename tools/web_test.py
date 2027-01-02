@@ -3,6 +3,7 @@
 
     python tools/web_test.py                                          # 21_renderer, on the Mac's or PC's GPU
     python tools/web_test.py --example 40_web_model                   # the page that fetches a model
+    python tools/web_test.py --example 43_guide_labs --scene lights   # a scene that runs inside a guide
     python tools/web_test.py --example rasm_viewer --scan <file.copc.laz>  # the viewer opens the scan from this server
     python tools/web_test.py --example rasm_viewer --scan <file.las> --pick   # or as a file the user picked
     python tools/web_test.py --lavapipe --pack <file> --reference <png>   # CI: Chrome on lavapipe (Linux)
@@ -254,7 +255,8 @@ def find_chrome(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "24_map_tiles", "28_point_cloud", "40_web_model", "rasm_viewer"])
+    parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "24_map_tiles", "28_point_cloud", "40_web_model", "43_guide_labs", "rasm_viewer"])
+    parser.add_argument("--scene", help="for 43_guide_labs: shadows, lights or edges")
     parser.add_argument("--scan", type=pathlib.Path, help="for rasm_viewer: a LAS or LAZ file; without --pick a COPC one")
     parser.add_argument("--pick", action="store_true", help="the page gets the scan as a file the user picked, not from an address")
     parser.add_argument("--color", choices=["height", "intensity", "class"], help="for rasm_viewer: color the scan by this, with the legend")
@@ -288,6 +290,8 @@ def main():
     if args.link and args.pick:
         sys.exit("--link names the scan by its address: leave out --pick.")
     flags = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames)]
+    if args.scene:
+        flags += ["--scene", args.scene]
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
         (args.out / old).unlink(missing_ok=True)

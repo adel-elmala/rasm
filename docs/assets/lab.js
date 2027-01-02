@@ -33,6 +33,11 @@ const RasmLab = (function () {
         return Math.max(lo, Math.min(hi, v));
     }
 
+    // Where RASM's own pages are (tools/web_site.py): beside the docs on the site, and on the site when the docs are files.
+    function liveUrl() {
+        return window.location.protocol === "file:" ? "https://adel-elmala.github.io/rasm/live/" : `${document.body.dataset.root || ""}live/`;
+    }
+
     function create(root, setup) {
         const caption = root.querySelector(":scope > figcaption");
         const head = html(null, "div", "lab-head");
@@ -50,6 +55,7 @@ const RasmLab = (function () {
         let ready = false;
         const tests = [];      // functions that move one control, for ?labtest
         const tickers = [];
+        const lives = [];
         let taskList = null;
         let touched = testing;  // the reader has used the lab, so a task may be ticked
         ["input", "click", "pointerdown", "keydown"].forEach(function (type) {
@@ -91,6 +97,77 @@ const RasmLab = (function () {
             // The theme's value of a CSS variable, for canvas drawing: lab.css("--gpu").
             css: function (name) {
                 return getComputedStyle(root).getPropertyValue(name).trim();
+            },
+
+            // RASM itself (examples/43_guide_labs): a still picture with a button, which loads the renderer in its place.
+            //     const live = lab.live({ scene: "shadows", picture: "live-shadows.jpg", label: "...", settings: function () { return { size: 2048 }; } });
+            // It gets settings() again after every change of a control. restart: names of settings the program reads only
+            // at its start. live.frame is what it says of its frames twice a second: { frameMs, lightsVisible,
+            // lightsDropped, settings }, settings being those the frames were drawn with. It is null while none is on
+            // the screen. The picture stays until the first frames, and comes back when RASM stops.
+            live: function (o) {
+                const box = html(stage, "div", "lab-live");
+                const image = html(box, "img");
+                set(image, { src: `${document.body.dataset.root || ""}assets/live/${o.picture}`, alt: o.label, loading: "lazy" });
+                const start = html(box, "button", "lab-button", "▶ Run RASM here (7 MB)");
+                start.type = "button";
+                const state = html(box, "p", "lab-live-state", navigator.gpu ? "" : "This browser has no WebGPU, which RASM needs here.");
+                start.hidden = !navigator.gpu;
+                const live = { frame: null };
+                let page = null;
+                let visible = true;
+                let sent = {};
+                let waiting = 0;
+                // With "reduce motion" on, the scene stands still, unless the lab has a control that moves it.
+                function getSettings() { return { moving: calm ? 0 : 1, ...o.settings() }; }
+                function stop(why) {
+                    page.remove();
+                    page = null;
+                    live.frame = null;
+                    state.textContent = why;
+                    start.hidden = false;
+                    lab.redraw();
+                }
+                function load() {
+                    if (page) page.remove();
+                    live.frame = null;
+                    sent = getSettings();
+                    start.hidden = true;
+                    state.textContent = "RASM is starting...";
+                    clearTimeout(waiting);
+                    waiting = setTimeout(function () { if (page && !live.frame) stop("RASM did not start."); }, 90000);
+                    page = html(box, "iframe");
+                    page.className = "starting";
+                    set(page, { title: o.label, src: `${liveUrl()}43_guide_labs.html?${new URLSearchParams({ scene: o.scene, ...sent })}` });
+                }
+                live.update = function () {
+                    if (!page) return;
+                    const now = getSettings();
+                    if ((o.restart || []).some(function (name) { return now[name] !== sent[name]; })) {
+                        load();
+                        return;
+                    }
+                    sent = now;
+                    page.contentWindow.postMessage({ rasmSettings: { ...now, paused: visible ? 0 : 1 } }, "*");
+                };
+                start.addEventListener("click", load);
+                window.addEventListener("message", function (event) {
+                    if (!page || event.source !== page.contentWindow || !event.data) return;
+                    if (event.data.rasmStopped) stop(event.data.rasmStopped);
+                    if (!event.data.rasmFrame) return;
+                    const first = !live.frame;
+                    live.frame = event.data.rasmFrame;
+                    page.className = "";
+                    state.textContent = "";
+                    if (first) live.update();   // what changed while it loaded
+                    lab.redraw();
+                });
+                new IntersectionObserver(function (entries) {
+                    visible = entries[entries.length - 1].isIntersecting;
+                    live.update();
+                }).observe(box);
+                lives.push(live);
+                return live;
             },
 
             // ---- controls (each returns an object with .value and .set(v))
@@ -283,7 +360,9 @@ const RasmLab = (function () {
                 drawFn = fn;
             },
             redraw: function () {
-                if (ready && drawFn) drawFn();
+                if (!ready) return;
+                lives.forEach(function (live) { live.update(); });
+                if (drawFn) drawFn();
             },
             // fn(dt, t) in seconds, called each frame while the lab is on screen and playing. Adds a Play/Pause button.
             // Returns { playing, play(), pause() }. With "reduce motion" on, it starts paused.

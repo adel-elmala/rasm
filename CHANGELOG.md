@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Root motion that turns: with `setRootMotion`'s `turn`, a clip that walks a curve or turns on the spot turns its entity too (`D64`). In the C API, `rasm_set_root_motion_with_turn` and `rasm_take_root_motion_with_turn`.
 - Example `42_fox_game`, a small game to read and to start from: a fox lights five lanterns in a ruin until the sun rises. It has a character that runs, jumps and slides along walls, a camera that stays out of them, and enemies of smoke that see, chase and give up. It uses particles, decals and every effect above, and its sounds are computed in code and played by miniaudio, which only this example uses (the vcpkg feature `examples`). `--demo` plays it alone, and `--wav` writes its sound to a file.
 - Sockets: a named empty node under an animated one is kept at import, so `findAnimationNode` finds it and `attachEntity` can hang a sword on it (`D66`). Models must be cooked again for it.
+- Three guides run RASM in the page: [shadows](docs/guides/cascaded-shadows.html), [many lights](docs/guides/clustered-lighting.html) and [anti-aliasing](docs/guides/msaa.html). The new example `43_guide_labs` draws their scenes.
 
 ### Changed
 

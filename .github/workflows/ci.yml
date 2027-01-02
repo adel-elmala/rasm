@@ -40,7 +40,7 @@ jobs:
   #                     also runs the example game there.
   #   linux             both presets on Ubuntu: build and unit tests, then the image tests on Ubuntu's own lavapipe and the
   #                     install consumers. A job of its own below: it shares few steps with the others.
-  #   web               the web preset: the renderer without Vulkan and examples 21, 24, 28 and 40 as pages, once per way to wait (JSPI and
+  #   web               the web preset: the renderer without Vulkan and examples 21, 24, 28, 40 and 43 as pages, once per way to wait (JSPI and
   #                     Asyncify). It only builds.
   #   web-chrome        the pages in headless Chrome on lavapipe, against the frames the linux job's native programs drew.
   # The image test jobs build only rasm_image_tests (the D3D12 ones also the DXIL pack, and the first of them the example game). Every Windows job configures with the same
@@ -502,6 +502,10 @@ jobs:
           draw 24_map_tiles 90
           draw 28_point_cloud 30
           draw 40_web_model 30
+          for scene in shadows lights edges; do
+            draw 43_guide_labs 30 --scene $scene
+            mv build/web-inputs/43_guide_labs.png build/web-inputs/43_guide_labs_$scene.png
+          done
           # A scan small enough that the viewer sorts it as a page does (D97), and its sorted copy.
           build/linux-release/examples/29_point_streaming --points 1000000 --headless --frames 1
           cp build/linux-release/examples/29_point_streaming_scan.las build/web-inputs/scan.las
@@ -593,6 +597,7 @@ jobs:
             build/web*/examples/24_map_tiles.*
             build/web*/examples/28_point_cloud.*
             build/web*/examples/40_web_model.*
+            build/web*/examples/43_guide_labs.*
             build/web*/examples/rasm_viewer.*
             build/web*/examples/rasm_viewer_reader.*
             build/web*/vcpkg_installed/wasm32-emscripten/share/*/copyright
@@ -644,6 +649,9 @@ jobs:
         run: |
           for example in 24_map_tiles 28_point_cloud 40_web_model; do
             python3 tools/web_test.py --example $example --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/$example.png --out build/web-test/$example
+          done
+          for scene in shadows lights edges; do
+            python3 tools/web_test.py --example 43_guide_labs --scene $scene --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/43_guide_labs_$scene.png --out build/web-test/43_guide_labs_$scene
           done
 
       - name: Open a scan in the viewer's page, from an address, as a file and by a link
