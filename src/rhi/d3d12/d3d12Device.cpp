@@ -29,8 +29,9 @@ namespace rasm::rhi
         // d3d10warp.dll (the Microsoft.Direct3D.WARP NuGet package's), which is loaded first, or any other value for the
         // WARP that Windows has.
         constexpr const wchar_t *WARP_VARIABLE = L"RASM_D3D12_WARP";
-        // The environment variable that, at 0, leaves GPU-based validation out of enableValidation: the debug layer stays. A
-        // heavy frame does not finish on WARP with it (B71).
+        // The environment variable that makes enableValidation's GPU-based part lighter: at "states" it checks the resources'
+        // states and layouts alone, at 0 it is off and the debug layer stays. With all its checks in the shaders, WARP loses the
+        // device on a heavy frame (B71).
         constexpr const wchar_t *GPU_VALIDATION_VARIABLE = L"RASM_D3D12_GPU_VALIDATION";
 
         // The formats of a texture's resource and its views. A sampled depth is made typeless, so it can have its depth
@@ -579,6 +580,17 @@ namespace rasm::rhi
             reason = "'" + name + "' makes no feature level 12.0 device with the Agility SDK: " + toHresultString(result) + ".";
             return false;
         }
+        const std::wstring gpuValidation = getEnvironment(GPU_VALIDATION_VARIABLE);
+        ComPtr<ID3D12DebugDevice1> debugDevice;
+        if (validation && gpuValidation == L"states" && SUCCEEDED(device.As(&debugDevice)))
+        {
+            const D3D12_DEBUG_DEVICE_GPU_BASED_VALIDATION_SETTINGS settings = {.MaxMessagesPerCommandList = 256,
+                                                                               .DefaultShaderPatchMode = D3D12_GPU_BASED_VALIDATION_SHADER_PATCH_MODE_STATE_TRACKING_ONLY,
+                                                                               .PipelineStateCreateFlags = D3D12_GPU_BASED_VALIDATION_PIPELINE_STATE_CREATE_FLAG_NONE};
+            result = debugDevice->SetDebugParameter(D3D12_DEBUG_DEVICE_PARAMETER_GPU_BASED_VALIDATION_SETTINGS, &settings, sizeof(settings));
+            if (FAILED(result))
+                spdlog::warn("D3D12: GPU-based validation keeps all its checks: {}.", toHresultString(result));
+        }
 
         D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = {.HighestShaderModel = D3D_SHADER_MODEL_6_6};
         D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
@@ -625,8 +637,9 @@ namespace rasm::rhi
         }
         spdlog::info("D3D12 adapter: {}{} (Agility SDK {}, unrestricted copy pitch {}, GPU upload heap {}, mesh shaders {}, 64-bit atomics {}, validation {}).", name,
                      warpFile, D3D12_SDK_VERSION, unrestrictedCopyPitch ? "yes" : "no", gpuUploadHeap ? "yes" : "no", meshShaders ? "yes" : "no", int64Atomics ? "yes" : "no",
-                     !validation ? "off" : getEnvironment(GPU_VALIDATION_VARIABLE) == L"0" ? "debug layer only"
-                                                                                           : "debug layer and GPU-based");
+                     !validation ? "off" : gpuValidation == L"0"    ? "debug layer only"
+                                       : gpuValidation == L"states" ? "debug layer and GPU-based, states only"
+                                                                    : "debug layer and GPU-based");
         device->SetName(L"RASM Device");
         return true;
     }
