@@ -50,6 +50,11 @@ namespace rasm
             return view.ambientOcclusion == ViewToggle::DEFAULT ? config.ambientOcclusion : view.ambientOcclusion == ViewToggle::ON;
         }
 
+        bool getEnvironmentShadows(const View &view, const RendererConfig &config)
+        {
+            return view.environmentShadows == ViewToggle::DEFAULT ? config.environmentShadows : view.environmentShadows == ViewToggle::ON;
+        }
+
         // A bit per scene view a graph holds.
         uint32_t getHeldSceneViews(const GpuScene &gpuScene)
         {
@@ -307,7 +312,7 @@ namespace rasm
             if (!shadows[i].map.isValid())
                 return false;
         }
-        if (!renderer.addScenePasses(next, view.scene, view.camera, state.sceneTarget, shadows, view.shadowCount, textures.data(), static_cast<uint32_t>(textures.size()), getAmbientOcclusion(view, config)))
+        if (!renderer.addScenePasses(next, view.scene, view.camera, state.sceneTarget, shadows, view.shadowCount, textures.data(), static_cast<uint32_t>(textures.size()), getAmbientOcclusion(view, config), getEnvironmentShadows(view, config)))
             return false;
         RenderTargetHandle resolved = state.sceneTarget;
         if (ctx.getRenderTarget(state.sceneTarget).samples > 1)
@@ -380,16 +385,9 @@ namespace rasm
         state.taa.reset();
     }
 
-    bool ViewGraph::draws(SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget) const
+    bool ViewGraph::draws(uint32_t sceneView) const
     {
-        if (built && isExportView(*renderer.exports, scene, camera, renderTarget))
-            return true;
-        // A view's shadow maps are drawn by scene views of its scene and camera too.
-        const bool shadowMap = std::any_of(shadowSets.begin(), shadowSets.end(), [&](const ShadowSet &set)
-                                           { return set.map == renderTarget &&
-                                                    std::find(set.cameras.begin(), set.cameras.end(), camera) != set.cameras.end(); });
-        return built && std::any_of(states.begin(), states.end(), [&](const ViewState &state)
-                                    { return state.used && state.scene == scene && state.camera == camera && (state.sceneTarget == renderTarget || shadowMap); });
+        return std::find(graph.sceneViews.begin(), graph.sceneViews.end(), sceneView) != graph.sceneViews.end();
     }
 
     RenderTargetHandle ViewGraph::getSceneTarget(const View &view) const

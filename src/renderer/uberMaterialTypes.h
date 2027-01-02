@@ -740,6 +740,26 @@ namespace rasm::gfx
         uint32_t        morphTargetCount;
     };
 
+    // The grid of cells around a camera that holds the shadows in the environment's light, as one frame fills and reads it
+    // (shaders/lib/environmentShadow.slang). Must match core.slang.
+    struct EnvironmentGrid
+    {
+        glm::vec4        mapX;                      // render space to the map's texel: dot(mapX, vec4(p, 1))
+        glm::vec4        mapY;
+        glm::vec4        mapDepth;                  // and to its depth, reversed-Z
+        glm::vec3        corner;                    // render space: the grid's corner with the smallest coordinates
+        float            cellSize;                  // world units
+        glm::ivec3       firstCell;                 // the world cell at the corner
+        uint32_t         map;                       // bindless: the scene's depth from this frame's direction
+        glm::ivec3       previousFirstCell;         // the corner's in the last frame that filled the grid
+        uint32_t         direction;                 // this frame's, an index into directions
+        uint64_t         answers;                   // per cell, a uvec4: a bit per direction that is open (xy) and that was asked (zw)
+        uint64_t         cells;                     // per cell, a uint32_t: its openness (packOpenness)
+        uint64_t         directions;                // vec4s, to the surroundings, in the world
+        float            strength;                  // 0 to 1: the share of the shadows that counts
+        uint32_t         padding;
+    };
+
     struct SceneData
     {
         glm::mat4        projection;
@@ -881,7 +901,8 @@ namespace rasm::gfx
         glm::vec3        fogSunDirection;           // render space: to the sun, the scene's brightest directional light
         glm::vec3        fogSunLight;               // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
         float            shadowLightSizes[MAX_VIEW_SHADOWS]; // per shadowed light: 0, or its width one unit away (directional), or its diameter
-        uint32_t         padding[3];
+        uint32_t         padding;
+        uint64_t         environmentGridPtr;        // the shadows in the environment's light (EnvironmentGrid, src/renderer/environmentShadow.cpp); 0: none
     };
 
     struct PushConstants
@@ -1236,6 +1257,9 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, environmentSpecular) == 1640, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, brdfLut) == 1656, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, shadowLightSizes) == 2780, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, environmentGridPtr) == 2800, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(EnvironmentGrid) == 128, "EnvironmentGrid must match the shader's scalar layout");
+    static_assert(offsetof(EnvironmentGrid, answers) == 96, "EnvironmentGrid must match the shader's scalar layout");
     static_assert(offsetof(SceneData, shadowedLights) == 1672, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, globalLightCount) == 1720, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, localLightCount) == 1724, "SceneData must match the shader's scalar layout");

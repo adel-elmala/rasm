@@ -22,6 +22,7 @@ add_executable(rasm_tests
             "bloomTests.cpp"
             "cacheFileTests.cpp"
             "cameraTests.cpp"
+            "environmentShadowTests.cpp"
             "environmentTests.cpp"
             "gltfImportTests.cpp"
             "gpuPtrTests.cpp"

@@ -378,6 +378,7 @@ namespace rasm
                                     .autoExposure = camera.autoExposure,
                                     .bloomStrength = camera.bloomStrength,
                                     .ambientOcclusion = camera.ambientOcclusion,
+                                    .environmentShadows = camera.environmentShadows,
                                     .grid = camera.grid,
                                     .clipPlanes = camera.clipPlanes});
         }
@@ -683,6 +684,7 @@ namespace rasm
             renderer.setCameraAutoExposure(camera, saved.autoExposure);
             renderer.setCameraBloomStrength(camera, saved.bloomStrength);
             renderer.setCameraAmbientOcclusion(camera, saved.ambientOcclusion);
+            renderer.setCameraEnvironmentShadows(camera, saved.environmentShadows);
             if (saved.grid != Grid{} && !renderer.setCameraGrid(camera, saved.grid))
             {
                 error = fmt::format("camera {}'s grid is not valid", i);

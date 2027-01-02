@@ -251,7 +251,7 @@ The [development plan](docs/development_plan.md) holds what comes next:
 
 | Phase | What it brings |
 |---|---|
-| 11. Better images, for games | Ambient occlusion, auto exposure, sky and fog, soft shadows |
+| 11. Better images, for games | Ambient occlusion, environment shadows, auto exposure, sky and fog, soft shadows |
 | 12. CAD | Section planes, part outlines, hidden-line drawings |
 | Along the way | Better guides: worked examples, labs with tasks, questions to check yourself |
 

@@ -718,7 +718,24 @@ namespace rasm
                                      {"fogSunDirection", offsetof(gfx::SceneData, fogSunDirection)},
                                      {"fogSunLight", offsetof(gfx::SceneData, fogSunLight)},
                                      {"shadowLightSizes", offsetof(gfx::SceneData, shadowLightSizes)},
-                                     {"padding", offsetof(gfx::SceneData, padding)}});
+                                     {"padding", offsetof(gfx::SceneData, padding)},
+                                     {"environmentGridPtr", offsetof(gfx::SceneData, environmentGridPtr)}});
+
+            valid &= validateStruct(fieldStruct(layouts, scene, "environmentGridPtr"), "EnvironmentGrid", sizeof(gfx::EnvironmentGrid),
+                                    {{"mapX", offsetof(gfx::EnvironmentGrid, mapX)},
+                                     {"mapY", offsetof(gfx::EnvironmentGrid, mapY)},
+                                     {"mapDepth", offsetof(gfx::EnvironmentGrid, mapDepth)},
+                                     {"corner", offsetof(gfx::EnvironmentGrid, corner)},
+                                     {"cellSize", offsetof(gfx::EnvironmentGrid, cellSize)},
+                                     {"firstCell", offsetof(gfx::EnvironmentGrid, firstCell)},
+                                     {"map", offsetof(gfx::EnvironmentGrid, map)},
+                                     {"previousFirstCell", offsetof(gfx::EnvironmentGrid, previousFirstCell)},
+                                     {"direction", offsetof(gfx::EnvironmentGrid, direction)},
+                                     {"answers", offsetof(gfx::EnvironmentGrid, answers)},
+                                     {"cells", offsetof(gfx::EnvironmentGrid, cells)},
+                                     {"directions", offsetof(gfx::EnvironmentGrid, directions)},
+                                     {"strength", offsetof(gfx::EnvironmentGrid, strength)},
+                                     {"padding", offsetof(gfx::EnvironmentGrid, padding)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
                                     {{"centerHigh", offsetof(gfx::Decal, centerHigh)},

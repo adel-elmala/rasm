@@ -364,6 +364,26 @@ struct InstanceData
     uint32_t        flags;              // INSTANCE_*
 };
 
+// The grid of cells around a camera that holds the shadows in the environment's light (lib/environmentShadow.slang), as
+// one frame fills and reads it. Must match gfx::EnvironmentGrid.
+struct EnvironmentGrid
+{
+    float4                     mapX;                              // render space to the map's texel: dot(mapX, float4(p, 1))
+    float4                     mapY;
+    float4                     mapDepth;                          // and to its depth, reversed-Z
+    float3                     corner;                            // render space: the grid's corner with the smallest coordinates
+    float                      cellSize;                          // world units
+    int3                       firstCell;                         // the world cell at the corner
+    uint32_t                   map;                               // bindless: the scene's depth from this frame's direction
+    int3                       previousFirstCell;                 // the corner's in the last frame that filled the grid
+    uint32_t                   direction;                         // this frame's, an index into directions
+    GpuPtr<uint4>              answers;                           // per cell: a bit per direction that is open (xy) and that was asked (zw)
+    GpuPtr<uint32_t>           cells;                             // per cell: its openness (packOpenness)
+    GpuPtr<float4>             directions;                        // to the surroundings, in the world
+    float                      strength;                          // 0 to 1: the share of the shadows that counts
+    uint32_t                   padding;
+};
+
 struct SceneData
 {
     SceneMatrix                projection;
@@ -505,7 +525,8 @@ struct SceneData
     float3                     fogSunDirection;                   // render space: to the sun, the scene's brightest directional light
     float3                     fogSunLight;                       // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
     float                      shadowLightSizes[MAX_VIEW_SHADOWS]; // per shadowed light: 0, or its width one unit away (directional), or its diameter (shadow.slang)
-    uint32_t                   padding[3];
+    uint32_t                   padding;
+    GpuPtr<EnvironmentGrid>    environmentGridPtr;                // the shadows in the environment's light (lib/environmentShadow.slang); null: none
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL

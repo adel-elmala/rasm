@@ -133,6 +133,7 @@ namespace rasm
         for (Scene &scene : registry.scenes)
             std::erase(scene.cameras, camera);
         destroyExposureMeter(camera.index);
+        destroyEnvironmentGrids({}, camera);
         registry.cameras[camera.index] = {};
         registry.cameraHandles.release(camera.index, camera.generation);
     }

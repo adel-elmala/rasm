@@ -680,6 +680,15 @@ namespace rasm
                 putFloatKey(out, firstField, "strength", camera.ambientOcclusion.strength);
                 out += '}';
             }
+            if (camera.environmentShadows != EnvironmentShadows{})
+            {
+                putKey(out, first, "environmentShadows");
+                out += '{';
+                firstField = true;
+                putFloatKey(out, firstField, "distance", camera.environmentShadows.distance);
+                putFloatKey(out, firstField, "strength", camera.environmentShadows.strength);
+                out += '}';
+            }
             if (camera.grid != Grid{})
             {
                 const Grid &grid = camera.grid;
@@ -845,7 +854,7 @@ namespace rasm
                 const bool gridFinite = isFinite(gridValues, std::size(gridValues)) && std::isfinite(grid.origin.x) && std::isfinite(grid.origin.y) && std::isfinite(grid.origin.z) && std::isfinite(grid.cellSize);
                 const AutoExposure &metering = camera.autoExposure;
                 const float values[] = {camera.exposure, metering.minimum, metering.maximum, metering.brightenSeconds, metering.darkenSeconds, camera.bloomStrength, camera.ambientOcclusion.radius,
-                                        camera.ambientOcclusion.strength};
+                                        camera.ambientOcclusion.strength, camera.environmentShadows.distance, camera.environmentShadows.strength};
                 if (!projectionFinite || !isFinite(camera.transform) || (camera.hasController && !controllerFinite) || !isFinite(values, std::size(values)) || !gridFinite)
                 {
                     error = fmt::format("camera {} has a value that is not finite", i);
@@ -1541,6 +1550,19 @@ namespace rasm
             return true;
         }
 
+        bool readEnvironmentShadows(const Json &object, Reader &reader, EnvironmentShadows &shadows)
+        {
+            reader.group = "environmentShadows";
+            if (!readOptional(object, reader, "distance", shadows.distance) || !readOptional(object, reader, "strength", shadows.strength))
+                return false;
+            if (!(shadows.distance > 0.0f))
+                return fail(reader, "distance", "must be greater than 0");
+            if (!(shadows.strength >= 0.0f && shadows.strength <= 1.0f))
+                return fail(reader, "strength", "must be from 0 to 1");
+            reader.group = nullptr;
+            return true;
+        }
+
         bool readAutoExposure(const Json &object, Reader &reader, AutoExposure &settings)
         {
             reader.group = "autoExposure";
@@ -1566,13 +1588,15 @@ namespace rasm
             const Json *controller = nullptr;
             const Json *metering = nullptr;
             const Json *occlusion = nullptr;
+            const Json *shadows = nullptr;
             const Json *grid = nullptr;
             if (!readObject(object, reader, "projection", projection) || (projection != nullptr && !readProjection(*projection, reader, camera.projection)) ||
                 !readTransform(object, reader, camera.transform) || !readObject(object, reader, "controller", controller) ||
                 (controller != nullptr && !readController(*controller, reader, camera.controller)) || !readOptional(object, reader, "exposure", camera.exposure) ||
                 !readObject(object, reader, "autoExposure", metering) || (metering != nullptr && !readAutoExposure(*metering, reader, camera.autoExposure)) ||
                 !readOptional(object, reader, "bloomStrength", camera.bloomStrength) || !readObject(object, reader, "ambientOcclusion", occlusion) ||
-                (occlusion != nullptr && !readAmbientOcclusion(*occlusion, reader, camera.ambientOcclusion)) || !readObject(object, reader, "grid", grid) ||
+                (occlusion != nullptr && !readAmbientOcclusion(*occlusion, reader, camera.ambientOcclusion)) || !readObject(object, reader, "environmentShadows", shadows) ||
+                (shadows != nullptr && !readEnvironmentShadows(*shadows, reader, camera.environmentShadows)) || !readObject(object, reader, "grid", grid) ||
                 (grid != nullptr && !readGrid(*grid, reader, camera.grid)) || !readClipPlanes(object, reader, camera.clipPlanes))
                 return false;
             camera.hasController = controller != nullptr;

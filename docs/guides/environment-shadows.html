@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Environment Shadows · RASM</title>
+<meta name="description" content="Why a room must be darker than the street, and how to find how much of the sky each place sees: a grid of cells around the camera, one depth map a frame from one direction, a bit per answer, the open share and its lean, reading the grid at a surface, the light that comes back from walls, a grid that moves with the camera, pitfalls, a worked example. Then how RASM does it.">
+<meta name="rasm-sources" content="src/renderer/environmentShadow.cpp src/renderer/environmentShadow.h shaders/passes/environmentShadow.slang shaders/lib/environmentShadow.slang shaders/lib/pbr.slang shaders/lib/environment.slang src/renderer/shadowCascades.cpp src/renderer/viewGraph.cpp src/renderer/gpuScene.h src/renderer/gpuScene.cpp include/rasm/camera.h include/rasm/view.h include/rasm/types.h include/rasm/renderer.h examples/exampleArgs.h tests/environmentShadowTests.cpp tests/image/imageTests.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/environment-shadows.js"></script>
+</head>
+<body data-root="../" data-page="guides/environment-shadows.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Environment shadows</h1>
+<p class="lead">Walk from a sunny street into a house. It gets dark, and not only because the sun stays outside. On a cloudy day it gets dark too: the roof hides the <b>sky</b>. A renderer that lights every surface with the whole sky has no inside. This page shows how to find, for every place around the camera, how much of the sky it still sees.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How can a renderer know that a room gets less light from the sky than the street, when walls and doors may move?</p>
+  <p><b>Read first</b> <a href="image-based-lighting.html">Image-based lighting</a> (the light from all around) and <a href="shadow-mapping.html">Shadow mapping</a> (a depth map from the light). <a href="ambient-occlusion.html">Ambient occlusion</a> is this page's small sister: it looks half a metre far, this page looks across the street.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>Sky light comes from every direction. What a place gets is the share of directions in which <b>nothing stands in the way</b>.</li>
+    <li>That share changes slowly from place to place. So it is found for the <b>cells of a grid</b> in the air, not for each pixel.</li>
+    <li>One depth map, drawn from one direction, answers that direction for <b>all</b> cells at once. One map a frame is enough: after 64 frames every cell knows its sky.</li>
+    <li>A cell keeps the open share and to which side it <b>leans</b>. Four numbers tell a floor from a ceiling at the same place.</li>
+    <li>The dark part is not black: walls send some light back.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>The sky in the cellar</h2>
+
+<p><a href="image-based-lighting.html">Image-based lighting</a> asks only one question of a surface: which way does it face? A floor in a cellar and a floor on a roof terrace face the same way, so both get the full sky.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 160" role="img" aria-label="A house cut from the side. Light from the sky goes through the roof and lights the floor inside.">
+      <path d="M90,136V66H230V96" class="arrow thick"/>
+      <path d="M80,66H240" class="arrow thick"/>
+      <path d="M120,22V130" class="arrow light" marker-end="url(#ah-light)"/><path d="M160,18V130" class="arrow light" marker-end="url(#ah-light)"/><path d="M200,22V130" class="arrow light" marker-end="url(#ah-light)"/>
+      <path d="M36,26V130" class="arrow light" marker-end="url(#ah-light)"/><path d="M282,26V130" class="arrow light" marker-end="url(#ah-light)"/>
+      <line x1="12" y1="138" x2="308" y2="138" class="surface"/>
+      <text x="160" y="155" class="mid small t-bad">as bright inside as outside</text>
+    </svg>
+    <h4>The sky knows no roof</h4>
+    <p>The room looks flat and gray. Nothing in it says "inside".</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 160" role="img" aria-label="The same house. The sky's light stops at the roof. Inside, light comes only through the door and the floor gets darker away from it.">
+      <path d="M92,136V68H228V136z" class="shade o-50"/>
+      <path d="M92,136V68H160L140,136z" class="shade o-50"/>
+      <path d="M90,136V66H230V96" class="arrow thick"/>
+      <path d="M80,66H240" class="arrow thick"/>
+      <path d="M120,22V60" class="arrow light" marker-end="url(#ah-light)"/><path d="M160,18V60" class="arrow light" marker-end="url(#ah-light)"/><path d="M200,22V60" class="arrow light" marker-end="url(#ah-light)"/>
+      <path d="M36,26V130" class="arrow light" marker-end="url(#ah-light)"/><path d="M282,26V130" class="arrow light" marker-end="url(#ah-light)"/><path d="M300,72L196,132" class="arrow light" marker-end="url(#ah-light)"/><path d="M306,92L218,134" class="arrow light" marker-end="url(#ah-light)"/>
+      <line x1="12" y1="138" x2="308" y2="138" class="surface"/>
+      <text x="160" y="155" class="mid small t-ok">light comes in at the door</text>
+    </svg>
+    <h4>The sky has a shadow too</h4>
+    <p>The roof stops it. The floor is brightest at the door and fades into the room.</p>
+  </div>
+</div>
+
+<p>A <a href="shadow-mapping.html">shadow map</a> does this for the sun, which shines from <b>one</b> direction. The sky shines from all of them. <a href="ambient-occlusion.html">Ambient occlusion</a> looks in many directions, but only as far as the depth image shows near things: it finds the corner of the room, not its roof.</p>
+
+<h2 id="share"><span class="n">2</span>Ask in every direction</h2>
+
+<p>Stand at a place and look around, up and down. In each direction you see either the sky or something solid. Count the directions with sky and divide by all of them. This is the <b>open share</b> of the place.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="Three places with eight rays each. On open ground the four upper rays reach the sky and the lower ones hit the ground: one half. Beside a wall two of eight reach the sky: one quarter. In a room with a door only one ray gets out.">
+    <line x1="20" y1="170" x2="240" y2="170" class="surface"/>
+    <path d="M130,148L196,121" class="arrow ok" marker-end="url(#ah-ok)"/><path d="M130,148L157,82" class="arrow ok" marker-end="url(#ah-ok)"/><path d="M130,148L103,82" class="arrow ok" marker-end="url(#ah-ok)"/><path d="M130,148L64,121" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <path d="M130,148L150,168M130,148L110,168" class="arrow bad"/><path d="M130,148L180,168M130,148L80,168" class="arrow bad"/>
+    <circle cx="130" cy="148" r="5" class="accent"/>
+    <text x="130" y="198" class="mid">open ground: ½</text>
+
+    <line x1="270" y1="170" x2="490" y2="170" class="surface"/>
+    <rect x="312" y="34" width="26" height="136" class="solid"/>
+    <path d="M370,148L436,121" class="arrow ok" marker-end="url(#ah-ok)"/><path d="M370,148L397,82" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <path d="M370,148L340,74M370,148L340,136M370,148L390,168M370,148L350,168M370,148L420,168M370,148L340,160" class="arrow bad"/>
+    <circle cx="370" cy="148" r="5" class="accent"/>
+    <text x="380" y="198" class="mid">beside a high wall: ¼</text>
+
+    <line x1="520" y1="170" x2="740" y2="170" class="surface"/>
+    <rect x="540" y="66" width="12" height="104" class="solid"/><rect x="530" y="56" width="170" height="12" class="solid"/><rect x="678" y="66" width="12" height="40" class="solid"/>
+    <path d="M610,148L724,124" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <path d="M610,148L642,70M610,148L578,70M610,148L554,125M610,148L554,160M610,148L590,168M610,148L630,168M610,148L660,168" class="arrow bad"/>
+    <circle cx="610" cy="148" r="5" class="accent"/>
+    <text x="630" y="198" class="mid">in a room: what the door lets in</text>
+  </svg>
+  <figcaption>The ground always takes the lower half. So ½ is a place under the free sky, and not a dark one: a floor looks only up, and from there it sees all of it.</figcaption>
+</figure>
+
+<p>More directions give a finer answer. Eight are too few to find a door. 64 directions, spread evenly over the sphere, are about 25° apart. They find doors and windows, and miss a keyhole.</p>
+
+<h2 id="grid"><span class="n">3</span>Ask for places, not for pixels</h2>
+
+<p>An image of 1920 × 1080 has two million pixels. To ask 64 directions for each of them in every frame is far too much. But look at a room: the open share on the table and beside the table is nearly the same. It changes over <b>metres</b>. So fill the air around the camera with a coarse grid, and ask once for each <b>cell</b>.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A street from the side with a grid of cells laid over it, around a camera. Cells over the street are light, cells under the roof of an arcade are dark. A surface point reads the cells around it.">
+    <rect x="130" y="20" width="500" height="200" class="paper"/>
+    <rect x="130" y="100" width="100" height="120" class="shade"/>
+    <rect x="230" y="120" width="40" height="100" class="shade o-50"/>
+    <rect x="270" y="140" width="40" height="80" class="shade o-25"/>
+    <path d="M170,20V220M210,20V220M250,20V220M290,20V220M330,20V220M370,20V220M410,20V220M450,20V220M490,20V220M530,20V220M570,20V220M610,20V220M130,40H630M130,80H630M130,120H630M130,160H630M130,200H630" class="grid"/>
+    <rect x="60" y="86" width="190" height="14" class="solid"/>
+    <rect x="236" y="100" width="12" height="120" class="solid o-50"/>
+    <rect x="60" y="100" width="70" height="120" class="solid"/>
+    <line x1="40" y1="222" x2="720" y2="222" class="surface"/>
+    <path d="M372,126L398,116V136z" class="cpu"/>
+    <text x="410" y="130" class="small halo">the camera, in the middle</text>
+    <circle cx="520" cy="222" r="5" class="accent"/>
+    <path d="M520,216V190" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="532" y="188" class="small t-hot halo">a surface reads the cells in front of it</text>
+    <text x="180" y="240" class="mid small">under the arcade: dark cells</text>
+    <text x="640" y="34" class="small">the grid ends here</text>
+  </svg>
+  <figcaption>The cost no longer depends on the image's size. It depends on the number of cells: 64 on each side are 262 144.</figcaption>
+</figure>
+
+<p>The size of a cell is a choice. Cells of 1 m reach 32 m around the camera and know rooms and arcades. They do not know the space under a chair. That is the part of <a href="ambient-occlusion.html">ambient occlusion</a>, and the two work well together.</p>
+
+<h2 id="map"><span class="n">4</span>One map answers all cells</h2>
+
+<p>262 144 cells with 64 directions make 17 million questions, and a ray for each is slow. But turn the loop around. Take <b>one direction</b> first, and ask it for all cells. Now the rays are parallel, like the sun's. And for parallel rays there is a cheap tool: a <b>depth map</b>, drawn from that side.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 260" role="img" aria-label="A depth map above the scene, tilted, looks down along parallel rays. Each ray ends at the first thing it meets. A cell above that point is open in this direction, a cell below it is hidden.">
+    <path d="M250,20L560,84" class="arrow cpu thick"/>
+    <text x="570" y="82" class="small t-cpu">the map: how far each ray gets</text>
+    <path d="M280,26L236,208" class="arrow light" marker-end="url(#ah-light)"/><path d="M326,36L291,146" class="arrow light" marker-end="url(#ah-light)"/><path d="M372,45L345,146" class="arrow light" marker-end="url(#ah-light)"/><path d="M418,55L380,208" class="arrow light" marker-end="url(#ah-light)"/><path d="M464,64L430,208" class="arrow light" marker-end="url(#ah-light)"/><path d="M510,74L478,208" class="arrow light" marker-end="url(#ah-light)"/><path d="M548,82L518,208" class="arrow light" marker-end="url(#ah-light)"/>
+    <rect x="270" y="148" width="90" height="12" class="solid"/>
+    <rect x="270" y="160" width="10" height="50" class="solid"/>
+    <line x1="120" y1="212" x2="700" y2="212" class="surface"/>
+    <rect x="300" y="100" width="18" height="18" class="ok"/><text x="294" y="98" class="end small t-ok halo">open</text>
+    <rect x="316" y="180" width="18" height="18" class="bad"/><text x="342" y="194" class="small t-bad halo">hidden</text>
+    <rect x="440" y="140" width="18" height="18" class="ok"/><text x="468" y="154" class="small t-ok halo">open</text>
+    <text x="380" y="240" class="mid small">a cell is open when it is nearer to the map than what the map saw: the same test as a shadow map's</text>
+  </svg>
+  <figcaption>The scene is drawn once, and then each cell reads one texel. The map can be small: 256 × 256 texels are enough for cells of a metre, as nobody sees its edges.</figcaption>
+</figure>
+
+<p>So 64 directions are 64 small maps. Nobody needs them all at once. Walls seldom move. Draw <b>one map a frame</b>, and each cell remembers the answer as <b>one bit</b>. After 64 frames, about a second, each bit is there. Then the turn starts again, and a door that opened gets in with the next answers.</p>
+
+<ol class="flow">
+  <li class="cpu"><b>Pick</b><span>the next of 64 directions</span></li>
+  <li class="gpu"><b>Draw</b><span>the scene's depth from there</span></li>
+  <li class="gpu"><b>Ask</b><span>each cell: open or hidden?</span></li>
+  <li class="mem"><b>Keep</b><span>one bit per direction</span></li>
+  <li class="gpu"><b>Sum</b><span>the share of open bits</span></li>
+</ol>
+
+<p>A new cell has asked only a few directions. It takes them for all of them. So the <b>order</b> matters: the first few must look to all sides.</p>
+
+<figure class="lab" data-lab="ask-the-sky" data-title="Every cell asks the sky">
+  <figcaption>Move "Frames" and watch the cells learn. In the picture's plane there are 32 directions. Green rays reach the sky.</figcaption>
+</figure>
+
+<h2 id="lean"><span class="n">5</span>A floor and a ceiling at one place</h2>
+
+<p>The open share alone is not enough. In the door of a house the same cell serves the floor, the ceiling and the walls. The sky is outside: the wall that faces it is bright, the other one is dark. So a cell also keeps the <b>lean</b>: the mean of all its open directions, as an arrow.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Three cells. Under the free sky the open half is above and the lean is a long arrow up. Between two walls of a street the opening is narrow and the arrow up is shorter. In open air high above everything all directions are open and there is no lean.">
+    <path d="M130,110H210A80,80 0 0 0 50,110z" class="light o-50"/>
+    <path d="M50,110A80,80 0 0 0 210,110z" class="shade o-25"/>
+    <line x1="130" y1="110" x2="130" y2="40" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="130" y="206" class="mid small">open ½, lean 0.25 up: a floor gets all</text>
+    <path d="M380,110L420,41A80,80 0 0 0 340,41z" class="light o-50"/>
+    <path d="M420,41A80,80 0 1 1 340,41L380,110z" class="shade o-25"/>
+    <line x1="380" y1="110" x2="380" y2="75" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="380" y="206" class="mid small">open ⅙, lean 0.13 up: a narrow street</text>
+    <circle cx="630" cy="110" r="80" class="light o-50"/>
+    <text x="630" y="206" class="mid small">all open, no lean: free air</text>
+    <circle cx="130" cy="110" r="4" class="accent"/><circle cx="380" cy="110" r="4" class="accent"/><circle cx="630" cy="110" r="4" class="accent"/>
+  </svg>
+  <figcaption>Half a sphere gives the longest arrow there is, 0.25. Openings on two opposite sides pull against each other and make it short.</figcaption>
+</figure>
+
+<p>Now a surface asks: how much of <b>my</b> light is there? It sees half of the directions, and those in front of it count the most, by the <a href="pbr.html">cosine</a>. With a smooth stand-in for the real opening, the answer is one line:</p>
+
+<div class="formula">
+  <p class="eq">arrives = open + 2 · (lean · normal)</p>
+  <dl>
+    <dt>open</dt><dd>the cell's open share, 0 to 1</dd>
+    <dt>lean</dt><dd>the sum of the open directions, divided by the number of <b>all</b> directions</dd>
+    <dt>normal</dt><dd>where the surface faces; the dot product is large when it faces the opening</dd>
+    <dt>2</dt><dd>the smooth stand-in is open + 3 · (lean · direction), and the cosine leaves two thirds of its second part</dd>
+  </dl>
+</div>
+
+<p>Test it under the free sky, with open ½ and a lean of 0.25 up. A floor: ½ + 2 · 0.25 = <b>1</b>. A ceiling: ½ − 2 · 0.25 = <b>0</b>. A wall: <b>½</b>. All three are exactly right.</p>
+
+<figure class="lab" data-lab="lean" data-title="Four numbers for a whole sky">
+  <figcaption>The opening lies between two long edges, like the gap between two roofs. For this shape the exact answer is known, so you can see how good the guess is. It is never off by more than 11 points.</figcaption>
+</figure>
+
+<h3 id="mirror">A mirror needs a sharper edge</h3>
+
+<p>A mirror looks in <b>one</b> direction. The smooth stand-in is too soft for it: on an open field it would call the sky just over the horizon half hidden. So a reflection reads the same four numbers as a <b>cone</b> of open sky.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="A cone of open sky around the lean. A reflection inside the cone arrives whole. One that points a little outside arrives in part. One far outside, toward the roof, does not arrive.">
+    <path d="M380,190L300,51.5A160,160 0 0 1 460,51.5z" class="light o-50"/>
+    <path d="M380,190L220,190A160,160 0 0 1 300,51.5zM380,190L540,190A160,160 0 0 0 460,51.5z" class="shade o-25"/>
+    <line x1="200" y1="190" x2="560" y2="190" class="surface"/>
+    <line x1="380" y1="190" x2="380" y2="120" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="366" y="112" class="end small">the lean</text>
+    <path d="M380,190L430,42" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <text x="436" y="34" class="small t-ok">inside: all of it</text>
+    <path d="M380,190L488,82" class="arrow light" marker-end="url(#ah-light)"/>
+    <text x="496" y="78" class="small">just outside: a part</text>
+    <path d="M380,190L526,148" class="arrow bad" marker-end="url(#ah-bad)"/>
+    <text x="536" y="146" class="small t-bad">far outside: nothing</text>
+    <text x="380" y="216" class="mid small">the open part, taken for one round hole in the direction of the lean</text>
+  </svg>
+  <figcaption>Where the reflected ray points decides, not where the surface faces.</figcaption>
+</figure>
+
+<p>The open share says how wide the cone is, and the length of the lean says whether there <b>is</b> one hole at all:</p>
+
+<div class="formula">
+  <p class="eq">edge of the cone: cosine = 1 − 2 · open</p>
+  <p class="eq">one hole: |lean| = open · (1 − open)</p>
+  <dl>
+    <dt>open = ½</dt><dd>the cosine is 0: the edge is at 90°, which is the horizon. The lean is 0.25 long.</dd>
+    <dt>outside</dt><dd>the share falls to 0 over the next third of cosine, about 20° at the horizon</dd>
+    <dt>a shorter lean</dt><dd>there are openings on several sides, as between two doors. Then the smooth stand-in, open + 3 · (lean · direction), is the better guess. The shorter the lean, the more of it counts.</dd>
+  </dl>
+</div>
+
+<p>The rougher the surface, the wider it looks around, and the nearer its reflection is to diffuse light. So its share moves to the diffuse one with roughness².</p>
+
+<h2 id="read"><span class="n">6</span>Reading the grid</h2>
+
+<p>A pixel's surface lies somewhere between eight cells. Their mean, weighted by distance, is smooth. But a wall is thinner than a cell. So some of the eight are on its other side, and know another sky.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 160" role="img" aria-label="A wall between a dark room and a bright street. A point on the room's side reads cells of both sides, and gets light from the street.">
+      <rect x="20" y="14" width="140" height="120" class="shade o-50"/>
+      <path d="M20,54H300M20,94H300M60,14V134M100,14V134M140,14V134M180,14V134M220,14V134M260,14V134" class="grid"/>
+      <rect x="156" y="14" width="8" height="120" class="solid"/>
+      <circle cx="155" cy="74" r="5" class="accent"/>
+      <path d="M150,74L124,74" class="arrow hot" marker-end="url(#ah-hot)"/><path d="M150,70L124,38" class="arrow hot" marker-end="url(#ah-hot)"/><path d="M160,74L198,74" class="arrow hot" marker-end="url(#ah-hot)"/><path d="M160,70L198,38" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="90" y="30" class="mid small halo">a dark room</text><text x="238" y="30" class="mid small">the street</text>
+      <text x="160" y="154" class="mid small t-bad">the wall glows</text>
+    </svg>
+    <h4>The eight nearest cells</h4>
+    <p>Half of them stand in the street. Their light leaks through the wall.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 160" role="img" aria-label="The same wall. The point first moves one cell into the room along its normal and then reads only the cells in front of the wall.">
+      <rect x="20" y="14" width="140" height="120" class="shade o-50"/>
+      <path d="M20,54H300M20,94H300M60,14V134M100,14V134M140,14V134M180,14V134M220,14V134M260,14V134" class="grid"/>
+      <rect x="156" y="14" width="8" height="120" class="solid"/>
+      <circle cx="155" cy="74" r="5" class="accent"/>
+      <path d="M150,74H116" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <circle cx="80" cy="34" r="4" class="ok"/><circle cx="120" cy="34" r="4" class="ok"/><circle cx="80" cy="74" r="4" class="ok"/><circle cx="120" cy="114" r="4" class="ok"/><circle cx="80" cy="114" r="4" class="ok"/>
+      <text x="238" y="30" class="mid small">the street</text>
+      <text x="160" y="154" class="mid small t-ok">only cells in front of the wall</text>
+    </svg>
+    <h4>One step off the surface</h4>
+    <p>Move the lookup by one cell along the normal. A cell behind the surface's plane counts almost nothing.</p>
+  </div>
+</div>
+
+<p>The grid also has an end. Cells outside it know nothing, and a surface there gets the whole sky. So the shadow fades out over the last cells. If the grid is large enough, nobody looks that far into a room.</p>
+
+<h2 id="bounce"><span class="n">7</span>The dark part is not black</h2>
+
+<p>What hides the sky is lit by the sky too. A white wall sends most of its light on, a brick wall less. Take one half for all. Then follow the light: what comes in at the door hits a wall, half of it comes back, hits the next wall, and so on. Each time less is left, and a part escapes at the door. The sum has an end:</p>
+
+<div class="formula">
+  <p class="eq">returned = ½ · open / (1 − ½ · (1 − open))</p>
+  <dl>
+    <dt>open</dt><dd>the open share of the place, as a stand-in for the places around it</dd>
+    <dt>½</dt><dd>how much light a wall sends on</dd>
+  </dl>
+</div>
+
+<p>The hidden part of a surface's sky shows this light in place of none: <b>arrives + (1 − arrives) · returned</b>.</p>
+
+<div class="stats">
+  <div><b>0.20</b><span>beside a high wall, open ¼</span><small>0.125 / (1 − 0.375)</small></div>
+  <div><b>0.05</b><span>deep in a room, open 1/20</span><small>0.025 / (1 − 0.475)</small></div>
+  <div><b>0</b><span>in a closed box</span><small>no door, no light: the sky cannot be in there</small></div>
+</div>
+
+<p>One thing is still missing: the <b>sun</b> on the floor by the window also lights the room. This method does not follow it. A setting for the strength helps. At 80 %, a fifth of the sky's light arrives everywhere, in place of the sun's light that walls send on.</p>
+
+<h2 id="move"><span class="n">8</span>A grid that walks along</h2>
+
+<p>The camera moves, and the grid should stay around it. To move all cells in memory would be work for nothing: a cell's answers belong to a place in the world, and that place did not move. So the cells stay where they are, and only the <b>border</b> changes.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Left: eight cells of the world in a row, numbered 8 to 15, with the camera in the middle, and the eight places in memory that hold them. Right: the camera moved by two cells. Cells 16 and 17 are new and go to the places of cells 8 and 9. All others stay.">
+    <text x="190" y="22" class="mid small">before: world cells 8 to 15</text>
+    <g class="mem"><rect x="30" y="36" width="40" height="34"/><rect x="70" y="36" width="40" height="34"/><rect x="110" y="36" width="40" height="34"/><rect x="150" y="36" width="40" height="34"/><rect x="190" y="36" width="40" height="34"/><rect x="230" y="36" width="40" height="34"/><rect x="270" y="36" width="40" height="34"/><rect x="310" y="36" width="40" height="34"/></g>
+    <text x="50" y="58" class="mid">8</text><text x="90" y="58" class="mid">9</text><text x="130" y="58" class="mid">10</text><text x="170" y="58" class="mid">11</text><text x="210" y="58" class="mid">12</text><text x="250" y="58" class="mid">13</text><text x="290" y="58" class="mid">14</text><text x="330" y="58" class="mid">15</text>
+    <text x="50" y="90" class="mid small">0</text><text x="90" y="90" class="mid small">1</text><text x="130" y="90" class="mid small">2</text><text x="170" y="90" class="mid small">3</text><text x="210" y="90" class="mid small">4</text><text x="250" y="90" class="mid small">5</text><text x="290" y="90" class="mid small">6</text><text x="330" y="90" class="mid small">7</text>
+    <text x="190" y="112" class="mid small">place in memory = cell modulo 8</text>
+    <text x="570" y="22" class="mid small">the camera moved by 2: world cells 10 to 17</text>
+    <g class="mem"><rect x="490" y="36" width="40" height="34"/><rect x="530" y="36" width="40" height="34"/><rect x="570" y="36" width="40" height="34"/><rect x="610" y="36" width="40" height="34"/><rect x="650" y="36" width="40" height="34"/><rect x="690" y="36" width="40" height="34"/></g>
+    <g class="hot"><rect x="410" y="36" width="40" height="34"/><rect x="450" y="36" width="40" height="34"/></g>
+    <text x="430" y="58" class="mid">16</text><text x="470" y="58" class="mid">17</text><text x="510" y="58" class="mid">10</text><text x="550" y="58" class="mid">11</text><text x="590" y="58" class="mid">12</text><text x="630" y="58" class="mid">13</text><text x="670" y="58" class="mid">14</text><text x="710" y="58" class="mid">15</text>
+    <path d="M450,104V78" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="450" y="120" class="mid small t-hot">new: these start to ask</text>
+    <text x="630" y="96" class="mid small">nothing was copied</text>
+    <path d="M60,160H700" class="arrow"/>
+    <rect x="200" y="146" width="360" height="28" rx="6" class="paper"/>
+    <rect x="200" y="146" width="46" height="28" class="shade o-25"/><rect x="514" y="146" width="46" height="28" class="shade o-25"/>
+    <text x="380" y="165" class="mid small">the grid in the world</text>
+    <text x="223" y="194" class="mid small">fade</text><text x="537" y="194" class="mid small">fade</text>
+  </svg>
+  <figcaption>The world's cell number, modulo the grid's size, is the place in memory. This is also how large terrains keep the ground around a viewer. New cells come in at the border, where the shadow has faded out. Until the reader gets to them, they have asked enough.</figcaption>
+</figure>
+
+<p>At 5 m/s a new cell of 1 m is fully faded in after 8 cells, or 1.6 seconds. At 60 frames a second that is 96 frames, more than the 64 it needs.</p>
+
+<h2 id="example"><span class="n">9</span>Worked example: the foot of a high wall</h2>
+
+<p>These are the start values of the second lab. A long and very high wall stands at the left. The ground takes the lower half of the directions and the wall half of the rest. Open is what lies between the ground at the right, 0°, and straight up, 90°.</p>
+
+<div class="stats">
+  <div><b>0.25</b><span>open</span><small>90° of 360°</small></div>
+  <div><b>0.125</b><span>lean to the right, and the same up</span><small>half of a half sphere's 0.25, on each axis</small></div>
+  <div><b>0.20</b><span>returned by the walls</span><small>½ · 0.25 / (1 − ½ · 0.75)</small></div>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Surface</th><th>lean · normal</th><th>arrives</th><th>exact</th><th>with the returned light</th></tr>
+  <tr><td>the floor, faces up</td><td>0.125</td><td>0.25 + 0.25 = <b>0.50</b></td><td>0.50</td><td>0.50 + 0.50 · 0.20 = <b>0.60</b></td></tr>
+  <tr><td>the wall, faces right</td><td>0.125</td><td><b>0.50</b></td><td>0.50</td><td><b>0.60</b></td></tr>
+  <tr><td>a box's side that faces the wall</td><td>−0.125</td><td>0.25 − 0.25 = <b>0</b></td><td>0</td><td>0 + 1 · 0.20 = <b>0.20</b></td></tr>
+  <tr><td>the underside of a bench</td><td>−0.125</td><td><b>0</b></td><td>0</td><td><b>0.20</b></td></tr>
+</table>
+</div>
+
+<p>Without this method all four would get 1. And the cost: for 64 × 64 × 64 cells, each frame draws one map of 256 × 256 texels and asks 262 144 questions of one texture read each. The 17 million questions of a whole turn are spread over 64 frames.</p>
+
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A long corridor that is dark near the camera and suddenly bright at its far end.">
+      <rect x="16" y="20" width="208" height="84" class="solid"/>
+      <rect x="16" y="28" width="130" height="68" class="shade"/>
+      <path d="M146,28L190,28V96H146z" class="shade o-50"/>
+      <rect x="190" y="28" width="34" height="68" class="light"/>
+      <text x="120" y="122" class="mid small t-bad">a bright end of the tunnel</text>
+    </svg>
+    <h4>The grid ends before the room</h4>
+    <p>Behind the grid's border the whole sky is back, and a deep hall glows at its far end.</p>
+    <p class="cost"><b>Fix:</b> a larger distance. The cells grow with it, so choose by the largest room.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A small hut whose inside is nearly as bright as the outside, as one cell covers wall and room.">
+      <path d="M20,104H220M20,64H220M60,24V104M110,24V104M160,24V104" class="grid"/>
+      <rect x="96" y="66" width="46" height="5" class="solid"/><rect x="96" y="70" width="5" height="34" class="solid"/><rect x="137" y="70" width="5" height="34" class="solid"/>
+      <rect x="101" y="71" width="36" height="33" class="light o-50"/>
+      <line x1="16" y1="105" x2="224" y2="105" class="surface"/>
+      <text x="120" y="124" class="mid small t-bad">smaller than the cells</text>
+    </svg>
+    <h4>A hut that the grid cannot see</h4>
+    <p>No cell's middle is inside. The hut stays as bright as the field.</p>
+    <p class="cost"><b>Fix:</b> a smaller distance makes smaller cells. Ambient occlusion finds the rest.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ground plane with only its upper side drawn. Light from below goes through it and reaches a ceiling.">
+      <line x1="16" y1="84" x2="224" y2="84" class="arrow dashed"/>
+      <rect x="70" y="26" width="100" height="10" class="solid"/>
+      <path d="M90,108L98,42" class="arrow light" marker-end="url(#ah-light)"/><path d="M120,108V42" class="arrow light" marker-end="url(#ah-light)"/><path d="M150,108L142,42" class="arrow light" marker-end="url(#ah-light)"/>
+      <text x="196" y="78" class="mid small">ground</text>
+      <text x="120" y="122" class="mid small t-bad">light from under the earth</text>
+    </svg>
+    <h4>The ground is open from below</h4>
+    <p>A ground has one side, and a renderer leaves out back faces. From below it is not there.</p>
+    <p class="cost"><b>Fix:</b> draw both sides into the map, and let the ground reach past the grid.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three frames after a jump of the camera: first light on one side only, then even.">
+      <rect x="16" y="30" width="60" height="60" class="shade"/><path d="M16,30H46V90H16z" class="light"/>
+      <rect x="90" y="30" width="60" height="60" class="shade o-50"/><path d="M90,30H112V90H90z" class="light o-50"/>
+      <rect x="164" y="30" width="60" height="60" class="shade o-50"/>
+      <text x="46" y="108" class="mid small">frame 1</text><text x="120" y="108" class="mid small">frame 8</text><text x="194" y="108" class="mid small">frame 64</text>
+      <text x="120" y="126" class="mid small t-bad">the light crawls in</text>
+    </svg>
+    <h4>After a jump all cells are new</h4>
+    <p>The first answers come from a few directions, and the room changes for a second.</p>
+    <p class="cost"><b>Fix:</b> directions in an order that is spread, and a cut behind a black frame or a loading screen.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A light-colored shadow of a fast car trails behind it on the street.">
+      <line x1="16" y1="96" x2="224" y2="96" class="surface"/>
+      <rect x="150" y="66" width="58" height="22" rx="6" class="solid"/>
+      <path d="M30,96C60,84 100,84 128,96z" class="shade o-50"/>
+      <path d="M128,78H62" class="arrow dashed"/>
+      <text x="120" y="122" class="mid small t-bad">its dark is a second late</text>
+    </svg>
+    <h4>Fast things leave a trail</h4>
+    <p>A turn takes 64 frames. What drives away still hides the sky behind it.</p>
+    <p class="cost"><b>Fix:</b> none is needed for cars and people, which are small for the grid. The dark under them comes from ambient occlusion, which is never late.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A cell floats in the middle of a street, between two high walls. Another one stands in a tunnel that is open at both ends. Both have an open share of 1/6. Which one has the longer lean, and what does this mean for a floor?</summary>
+  <p>The one in the street. Its open directions all point up, so they add up. In the tunnel, half of them point forward and half backward, and the sum is almost zero. A floor in the street gets open + 2 · lean, much more than 1/6. A floor in the tunnel gets about 1/6 by the formula, and less in truth: the ends of the tunnel are flat above the floor, where the cosine is small.</p>
+</details>
+
+<details class="quiz">
+  <summary>Somebody has a fast GPU and draws all 64 maps in every frame. What gets better in the image, and what does not?</summary>
+  <p>A door that opens lights the room at once, and a jump of the camera has no second of change. But a still image looks exactly the same: the cells hold the same 64 answers. Finer detail needs smaller cells, and finer openings need more directions.</p>
+</details>
+
+<details class="quiz">
+  <summary>The sky is replaced by another one: day becomes night. How many maps must be drawn again?</summary>
+  <p>None. The cells do not store light. They store which directions are open, and the scene did not change. The new sky is only multiplied with the same shares. This is the large gain over a grid that stores the light itself.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>Environment shadows are off by default. One setting turns them on for every view, and each camera says how far they reach:</p>
+
+<pre><code>config.environmentShadows = true; // before the engine is made
+
+rasm::EnvironmentShadows shadows{};
+shadows.distance = 32.0f; // half the grid's width, in world units
+shadows.strength = 0.8f;
+engine.setCameraEnvironmentShadows(camera, shadows);</code></pre>
+
+<p><code>View::environmentShadows</code> turns them on or off for one view. Each frame adds one small depth-only scene view and one compute pass before the view is shaded.</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>passes</span>
+  <span><i class="mem"></i>buffers and targets</span>
+  <span><i class="shader"></i>shading</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Cull 1 culls the shaded view and the map's view. Environment Shadow draws the depth map. Environment Cells reads the map and the answers and writes the answers and the cells. Scene 1 reads eight cells for each pixel. The answers and the cells are kept across frames.">
+    <rect x="10" y="30" width="140" height="52" rx="6" class="gpu"/><text x="80" y="52" class="mid mono">Cull 1</text><text x="80" y="70" class="mid small">the view and the map</text>
+    <rect x="200" y="30" width="160" height="52" rx="6" class="gpu"/><text x="280" y="52" class="mid mono">Environment Shadow</text><text x="280" y="70" class="mid small">depth, both sides</text>
+    <rect x="410" y="30" width="160" height="52" rx="6" class="gpu"/><text x="490" y="52" class="mid mono">Environment Cells</text><text x="490" y="70" class="mid small">64³ cells, one read each</text>
+    <rect x="620" y="30" width="130" height="52" rx="6" class="shader"/><text x="685" y="52" class="mid mono">Scene 1</text><text x="685" y="70" class="mid small">shadePBR</text>
+    <line x1="150" y1="56" x2="198" y2="56" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="200" y="136" width="160" height="44" rx="6" class="mem"/><text x="280" y="155" class="mid small">the map, 256 × 256</text><text x="280" y="171" class="mid small mono">D32_SFLOAT</text>
+    <rect x="410" y="136" width="160" height="30" rx="6" class="mem"/><text x="490" y="155" class="mid small">answers: 128 bits a cell</text>
+    <rect x="410" y="176" width="160" height="30" rx="6" class="mem"/><text x="490" y="195" class="mid small">cells: 4 bytes a cell</text>
+    <line x1="280" y1="82" x2="280" y2="134" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M360,150L428,86" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M500,82V134" class="arrow gpu" marker-start="url(#ah-gpu)" marker-end="url(#ah-gpu)"/>
+    <path d="M574,191H685V86" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="692" y="140" class="small">8 cells</text><text x="692" y="156" class="small">per pixel</text>
+    <text x="490" y="228" class="mid small">kept across frames, and when the graph is built again</text>
+  </svg>
+  <figcaption>The answers are two words of open bits and two words of asked bits. The cells hold what the surfaces read: the open share and the lean, a byte each (<code>packOpenness</code>).</figcaption>
+</figure>
+
+<h3>What it costs</h3>
+
+<p>GPU time at 1920 × 1080 on an Apple M4 Pro (Metal, Release), in Sponza:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>Time</th><th>It grows with</th></tr>
+  <tr><td><code class="lang-text">Environment Shadow</code></td><td>0.05 ms</td><td>the triangles around the camera, with coarse LODs</td></tr>
+  <tr><td><code class="lang-text">Environment Cells</code></td><td>0.03 ms</td><td>nothing: always 64³ cells</td></tr>
+  <tr><td>reading the cells while shading</td><td>0.24 ms</td><td>the image's size</td></tr>
+  <tr><td><b>The whole frame</b></td><td><b>1.66 → 1.99 ms</b></td><td></td></tr>
+</table>
+</div>
+
+<p>The grid takes 5 MB of GPU memory for each camera and scene that uses it.</p>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Grid</td><td>64 cells on each axis. <code>EnvironmentShadows::distance</code> is half its width, 32 world units by default, so a cell is 1 unit. One grid for each camera in each scene; two views of a camera share it.</td></tr>
+  <tr><td>Directions</td><td>64, one a frame (<code>getEnvironmentDirection</code>): even steps in height with the index's bits turned around, and a little more than half a turn around from each to the next. Any 8 in a row look up 4 times and down 4 times.</td></tr>
+  <tr><td>The map</td><td>256 × 256, orthographic, around the whole grid. What stands up to 4 times the distance in front of it still hides light. Its LODs are those of its own few pixels.</td></tr>
+  <tr><td>New cells</td><td>Start as if 2 more directions were open, so a first "hidden" does not make them black.</td></tr>
+  <tr><td>Strength</td><td><code>EnvironmentShadows::strength</code>, 0.8 by default. The rest stands for the sun's and the lamps' light that walls send on.</td></tr>
+  <tr><td>Which light</td><td>The environment's diffuse light and its reflection, each with its share, or the constant ambient light. With <a href="ambient-occlusion.html">ambient occlusion</a> and a material's occlusion texture, the <b>smallest</b> of the shares counts.</td></tr>
+  <tr><td>Not covered</td><td>Points, glyphs, labels and particles hide no light. <a href="fog.html">Fog</a> is as bright in a room as outside. Views with <a href="clipping-planes.html">clip planes</a>, <a href="debug-views.html">debug views</a> and <a href="tiled-export.html">exports</a> have no environment shadows.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>API</td><td><code>EngineConfig::environmentShadows</code>, <code>View::environmentShadows</code>, <code>EnvironmentShadows</code> in <code>include/rasm/camera.h</code>, <code>Renderer::setCameraEnvironmentShadows</code>, the last parameter of <code>Renderer::addScenePasses</code></td></tr>
+  <tr><td>The grid</td><td><code>Renderer::createEnvironmentGrid</code>, <code>Renderer::prepareEnvironmentGrid</code>, <code>Renderer::addEnvironmentShadowPasses</code> in <code>src/renderer/environmentShadow.cpp</code></td></tr>
+  <tr><td>The map's view</td><td><code>Renderer::addEnvironmentMapView</code>: a depth-only scene view, culled together with the shaded one; <code>fitShadowBox</code> places it, as for a <a href="shadow-mapping.html">cascade</a></td></tr>
+  <tr><td>Shaders</td><td><code>cellsMain</code> in <code>shaders/passes/environmentShadow.slang</code>; <code>getEnvironmentShadow</code> in <code>shaders/lib/environmentShadow.slang</code>, called by <code>shadePBR</code></td></tr>
+  <tr><td>Parameters</td><td><code>SceneData::environmentGridPtr</code>, which points to an <code>EnvironmentGrid</code></td></tr>
+  <tr><td>Shader variant</td><td><code>RASM_OCCLUSION</code>, the one of ambient occlusion: a view without both pays nothing</td></tr>
+  <tr><td>Try it</td><td><samp>--environment-shadows on</samp> in the examples that draw with <code>render</code>, and in <code>examples/08_ibl/main.cpp</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>The map's view is prepared before the shaded view that reads the grid, in one pass: it decides where the grid is in this frame.</li>
+    <li>A cell's place in memory comes from its place in the world alone. A new cell size makes every cell new.</li>
+    <li>On an open field, ground that faces up gets exactly what it gets without the shadows, in its diffuse light and in its reflection at every angle. A wall gets less, as the ground hides the lower half of its sky and sends only a part of the light on. Check this after a change of the formula or of the packing.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li><a href="https://developer.nvidia.com/gpugems/gpugems/part-iii-materials/chapter-17-ambient-occlusion">GPU Gems, chapter 17, "Ambient Occlusion"</a> (Matt Pharr, Simon Green): section 17.3 sums the shadow maps of many directions, 128 to 1024 of them, for one object.</li>
+  <li><a href="https://developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-2-terrain-rendering-using-gpu-based-geometry">GPU Gems 2, chapter 2, "Terrain Rendering Using GPU-Based Geometry Clipmaps"</a>: data that wraps around in memory while the viewer moves.</li>
+  <li><a href="https://graphics.stanford.edu/papers/envmap/">Ravi Ramamoorthi, Pat Hanrahan, "An Efficient Representation for Irradiance Environment Maps"</a>: why a few smooth numbers are enough for diffuse light.</li>
+  <li><a href="https://www.gdcvault.com/play/1015326/Deferred-Radiance-Transfer-Volumes-Global">Nikolay Stefanov, "Deferred Radiance Transfer Volumes: Global Illumination in Far Cry 3"</a> (GDC 2012): a game world full of probes that also bring the bounced light.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

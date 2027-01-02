@@ -148,7 +148,8 @@ class RendererConfig(Structure):
                 ("geometry_pool_points", c_uint32), ("compute_points", c_uint32), ("shader_threads", c_uint32),
                 ("shader_pack", c_char_p), ("shader_pack_only", c_uint32), ("shader_record", c_char_p),
                 ("max_particles", c_uint32), ("present_mode", c_uint32),
-                ("occlusion_min_draws", c_uint32), ("padding0", c_uint32), ("ambient_occlusion", c_uint32)]
+                ("occlusion_min_draws", c_uint32), ("padding0", c_uint32), ("ambient_occlusion", c_uint32),
+                ("padding1", c_uint32), ("environment_shadows", c_uint32)]
 
 
 class Vertex(Structure):
@@ -214,7 +215,8 @@ class ShadowDesc(Structure):
 class View(Structure):
     _fields_ = [("size", c_uint32), ("scene", Handle), ("camera", Handle), ("rect", ViewRect), ("target", Handle),
                 ("window", Handle), ("bloom", c_uint32), ("anti_aliasing", c_uint32), ("shadow_count", c_uint32),
-                ("shadows", POINTER(ShadowDesc)), ("ambient_occlusion", c_uint32)]
+                ("shadows", POINTER(ShadowDesc)), ("ambient_occlusion", c_uint32), ("padding0", c_uint32),
+                ("environment_shadows", c_uint32)]
 
 
 class AutoExposure(Structure):
@@ -232,6 +234,10 @@ class SceneFog(Structure):
 
 class AmbientOcclusion(Structure):
     _fields_ = [("size", c_uint32), ("radius", c_float), ("strength", c_float)]
+
+
+class EnvironmentShadows(Structure):
+    _fields_ = [("size", c_uint32), ("distance", c_float), ("strength", c_float)]
 
 
 class Inspection(Structure):
@@ -493,6 +499,10 @@ def declare(lib):
         "rasm_set_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
         "rasm_get_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
         "rasm_render_graph_add_occluded_scene_passes": (c_int32, [c_void_p, Handle, Handle, Handle, c_void_p, c_uint32, c_void_p, c_uint32]),
+        "rasm_environment_shadows_init": (c_int32, [POINTER(EnvironmentShadows), c_uint32]),
+        "rasm_set_camera_environment_shadows": (c_int32, [c_void_p, Handle, POINTER(EnvironmentShadows)]),
+        "rasm_get_camera_environment_shadows": (c_int32, [c_void_p, Handle, POINTER(EnvironmentShadows)]),
+        "rasm_render_graph_add_scene_passes_with_effects": (c_int32, [c_void_p, Handle, Handle, Handle, c_void_p, c_uint32, c_void_p, c_uint32, c_uint32]),
         "rasm_set_camera_clip_planes": (c_int32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
         "rasm_get_camera_clip_planes": (c_uint32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
         "rasm_make_clip_box": (c_int32, [DVec3, DVec3, Vec4, POINTER(ClipPlane)]),
@@ -895,6 +905,18 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         check(lib.rasm_set_camera_ambient_occlusion(renderer, cameras[0], byref(occlusion)) != OK, "a radius of 0 is refused", lib)
         del errors[before:]
         check(lib.rasm_get_camera_ambient_occlusion(renderer, cameras[0], byref(occlusion)) == OK and occlusion.radius == 0.25, "rasm_get_camera_ambient_occlusion", lib)
+
+        # Its environment shadows, the same way.
+        surroundings = EnvironmentShadows()
+        check(lib.rasm_environment_shadows_init(byref(surroundings), ctypes.sizeof(surroundings)) == OK and surroundings.distance == 32.0 and abs(surroundings.strength - 0.8) < 1e-6,
+              "rasm_environment_shadows_init", lib)
+        surroundings.distance = 16.0
+        check(lib.rasm_set_camera_environment_shadows(renderer, cameras[0], byref(surroundings)) == OK, "rasm_set_camera_environment_shadows", lib)
+        surroundings.distance = 0.0
+        before = len(errors)
+        check(lib.rasm_set_camera_environment_shadows(renderer, cameras[0], byref(surroundings)) != OK, "a distance of 0 is refused", lib)
+        del errors[before:]
+        check(lib.rasm_get_camera_environment_shadows(renderer, cameras[0], byref(surroundings)) == OK and surroundings.distance == 16.0, "rasm_get_camera_environment_shadows", lib)
 
         # A camera's auto exposure: the same, and the exposure it shows before anything was measured.
         metering = AutoExposure()

@@ -9,6 +9,7 @@
 #include "core/utils.h"
 #include "renderer/blendSort.h"
 #include "renderer/environmentBake.h"
+#include "renderer/environmentShadow.h"
 #include "renderer/export.h"
 #include "renderer/geometryPool.h"
 #include "renderer/lightClusters.h"
@@ -603,13 +604,14 @@ namespace rasm
     ShadedPipelines &getShadedPipelines(GpuScene &gpuScene, RenderContext &ctx, const SceneView &view)
     {
         const RenderTarget &target = ctx.getRenderTarget(view.renderTarget);
-        SurfaceVariant variant = view.occluded ? SurfaceVariant::OCCLUDED : SurfaceVariant::PLAIN;
+        const bool occluded = view.occluded || view.environmentShadowed;
+        SurfaceVariant variant = occluded ? SurfaceVariant::OCCLUDED : SurfaceVariant::PLAIN;
         if (view.clipped)
             variant = SurfaceVariant::CLIPPED;
         else if (view.softShadows)
             variant = SurfaceVariant::SOFT_SHADOWS;
         else if (view.fogged)
-            variant = view.occluded ? SurfaceVariant::FOGGED_OCCLUDED : SurfaceVariant::FOGGED;
+            variant = occluded ? SurfaceVariant::FOGGED_OCCLUDED : SurfaceVariant::FOGGED;
         ShadedPipelines *shaded = gpuScene.shaded[static_cast<uint32_t>(variant)];
         if (target.colorCount == 2)
             return shaded[MOTION_VARIANT];
@@ -633,12 +635,12 @@ namespace rasm
     }
 
     // The defines of every rasm.slang pipeline of the view: a view with clip planes cuts its surfaces per pixel, and one
-    // with ambient occlusion reads it.
+    // with ambient occlusion or environment shadows reads them.
     std::string getSurfaceDefines(RenderContext &ctx, const SceneView &view)
     {
         if (view.softShadows)
             return std::string(getMotionDefine(ctx, view)) + SOFT_SHADOWS_DEFINE;
-        return getFoggedDefines(ctx, view) + (view.clipped ? CLIP_DEFINE : (view.occluded ? OCCLUSION_DEFINE : ""));
+        return getFoggedDefines(ctx, view) + (view.clipped ? CLIP_DEFINE : (view.occluded || view.environmentShadowed ? OCCLUSION_DEFINE : ""));
     }
 
     uint64_t getSceneDataAddress(RenderContext &ctx, const GpuScene &gpuScene, uint32_t frame, uint32_t view)
@@ -1360,7 +1362,7 @@ namespace rasm
     // reads them, after the slot's fence, so views need no order between them. The draws read the shadows' maps, so
     // they run after the passes that drew them.
     bool Renderer::addScenePasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget, const SceneShadow *shadows, uint32_t shadowCount,
-                                  const RenderTargetHandle *sampled, uint32_t sampledCount, bool ambientOcclusion)
+                                  const RenderTargetHandle *sampled, uint32_t sampledCount, bool ambientOcclusion, bool environmentShadows)
     {
         if (!isLive(camera))
         {
@@ -1400,9 +1402,9 @@ namespace rasm
             spdlog::error("addScenePasses draws a depth-only target without shading, so it takes no shadow.");
             return false;
         }
-        if (ambientOcclusion && depthOnly)
+        if ((ambientOcclusion || environmentShadows) && depthOnly)
         {
-            spdlog::error("addScenePasses draws a depth-only target without shading, so it takes no ambient occlusion.");
+            spdlog::error("addScenePasses draws a depth-only target without shading, so it takes no ambient occlusion and no environment shadows.");
             return false;
         }
         if (shadowCount > MAX_VIEW_SHADOWS || (shadowCount > 0 && shadows == nullptr))
@@ -1467,7 +1469,7 @@ namespace rasm
             }
         }
 
-        return addSceneViewPasses(graph, scene, camera, renderTarget, 0, shadows, shadowCount, depthOnly, sampled, sampledCount, nullptr, ambientOcclusion);
+        return addSceneViewPasses(graph, scene, camera, renderTarget, 0, shadows, shadowCount, depthOnly, sampled, sampledCount, nullptr, ambientOcclusion, environmentShadows);
     }
 
     // A light's shadow: depth-only maps, each drawn by its own scene view, with LODs from the camera. A directional
@@ -1565,7 +1567,7 @@ namespace rasm
         for (uint32_t i = 0; i < viewCount; ++i)
         {
             const size_t firstPass = graph.passes.size();
-            if (!addSceneViewPasses(graph, scene, camera, shadow.map, i, &shadow, 1, true, nullptr, 0, shared, false))
+            if (!addSceneViewPasses(graph, scene, camera, shadow.map, i, &shadow, 1, true, nullptr, 0, shared, false, false))
                 return {};
             // The caller's map may hold another view's depth from earlier in the frame (the ViewGraph's shadow sets):
             // the first pass that draws it, or a cube's face, clears it.
@@ -1582,7 +1584,7 @@ namespace rasm
     }
 
     bool Renderer::addSceneViewPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle &renderTarget, uint32_t face, const SceneShadow *shadows, uint32_t shadowCount, bool depthOnly,
-                                      const RenderTargetHandle *sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses> &shared, bool ambientOcclusion)
+                                      const RenderTargetHandle *sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses> &shared, bool ambientOcclusion, bool environmentShadows)
     {
         // A view's passes run once per frame: a second set would read its own visibility as last frame's.
         for (uint32_t heldView : graph.sceneViews)
@@ -1604,7 +1606,13 @@ namespace rasm
         graph.sceneViews.push_back(view);
         const auto jitter = std::make_shared<bool>(false);
         graph.sceneViewJitter.push_back(jitter);
-        if (ambientOcclusion)
+        // The map of the environment's shadows is a scene view of its own, culled with this one.
+        const uint32_t mapView = environmentShadows ? addEnvironmentMapView(graph, scene, camera) : UINT32_MAX;
+        if (environmentShadows && mapView == UINT32_MAX)
+            return false;
+        const uint32_t environmentGrid = environmentShadows ? gpuScene->views[mapView].environmentGrid : UINT32_MAX;
+        const BufferHandle environmentCells = environmentShadows ? environmentGrids->grids[environmentGrid].cells : BufferHandle{};
+        if (ambientOcclusion || environmentShadows)
         {
             const RenderTarget &target = ctx.getRenderTarget(renderTarget);
             warmOcclusionPipelines(target.colorCount == 2, target.samples > 1);
@@ -1657,7 +1665,7 @@ namespace rasm
         };
         // A shaded view's draws also read where the frame before drew a skinned vertex, for motion.
         const bool cube = ctx.getRenderTargetDesc(renderTarget).cube;
-        auto drawScenePass = [&sceneView, &clusters, &animation, &particles, renderTarget, face, cube, sampled, sampledCount](PassBuilder &builder)
+        auto drawScenePass = [&sceneView, &clusters, &animation, &particles, environmentCells, renderTarget, face, cube, sampled, sampledCount](PassBuilder &builder)
         {
             for (uint32_t i = 0; i < sampledCount; ++i)
                 builder.read(sampled[i]);
@@ -1677,6 +1685,8 @@ namespace rasm
                 builder.read(clusters.buffers);
             for (uint32_t s = 0; !sceneView.depthOnly && s < sceneView.shadowCount; ++s)
                 builder.readDepth(sceneView.shadows[s].map);
+            if (environmentCells.isValid())
+                builder.read(environmentCells);
             // A cascade's face is its tile of the one layer.
             builder.write(renderTarget, cube ? face : 0);
         };
@@ -1712,14 +1722,21 @@ namespace rasm
                         builder.readPrevious(sceneView.visibility);
                     if (sceneView.meshletVisibility.isValid())
                         builder.readPrevious(sceneView.meshletVisibility);
+                    if (environmentShadows)
+                        builder.write(gpuScene->views[mapView].visibleDraws);
                 },
-                [this, view, occlusionTargets, jitter](RenderContext &)
+                [this, view, mapView, environmentGrid, occlusionTargets, jitter](RenderContext &)
                 {
                     // Graphs may share the view, and the targets and the jitter are of the one that runs.
                     gpuScene->views[view].occlusionTargets = occlusionTargets;
                     gpuScene->views[view].jitter = *jitter;
+                    gpuScene->views[view].environmentGrid = environmentGrid;
+                    // The map first: it places the grid that the shaded view reads.
+                    const uint32_t culledViews[2] = {view, mapView};
+                    if (mapView != UINT32_MAX)
+                        prepareSceneView(mapView);
                     prepareSceneView(view);
-                    recordSceneCulling(&view, 1, CULL_EARLY);
+                    recordSceneCulling(culledViews, mapView != UINT32_MAX ? 2 : 1, CULL_EARLY);
                     if (gpuScene->views[view].ready)
                         recordLightClusters(view, getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), view));
                     recordParticleCull(view);
@@ -1741,6 +1758,8 @@ namespace rasm
             shared->draw = static_cast<uint32_t>(graph.passes.size() - 1);
             return true;
         }
+        if (environmentShadows)
+            addEnvironmentShadowPasses(graph, mapView, sampled, sampledCount);
         if (ambientOcclusion)
             addAmbientOcclusionPasses(graph, view, occlusionTargets, sampled, sampledCount);
         // The sky goes behind what the view's last draw pass of the frame drew: the late pass, unless this frame has
@@ -2146,6 +2165,8 @@ namespace rasm
         // depth, so what they cut away would still hide light.
         const bool lit = !view.depthOnly && !view.clipped && (debugView == DebugView::NONE || view.exported);
         view.occluded = lit && view.occlusionTargets.depth.isValid();
+        view.environmentShadowed = lit && view.environmentGrid != UINT32_MAX;
+        const bool environmentMap = view.depthOnly && view.environmentGrid != UINT32_MAX;
         // An orthographic camera is at no distance from what it shows, and a cut is a drawing.
         view.fogged = lit && registry.scenes[view.scene.index].fog.enabled && registry.cameras[view.camera.index].projection.type != CameraProjection::Type::ORTHOGRAPHIC;
         view.softShadows = lit && std::any_of(view.shadows, view.shadows + view.shadowCount, isSoftShadow);
@@ -2652,6 +2673,8 @@ namespace rasm
                 sceneData.clipPlaneCount = getCasterPlanes(cameraProjection, cameraView, light.direction, i < 2 || orthographic ? getNearZ(cameraRef) : splits[0][i - 2], splits[0][i], margin, sceneData.clipPlanes);
             }
         }
+        if (environmentMap && !prepareEnvironmentGrid(view, origin, sceneData))
+            return;
         view.mirrored = glm::determinant(glm::mat3(sceneData.view)) < 0.0f;
         writeRenderOrigin(sceneData, origin);
         if (!view.depthOnly)
@@ -2702,7 +2725,7 @@ namespace rasm
                 sceneData.runMeshletBudget[i] = runMeshletBudget[i];
             }
             // The cone test holds where the run culls back faces (or front faces, for a mirroring instance).
-            for (uint32_t i = 0; i < drawList.runs.size(); ++i)
+            for (uint32_t i = 0; !environmentMap && i < drawList.runs.size(); ++i)
                 sceneData.coneRuns |= drawList.runs[i].cullMode != CullMode::NONE ? 1u << i : 0u;
         }
         sceneData.viewFlags = view.depthOnly ? gfx::VIEW_DEPTH_ONLY : 0u;
@@ -2774,6 +2797,7 @@ namespace rasm
                 writeSceneDecals(view.scene, sceneData);
             writeSceneLights(viewIndex, view.scene, sceneData);
         }
+        sceneData.environmentGridPtr = getEnvironmentGridAddress(view);
         const bool sky = writeSceneEnvironment(*environments, view.depthOnly ? SceneEnvironment{} : sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
         if (view.fogged)
             writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, isEnvironmentPending(*environments, sceneRef.environment.environment), sceneData);
@@ -2784,8 +2808,9 @@ namespace rasm
         }
 
         // LODs are chosen in the pixels sizes are given in: an export's pixelScale output pixels each.
-        sceneData.lodPixelsPerUnit = std::abs(cameraProjection[1][1]) * 0.5f * static_cast<float>(cameraHeight) / sceneData.pixelScale;
-        if (cameraProjection[3][3] == 0.0f)
+        // The map of the environment's shadows is not seen, and takes the coarse ones of its own few texels.
+        sceneData.lodPixelsPerUnit = std::abs((environmentMap ? sceneData.projection : cameraProjection)[1][1]) * 0.5f * static_cast<float>(cameraHeight) / sceneData.pixelScale;
+        if (cameraProjection[3][3] == 0.0f && !environmentMap)
         {
             const glm::mat4 lodViewProjection = cameraProjection * cameraView;
             sceneData.lodDepthPlane = glm::vec4(lodViewProjection[0][3], lodViewProjection[1][3], lodViewProjection[2][3], lodViewProjection[3][3]);
@@ -3281,7 +3306,8 @@ namespace rasm
             }
             pushConstants.firstDraw = run.first;
             // Through a mirrored view the front faces turn clockwise, so the side to cull swaps.
-            CullMode cullMode = run.cullMode;
+            // The ground hides what is under it also where the map of the environment's shadows sees it from below.
+            CullMode cullMode = view.depthOnly && view.environmentGrid != UINT32_MAX ? CullMode::NONE : run.cullMode;
             if (view.mirrored && cullMode != CullMode::NONE)
                 cullMode = cullMode == CullMode::BACK ? CullMode::FRONT : CullMode::BACK;
             ctx.setCullMode(commandBuffer, cullMode);

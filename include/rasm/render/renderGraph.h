@@ -94,6 +94,7 @@ namespace rasm
     {
         friend class PassBuilder;
         friend class Renderer;
+        friend class ViewGraph;
     public:
                            RenderGraph(Renderer* owner) : renderer(owner) {}
                            RenderGraph(const RenderGraph&) = delete;

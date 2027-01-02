@@ -73,6 +73,7 @@ namespace rasm
         AutoExposure                autoExposure    = {};
         float                       bloomStrength   = 0.04f;
         AmbientOcclusion            ambientOcclusion = {};
+        EnvironmentShadows          environmentShadows = {};
         Grid                        grid            = {};
         ClipPlanes                  clipPlanes      = {};
     };

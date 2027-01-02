@@ -418,6 +418,24 @@ engine.setCameraController(camera, rasm::CameraController{
   </div>
 </div>
 
+<div class="api" id="setCameraEnvironmentShadows">
+  <pre class="sig">void setCameraEnvironmentShadows(CameraHandle camera, const EnvironmentShadows&amp; shadows);</pre>
+  <div class="body">
+    <p>How far the camera's views look for the roofs, walls and trees that hide the environment's light, so a room is darker than the street. They darken the environment's diffuse light and its reflections, or the constant ambient light, not the lights. They have an effect only in views with environment shadows on (<a href="engine.html#EngineConfig"><code>EngineConfig::environmentShadows</code></a>, <a href="engine.html#View"><code>View::environmentShadows</code></a> or the last parameter of <a href="engine.html#addScenePasses"><code>addScenePasses</code></a>). The values are read each frame. Another distance makes cells of another size, and they need 64 frames to fill. How it works: <a href="../guides/environment-shadows.html">Environment shadows</a>.</p>
+    <dl>
+      <dt>shadows</dt><dd>The <a href="#EnvironmentShadows"><code>EnvironmentShadows</code></a>. A distance that is not finite and above 0, or a strength outside 0 to 1, logs an error and keeps the old values.</dd>
+    </dl>
+    <pre><code>engine.setCameraEnvironmentShadows(camera, rasm::EnvironmentShadows{.distance = 64.0f}); // a cathedral</code></pre>
+  </div>
+</div>
+
+<div class="api" id="getCameraEnvironmentShadows">
+  <pre class="sig">EnvironmentShadows getCameraEnvironmentShadows(CameraHandle camera);</pre>
+  <div class="body">
+    <p>Returns the camera's environment shadow settings. An invalid handle logs an error and returns the defaults.</p>
+  </div>
+</div>
+
 <div class="api" id="resetCameraHistory">
   <pre class="sig">void resetCameraHistory(CameraHandle camera);</pre>
   <div class="body">
@@ -993,6 +1011,23 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
   </div>
 </div>
 
+<div class="api" id="EnvironmentShadows">
+  <pre class="sig">struct EnvironmentShadows
+{
+    float distance = 32.0f; // how far around the camera they reach, in world units. The detail is 1/32 of it
+    float strength = 0.8f;  // 0 to 1: the share of them that counts. The rest stands for the light of the lamps and the sun that walls send on
+
+    bool  operator==(const EnvironmentShadows&amp;) const = default;
+};</pre>
+  <div class="body">
+    <p>For <a href="#setCameraEnvironmentShadows"><code>setCameraEnvironmentShadows</code></a>, in <code>rasm/camera.h</code>.</p>
+    <dl>
+      <dt>distance</dt><dd>Half the width of the grid of 64 × 64 × 64 cells around the camera. 32 fits rooms and streets in metres. It should be longer than the longest room: where the grid ends, the whole sky is back. A hut smaller than a cell gets no shadow.</dd>
+      <dt>strength</dt><dd>0.8 leaves a fifth of the environment's light everywhere, in place of the sun's light that floors and walls send into a room. Take 1 for a cave, and less for a toy look. At 0 nothing is drawn and nothing is read.</dd>
+    </dl>
+  </div>
+</div>
+
 <div class="api" id="Camera">
   <pre class="sig">struct Camera
 {
@@ -1003,6 +1038,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
     float            meteredExposure = 1.0f;
     float            bloomStrength = 0.04f;
     AmbientOcclusion ambientOcclusion = {};
+    EnvironmentShadows environmentShadows = {};
     uint32_t         historyResets = 0;
     Grid             grid          = {};
     ClipPlanes       clipPlanes    = {};
@@ -1016,6 +1052,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
       <dt>historyResets</dt><dd>How many times <a href="#resetCameraHistory"><code>resetCameraHistory</code></a> was called; a TAA pass that sees it change drops its history.</dd>
       <dt>bloomStrength</dt><dd>The bloom's share of the tone-mapped image, 0.04 by default (<a href="#setCameraBloomStrength"><code>setCameraBloomStrength</code></a>).</dd>
       <dt>ambientOcclusion</dt><dd>How its views find the light that close surroundings hide (<a href="#setCameraAmbientOcclusion"><code>setCameraAmbientOcclusion</code></a>).</dd>
+      <dt>environmentShadows</dt><dd>How far its views look for what hides the environment's light (<a href="#setCameraEnvironmentShadows"><code>setCameraEnvironmentShadows</code></a>).</dd>
       <dt>grid</dt><dd>The reference grid its shaded views draw (<a href="#setCameraGrid"><code>setCameraGrid</code></a>).</dd>
       <dt>clipPlanes</dt><dd>The planes that cut its views (<a href="#setCameraClipPlanes"><code>setCameraClipPlanes</code></a>).</dd>
     </dl>

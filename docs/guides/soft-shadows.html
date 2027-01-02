@@ -440,7 +440,7 @@ const rasm::SceneShadow shadows[] = {
 <h3>Rules to keep</h3>
 <ul>
   <li>Code that only a soft shadow needs is behind <code>RASM_SOFT_SHADOWS</code>. Its presence alone made every other view's frame slower, also when no light used it.</li>
-  <li>The variant also holds fog and ambient occlusion, and asks for both while it runs. So three effects do not become eight sets of shaders.</li>
+  <li>The variant also holds fog, ambient occlusion and <a href="environment-shadows.html">environment shadows</a>, and asks for them while it runs. So three effects do not become eight sets of shaders.</li>
   <li>A change of the points must be looked at on a thin shadow under a large light, without TAA: that is where the dots show.</li>
 </ul>
 

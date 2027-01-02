@@ -265,7 +265,7 @@ TEST_CASE("a pack can leave an effect's shaders out, and keeps every other")
     {
         return request.source.find(rasm::OCCLUSION_DEFINE) != std::string::npos || request.source.find(rasm::FOG_DEFINE) != std::string::npos ||
                request.source.find(rasm::SOFT_SHADOWS_DEFINE) != std::string::npos ||
-               request.outputPath.find("ambientOcclusion") == 0;
+               request.outputPath.find("ambientOcclusion") == 0 || request.outputPath.find("environmentShadow") == 0;
     };
     CHECK(std::none_of(without.begin(), without.end(), usesEffect));
     std::set<std::string> kept;

@@ -7,6 +7,7 @@
 #include "platform/platform.h"
 #include "renderer/autoExposure.h"
 #include "renderer/environmentBake.h"
+#include "renderer/environmentShadow.h"
 #include "renderer/export.h"
 #include "renderer/geometryPool.h"
 #include "renderer/frameStats.h"
@@ -95,6 +96,7 @@ namespace rasm
         picks = std::make_unique<Picks>();
         exports = std::make_unique<Exports>();
         exposureMeters = std::make_unique<ExposureMeters>();
+        environmentGrids = std::make_unique<EnvironmentShadowGrids>();
         // Room for a burst of events, so a steady frame does not grow the queue (P27).
         inputState = std::make_unique<InputState>();
         inputEvents.reserve(256);

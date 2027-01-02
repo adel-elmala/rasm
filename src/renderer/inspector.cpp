@@ -451,11 +451,13 @@ namespace rasm
         glm::uvec2 sourceSize(CLUSTER_TILES_X, CLUSTER_TILES_Y);
         bool motion = false;
         bool orthographic = false;
-        // A shadow view draws from its light, a directional one's orthographic.
+        // A shadow view draws from its light, a directional one's orthographic, as the map of the environment's shadows is.
         if (entry.view != UINT32_MAX)
         {
             const SceneView &view = gpuScene->views[entry.view];
-            if (view.depthOnly && view.shadowCount > 0)
+            if (view.depthOnly && view.environmentGrid != UINT32_MAX)
+                orthographic = true;
+            else if (view.depthOnly && view.shadowCount > 0)
                 orthographic = registry.lights[view.shadows[0].light.index].type == LightType::DIRECTIONAL;
             else
                 orthographic = registry.cameras[view.camera.index].projection.type == CameraProjection::Type::ORTHOGRAPHIC;

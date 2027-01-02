@@ -106,7 +106,7 @@ namespace rasm
         for (uint32_t i = 0; i < MAX_SCENE_VIEWS; ++i)
         {
             const SceneView &view = gpuScene->views[i];
-            const uint32_t own = viewGraph && viewGraph->draws(view.scene, view.camera, view.renderTarget) ? 1 : 0;
+            const uint32_t own = viewGraph && viewGraph->draws(i) ? 1 : 0;
             if (view.graphs <= own || !((scene.isValid() && view.scene == scene) || (camera.isValid() && view.camera == camera)))
                 continue;
             spdlog::error("{}: {} render graph(s) draw view {} (scene {}, camera {}) with it. Destroy those graphs first, or let them go out of scope.", caller,
@@ -129,6 +129,7 @@ namespace rasm
             viewGraph->release(scene, {});
         destroySceneParticleEmitters(scene);
         destroySceneDecals(scene);
+        destroyEnvironmentGrids(scene, {});
 
         // Its index goes to the next scene, so no entity or light may keep its bit.
         const auto bit = static_cast<uint16_t>(1u << scene.index);

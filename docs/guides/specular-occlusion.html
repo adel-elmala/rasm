@@ -435,7 +435,7 @@
   <tr><td>The lean</td><td>Two numbers in the blue and alpha channel of the occlusion target, in the axes of <code>getLeanFrame</code>. The passes build these axes from the depth's normal, the shading from the mesh's normal.</td></tr>
   <tr><td>Margin</td><td>The first 3 % that are hidden do not count for a reflection.</td></tr>
   <tr><td>The neighbours</td><td>Half of the irradiance at −r, times the diffuse share.</td></tr>
-  <tr><td>Reach</td><td>The occlusion's radius, 0.5 units by default. A roof or a wall further away hides nothing (<code>D23</code>).</td></tr>
+  <tr><td>Reach</td><td>The occlusion's radius, 0.5 units by default. What hides the sky from farther away, a roof or a wall, is found by <a href="environment-shadows.html">environment shadows</a>.</td></tr>
   <tr><td>Cost</td><td>About 0.1 ms in Sponza and 0.15 ms in Bistro on top of ambient occlusion (M4 Pro, Metal, 1920 × 1080).</td></tr>
 </table>
 </div>

@@ -179,6 +179,7 @@ namespace
         bool taa = false;
         bool bloom = false;
         bool occlusion = false; // ambient occlusion
+        bool environmentShadows = false;
         bool autoExposure = false;
         rasm::DebugView view = rasm::DebugView::NONE;
         uint32_t frames = 4;                 // rendered before the frame that is read
@@ -2490,6 +2491,10 @@ namespace
         {.name = "occlusion",     .build = buildSponza,        .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
          .metalFraction = 0.031},
         {.name = "occlusion_ortho", .build = buildHelmetOrtho, .occlusion = true, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.014},
+        // The arcade's vaults see little of the sky. 66 frames ask every direction once; far away, the cells are the same.
+        {.name = "environment_shadows", .build = buildSponza,  .environmentShadows = true, .frames = 66, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249,
+         .metalThreshold = 16, .metalFraction = 0.031},
+        {.name = "environment_shadows_far", .build = buildSponza, .environmentShadows = true, .frames = 66, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.004, .sameAs = "environment_shadows"},
         // The arcade is dark: its exposure goes up, by what its tiles measure. The brighter image shows more of sponza's
         // filtering differences: 2.64 % of the pixels past 16 levels on WARP, 3.3 % on an Apple M4.
         {.name = "auto_exposure", .build = buildSponza,        .autoExposure = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0274, .webgpuThreshold = 16, .webgpuFraction = 0.034, .metalThreshold = 16,
@@ -2831,7 +2836,7 @@ namespace
         for (uint32_t i = 0; i < shadowCount; ++i)
             if (!shadows[i].map.isValid())
                 return false;
-        if (!engine.addScenePasses(graph, content.scene, camera, sceneTarget, shadows, shadowCount, nullptr, 0, test.occlusion))
+        if (!engine.addScenePasses(graph, content.scene, camera, sceneTarget, shadows, shadowCount, nullptr, 0, test.occlusion, test.environmentShadows))
             return false;
         rasm::RenderTargetHandle resolved = sceneTarget;
         if (test.samples > 1)
@@ -3060,6 +3065,37 @@ namespace
         return failures;
     }
 
+    // The environment's shadows through Engine::render: frames in which nothing reads the grid (a debug view, clip planes),
+    // and a scene and a camera that can be destroyed afterwards. Returns how many checks failed.
+    uint32_t checkEnvironmentShadowViews(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const ImageTest &test)
+    {
+        const rasm::SceneHandle scene = engine.createScene();
+        const rasm::EntityHandle cube = engine.createEntity("cube", assets.cube);
+        engine.addEntityToScene(scene, cube);
+        const rasm::CameraHandle viewer = engine.createCamera(engine.getCameraProjection(camera), rasm::Transform{.position = glm::dvec3(0.0, 0.0, 5.0)});
+        const rasm::View view = {.scene = scene, .camera = viewer, .environmentShadows = rasm::ViewToggle::ON};
+        rasm::ClipPlanes clip = {.count = 1};
+        for (int frame = 0; frame < 12; ++frame)
+        {
+            engine.setDebugView(frame / 3 == 1 ? rasm::DebugView::NORMALS : rasm::DebugView::NONE);
+            clip.count = frame / 3 == 2 ? 1 : 0;
+            engine.setCameraClipPlanes(viewer, clip);
+            engine.render(&view, 1);
+        }
+        engine.destroyCamera(viewer);
+        engine.destroyScene(scene);
+        engine.destroyEntity(cube);
+        // A destroyed object's index goes to the next one.
+        const rasm::SceneHandle nextScene = engine.createScene();
+        const rasm::CameraHandle nextCamera = engine.createCamera(engine.getCameraProjection(camera), {});
+        const bool destroyed = nextScene.index == scene.index && nextCamera.index == viewer.index;
+        engine.destroyCamera(nextCamera);
+        engine.destroyScene(nextScene);
+        if (!destroyed)
+            std::printf("  %s: the scene or the camera of a view with environment shadows was not destroyed\n", test.name);
+        return destroyed ? 0 : 1;
+    }
+
     bool renderTest(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const ImageTest &test, std::vector<BuiltContent> &built, rasm::ReadbackImage &image,
                     AllocationCount &steady, uint32_t &pickFailures)
     {
@@ -3215,6 +3251,8 @@ namespace
             pickFailures += checkPointer(engine, *content, camera, test, graph);
         if (content->tiles && taken)
             pickFailures += checkTileScenes(engine, assets, *content, camera, test);
+        if (test.environmentShadows && test.sameAs == nullptr && taken)
+            pickFailures += checkEnvironmentShadowViews(engine, assets, camera, test);
         engine.setDebugView(rasm::DebugView::NONE);
         engine.setMeshletPath(rasm::MeshletPath::OFF);
         return taken;
