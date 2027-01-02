@@ -293,7 +293,9 @@ jobs:
         run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }} --shard ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && '--suite pr --timeout 3600' || '--timeout 7200' }}
 
       # The example game on D3D12, which no other job draws: a moment of its demo with a shade in sight, every effect on, the
-      # debug layer, and its sound into a WAV file (the runner has no audio device).
+      # debug layer, and its sound into a WAV file (the runner has no audio device). Without GPU-based validation: with it and
+      # every effect at once, WARP takes up to 15 GB and loses the device in the first frame (B71). The image tests run each
+      # effect with it. The pack's path is absolute, since a relative one starts at the executable's folder.
       - name: The example game on WARP
         id: game
         if: ${{ matrix.tests == 'warp' && matrix.shard == '1/2' && !cancelled() && steps.build-release.outcome == 'success' }}
@@ -301,7 +303,8 @@ jobs:
           dir=build/${{ matrix.release }}
           mkdir -p $dir/image-tests/game
           export RASM_D3D12_WARP=$(python tools/image_tests.py --backend d3d12 --warp --fetch-only | tail -1 | tr -d '\r')
-          $dir/examples/42_fox_game --backend d3d12 --shader-pack $dir/examples/cooked/shaders.dxil.rpak --headless --skip 20 --frames 12 --wav $dir/image-tests/game/game.wav --out $dir/image-tests/game/game.png 2>&1 | tee $dir/image-tests/game/game.log
+          export RASM_D3D12_GPU_VALIDATION=0
+          $dir/examples/42_fox_game --backend d3d12 --shader-pack "$(cygpath -m "$PWD")/$dir/examples/cooked/shaders.dxil.rpak" --headless --skip 20 --frames 12 --wav $dir/image-tests/game/game.wav --out $dir/image-tests/game/game.png 2>&1 | tee $dir/image-tests/game/game.log
           test "${PIPESTATUS[0]}" = 0
           test -s $dir/image-tests/game/game.wav
           grep -q "D3D12 adapter" $dir/image-tests/game/game.log

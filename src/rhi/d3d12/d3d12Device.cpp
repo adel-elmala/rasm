@@ -29,6 +29,9 @@ namespace rasm::rhi
         // d3d10warp.dll (the Microsoft.Direct3D.WARP NuGet package's), which is loaded first, or any other value for the
         // WARP that Windows has.
         constexpr const wchar_t *WARP_VARIABLE = L"RASM_D3D12_WARP";
+        // The environment variable that, at 0, leaves GPU-based validation out of enableValidation: the debug layer stays. A
+        // heavy frame does not finish on WARP with it (B71).
+        constexpr const wchar_t *GPU_VALIDATION_VARIABLE = L"RASM_D3D12_GPU_VALIDATION";
 
         // The formats of a texture's resource and its views. A sampled depth is made typeless, so it can have its depth
         // view and a view that samples the depth as a color; so is an sRGB texture with an encoded view, for its sRGB and
@@ -540,7 +543,7 @@ namespace rasm::rhi
             if (SUCCEEDED(deviceFactory->GetConfigurationInterface(CLSID_D3D12Debug, IID_PPV_ARGS(&debug))))
             {
                 debug->EnableDebugLayer();
-                debug->SetEnableGPUBasedValidation(TRUE);
+                debug->SetEnableGPUBasedValidation(getEnvironment(GPU_VALIDATION_VARIABLE) != L"0");
             }
             else
             {
@@ -622,7 +625,8 @@ namespace rasm::rhi
         }
         spdlog::info("D3D12 adapter: {}{} (Agility SDK {}, unrestricted copy pitch {}, GPU upload heap {}, mesh shaders {}, 64-bit atomics {}, validation {}).", name,
                      warpFile, D3D12_SDK_VERSION, unrestrictedCopyPitch ? "yes" : "no", gpuUploadHeap ? "yes" : "no", meshShaders ? "yes" : "no", int64Atomics ? "yes" : "no",
-                     validation ? "debug layer and GPU-based" : "off");
+                     !validation ? "off" : getEnvironment(GPU_VALIDATION_VARIABLE) == L"0" ? "debug layer only"
+                                                                                           : "debug layer and GPU-based");
         device->SetName(L"RASM Device");
         return true;
     }
