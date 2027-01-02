@@ -210,7 +210,7 @@ int main()
 
 ## Examples
 
-The [`examples/`](examples) folder has 41 programs, each built around one feature. Some highlights:
+The [`examples/`](examples) folder has 44 programs, each built around one feature. Some highlights:
 
 | Example | Shows |
 |---|---|

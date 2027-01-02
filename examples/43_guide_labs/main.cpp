@@ -29,7 +29,7 @@
 //     --every 1         every pixel shades every light, as without clusters; read only at the start
 //     --heat 1          the number of lights each pixel shades, as a color
 //   --scene edges       a fence, wires and a turning wheel, for the guides on anti-aliasing
-//     --aa N            0 none, 1 MSAA with 4 samples, 2 TAA (0)
+//     --aa N            0 none, 1 MSAA with 4 samples, 2 TAA (2)
 //   --moving 0          stands still
 //
 // In a page two more settings belong to the page alone: zoom (with zoomX and zoomY, 0 to 1) shows a part of the picture with
@@ -93,7 +93,13 @@ EM_JS(double, getPageSetting, (const char* name, double value), {
     if (!Module.settings) {
         Module.settings = {};
         for (const [key, text] of new URLSearchParams(location.search)) Module.settings[key] = Number(text);
-        addEventListener("message", (event) => { if (event.source === parent && event.data?.rasmSettings) Object.assign(Module.settings, event.data.rasmSettings); });
+        addEventListener("message", (event) => {
+            const sent = event.source === parent && event.data?.rasmSettings;
+            if (!sent) return;
+            // The frames of a report all have the same settings, and none is from before a pause.
+            if (Object.keys(sent).some((key) => sent[key] !== Module.settings[key])) Module.reportStart = undefined;
+            Object.assign(Module.settings, sent);
+        });
     }
     return Module.settings[UTF8ToString(name)] ?? value;
 });
@@ -108,10 +114,24 @@ EM_JS(void, zoomCanvas, (double zoom, double x, double y), {
     style.imageRendering = zoom > 1 ? "pixelated" : "";
 });
 
-// Tells the guide that frames are on the screen, and what they took.
-EM_JS(void, reportToGuide, (double frameMs, double lightsVisible, double lightsDropped), {
-    if (parent !== window) parent.postMessage({rasmFrame: {frameMs, lightsVisible, lightsDropped}}, "*");
+// Called in each frame. Tells the guide twice a second that frames are on the screen, with their mean time and settings.
+// The mean: when the GPU is the limit, a browser's frames come in turn short and long.
+EM_JS(void, reportToGuide, (double lightsVisible, double lightsDropped), {
+    if (parent === window) return;
+    const now = performance.now();
+    if (Module.reportStart === undefined) {
+        Module.reportStart = now;
+        Module.reportFrames = 0;
+        return;
+    }
+    ++Module.reportFrames;
+    if (now - Module.reportStart < 500) return;
+    parent.postMessage({rasmFrame: {frameMs: (now - Module.reportStart) / Module.reportFrames, lightsVisible, lightsDropped, settings: Module.settings}}, "*");
+    Module.reportStart = now;
+    Module.reportFrames = 0;
 });
+
+EM_JS(double, getPageCanvasHeight, (), { return document.getElementById("canvas").clientHeight * devicePixelRatio; });
 // clang-format on
 #endif
 
@@ -323,9 +343,11 @@ namespace
         return lights;
     }
 
-    // Returns the turning wheel's spokes and rim, in the wheel's own frame.
-    std::vector<std::pair<rasm::EntityHandle, rasm::Transform>> buildEdges(rasm::Engine &engine, rasm::SceneHandle scene, const Parts &parts)
+    // Returns the turning wheel's spokes and rim, in the wheel's own frame. The wires are as thick as a pixel
+    // is 10 m away in a picture of this height: the nearest starts at 8 m, so they are thin on a dense screen too.
+    std::vector<std::pair<rasm::EntityHandle, rasm::Transform>> buildEdges(rasm::Engine &engine, rasm::SceneHandle scene, const Parts &parts, float height)
     {
+        const float wire = 10.0f * 2.0f * std::tan(0.5f * glm::radians(FOV_Y)) / height;
         const rasm::MaterialHandle grass = createColorMaterial(engine, glm::vec3(0.16f, 0.22f, 0.07f), 0.95f);
         const rasm::MaterialHandle dark = createColorMaterial(engine, glm::vec3(0.04f), 0.6f);
         const rasm::MaterialHandle red = createColorMaterial(engine, glm::vec3(0.55f, 0.05f, 0.03f), 0.5f);
@@ -356,7 +378,7 @@ namespace
                 const auto hang = [&](int i)
                 { const float t = static_cast<float>(i) / PIECES; return glm::mix(from, to, t) - glm::vec3(0.0f, 2.4f * t * (1.0f - t), 0.0f); };
                 for (int i = 0; i < PIECES; ++i)
-                    addPart(engine, scene, parts.cube, dark, makeBar(hang(i), hang(i + 1), 0.02f));
+                    addPart(engine, scene, parts.cube, dark, makeBar(hang(i), hang(i + 1), wire));
             }
         }
         // A house whose roof and boards are nearly level, which makes long steps.
@@ -435,7 +457,12 @@ int main(int argc, char **argv)
     }
     else
     {
-        wheel = buildEdges(engine, scene, parts);
+        float height = static_cast<float>(HEIGHT);
+#if defined(__EMSCRIPTEN__)
+        if (!args.headless)
+            height = static_cast<float>(getPageCanvasHeight());
+#endif
+        wheel = buildEdges(engine, scene, parts, height);
         sun = addDay(engine, scene, glm::vec3(0.4f, 0.6f, 0.5f));
         engine.setCameraTransform(camera, lookAt(glm::vec3(0.0f, 1.7f, 0.0f), glm::vec3(0.0f, 2.6f, -10.0f)));
     }
@@ -450,11 +477,8 @@ int main(int argc, char **argv)
         while (getPageSetting("paused", 0.0) != 0.0)
             emscripten_sleep(100);
         zoomCanvas(getPageSetting("zoom", 1.0), getPageSetting("zoomX", 0.5), getPageSetting("zoomY", 0.5));
-        if (args.frame % 30 == 0)
-        {
-            const rasm::FrameStats &stats = engine.getFrameStats();
-            reportToGuide(stats.frameMs, stats.lightsVisible, stats.lightsDropped);
-        }
+        const rasm::FrameStats &stats = engine.getFrameStats();
+        reportToGuide(stats.lightsVisible, stats.lightsDropped);
 #endif
         time += setting("moving", 1.0f) * (args.headless ? 1.0f / 60.0f : std::min(engine.getDeltaTime(), 0.1f));
         engine.pollEvents();
@@ -508,7 +532,7 @@ int main(int argc, char **argv)
                 rasm::Light light = engine.getLight(moving.light);
                 light.position = glm::dvec3(moving.home + glm::vec3(std::cos(angle), 0.0f, std::sin(angle)) * moving.radius);
                 light.range = range;
-                light.intensity = 0.12f * range * range;
+                light.intensity = 1.47f;
                 engine.updateLight(moving.light, light);
                 engine.updateTransform(moving.marker, makeTransform(glm::vec3(light.position), glm::vec3(0.1f)));
             }
@@ -517,7 +541,7 @@ int main(int argc, char **argv)
         else
         {
             const rasm::AntiAliasing modes[] = {rasm::AntiAliasing::NONE, rasm::AntiAliasing::MSAA_4X, rasm::AntiAliasing::TAA};
-            view.antiAliasing = modes[static_cast<int>(std::clamp(setting("aa", 0.0f), 0.0f, 2.0f))];
+            view.antiAliasing = modes[static_cast<int>(std::clamp(setting("aa", 2.0f), 0.0f, 2.0f))];
             const glm::quat turn = glm::angleAxis(0.4f * time, glm::vec3(0.0f, 0.0f, 1.0f));
             for (const auto &[bar, local] : wheel)
                 engine.updateTransform(bar, makeTransform(glm::vec3(0.0f, 3.2f, -13.0f) + turn * glm::vec3(local.position), local.scale, turn * local.rotation));

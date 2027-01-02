@@ -121,11 +121,11 @@ RasmLab.register("csm-live", function (lab) {
     const lambda = lab.slider({ label: "Split mix (lambda)", min: 0, max: 1, step: 0.05, value: 0.7, format: function (v) { return v.toFixed(2); } });
     const distance = lab.slider({ label: "Shadow distance", min: 20, max: 200, step: 5, value: 60, format: function (v) { return `${v} m`; } });
     const lines = lab.toggle({ label: "Show where each cascade ends", value: false });
-    const nearOut = lab.readout("one texel, 3 m away");
+    const nearOut = lab.readout("one texel, 6 m away");
     const farOut = lab.readout("one texel, at the far end");
     const memoryOut = lab.readout("memory of the maps");
     const note = lab.note();
-    const taskFar = lab.task("Trees 100 m away have a shadow, and a texel 3 m away is still under 1 cm.");
+    const taskFar = lab.task("Trees 100 m away have their full shadow, and a texel 6 m away is still under 1.5 cm.");
     const taskSmall = lab.task("The same with 16 MB.");
 
     const NEAR = 0.1;
@@ -145,17 +145,19 @@ RasmLab.register("csm-live", function (lab) {
         const texels = Number(size.value);
         const ends = [NEAR];
         for (let i = 1; i <= n; i++) ends.push(i === n ? far : lambda.value * NEAR * Math.pow(far / NEAR, i / n) + (1 - lambda.value) * (NEAR + (far - NEAR) * i / n));
-        const at = ends.findIndex(function (end) { return end >= 3; });
+        const at = ends.findIndex(function (end) { return end >= 6; });
         const near = texel(ends[at - 1], ends[at], texels);
         const last = texel(ends[n - 1], far, texels);
-        const megabytes = n * texels * texels * 4 / 1048576;
-        nearOut.set(`${near.toFixed(near < 1 ? 2 : 1)} cm`, near < 1 ? "ok" : near > 3 ? "bad" : "");
+        // The cascades share one map, in cells: one, two side by side, or two by two. Three leave a cell empty.
+        const megabytes = (n > 2 ? 4 : n) * texels * texels * 4 / 1048576;
+        nearOut.set(`${near.toFixed(near < 2 ? 2 : 1)} cm`, near < 1.5 ? "ok" : near > 3 ? "bad" : "");
         farOut.set(`${last.toFixed(1)} cm`);
         memoryOut.set(`${megabytes} MB`);
         if (near > 3) note.set("The bars of the railing are 3 cm thick. A texel is larger than that, so their shadows melt into one.", "bad");
         else if (far < 40) note.set("The shadows end close by. Watch them appear in front of you.", "bad");
-        else note.set(`Cascade ${at - 1} covers the ground 3 m away.`, near < 1 ? "ok" : "");
-        taskFar.reach(live.frame && far >= 100 && near < 1);
-        taskSmall.reach(live.frame && far >= 100 && near < 1 && megabytes <= 16);
+        else note.set(`Cascade ${at - 1} covers the ground 6 m away, where the railing's shadow lies.`, near < 1.5 ? "ok" : "");
+        // The last tenth of the distance fades out.
+        taskFar.reach(live.frame && 0.9 * far >= 100 && near < 1.5);
+        taskSmall.reach(live.frame && 0.9 * far >= 100 && near < 1.5 && megabytes <= 16);
     });
 });

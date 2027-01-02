@@ -36,8 +36,13 @@ const keepError = (text) => {
     const error = text.match(/\[(?:error|critical)\] (.*)/)?.[1];
     if (error && (!Module.stopCause || error.includes("device was lost"))) Module.stopCause = error;
 };
-const stopped = (why) => { if (!missing) statusLine.textContent = "The program stopped: " + why; };
-if (missing) statusLine.textContent = "This browser has no " + missing + ".";
+// Inside a guide, the guide says it: it takes the page away and shows its picture again.
+const say = (text) => {
+    statusLine.textContent = text;
+    if (parent !== window) parent.postMessage({rasmStopped: text}, "*");
+};
+const stopped = (why) => { if (!missing) say("The program stopped: " + why); };
+if (missing) say("This browser has no " + missing + ".");
 addEventListener("error", (event) => stopped(event.message));
 addEventListener("unhandledrejection", (event) => stopped(event.reason?.message ?? event.reason));
 // A pack compressed by tools/web_site.py: gzip over every different line, then the steps from one line to the next.
@@ -76,7 +81,7 @@ var Module = {
             Module.FS.writeFile("/shaders.wgsl.rpak", pack, {canOwn: true});
             statusLine.textContent = "Starting the renderer...";
             Module.removeRunDependency("shaders");
-        }).catch((error) => { statusLine.textContent = "Failed to load the shaders: " + error.message; });
+        }).catch((error) => say("Failed to load the shaders: " + error.message));
     }],
 };
 </script>

@@ -142,7 +142,7 @@ RasmLab.register("alpha-to-coverage", function (lab) {
 
 // RASM itself draws thin things in front of a bright sky, with each kind of anti-aliasing.
 RasmLab.register("edges-live", function (lab) {
-    const PLACES = { all: [1, 0.5, 0.5], fence: [7, 0.36, 0.6], wires: [7, 0.63, 0.3], wheel: [7, 0.53, 0.44] };
+    const PLACES = { all: [1, 0.5, 0.5], fence: [7, 0.36, 0.6], wires: [7, 0.68, 0.28], wheel: [7, 0.53, 0.44] };
     const live = lab.live({
         scene: "edges",
         picture: "edges.jpg",

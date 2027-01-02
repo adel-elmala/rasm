@@ -154,10 +154,10 @@ RasmLab.register("lights-live", function (lab) {
         visibleOut.set(frame ? String(frame.lightsVisible) : "–");
         droppedOut.set(frame && shaded.value === "cluster" ? String(frame.lightsDropped) : "–", frame && frame.lightsDropped > 0 ? "bad" : "");
         if (!frame) note.set("The numbers come from the renderer: run it first.");
-        else if (frame.lightsDropped > 0 && shaded.value === "cluster") note.set("A cluster holds 256 lights. The others are missing in it, so its edges show as dark squares.", "bad");
+        else if (frame.lightsDropped > 0 && shaded.value === "cluster") note.set("A cluster holds 256 lights. The others are missing there, so the picture is a little too dark.", "bad");
         else if (shaded.value === "all") note.set("Every pixel works through the whole list, also for lights at the other end of the yard.", "bad");
-        else note.set("The time never goes below your screen's refresh, 16.7 ms at 60 Hz: the browser waits for it.");
-        if (frame && lights.value === 1000) measured[shaded.value] = true;
+        else note.set("The mean time of a frame never goes below your screen's refresh, 16.7 ms at 60 Hz: the browser waits for it.");
+        if (frame && frame.settings.lights === 1000) measured[frame.settings.every ? "all" : "cluster"] = true;
         taskAll.reach(measured.cluster && measured.all);
         taskFull.reach(frame && shaded.value === "cluster" && frame.lightsDropped > 0);
     });
