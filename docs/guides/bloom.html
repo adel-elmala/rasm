@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bloom · RASM</title>
-<meta name="description" content="How bloom works: light brighter than white spreads like it does in a real lens. A blur at many sizes made cheaply with a chain of half-size images, the 13-tap down filter and the Karis average, the tent up filter, mixing it in without a threshold so the light's total stays the same, small images, pitfalls. Then how RASM does it with compute passes that write images in the render graph.">
+<meta name="description" content="How bloom works: light brighter than white spreads like it does in a real lens. A blur at many sizes made cheaply with a chain of half-size images, the 13-tap down filter and the Karis average against fireflies, the tent up filter, mixing it in without a threshold, small images, a worked example, what goes wrong. Then how RASM does it with compute passes that write images in the render graph.">
 <meta name="rasm-sources" content="src/renderer/bloom.cpp src/renderer/bloom.h shaders/passes/bloom.slang shaders/passes/toneMap.slang src/renderer/toneMap.cpp src/renderer/viewGraph.cpp src/renderer/renderGraph.cpp src/rhi/renderContext.cpp include/rasm/renderer.h include/rasm/camera.h include/rasm/types.h include/rasm/render/resource.h src/scene/camera.cpp src/renderer/uberMaterialTypes.h examples/09_gltf_materials/main.cpp tests/bloomTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
@@ -33,14 +33,19 @@
 <h1>Bloom</h1>
 <p class="lead">A screen cannot show light brighter than white. A real camera or eye shows it anyway: very bright light spreads into a soft glow around it. <b>Bloom</b> copies that glow. It blurs the image at many sizes, from a few pixels to a large part of the screen, and mixes a small share of the blur back in. This page explains why the blur has many sizes, how a chain of half-size images makes it cheap, the two filters of the chain, and how to mix it in without making the image brighter. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> The sun and a desk lamp are the same white on the screen. How can the image still say which one is brighter?</p>
+  <p><b>Read first</b> <a href="tone-mapping.html">Tone mapping</a> (light above 1, and the curve that maps it to the screen) and <a href="mipmaps-sampling.html">Mipmaps and sampling</a> (half-size images, bilinear reads).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>After tone mapping, a lamp 16 times brighter than white and one 256 times brighter look the same. A <b>glow</b> around them shows how bright they are.</li>
     <li>A real lens spreads light as a <b>sharp core with a long, faint tail</b>. One blur cannot make that shape; a <b>sum of blurs</b> of growing size can.</li>
-    <li>A chain of images, each <b>half the size</b> of the one before, gives those blurs for about 8 texture reads per screen pixel, where one wide blur would need hundreds.</li>
-    <li>Going down, a <b>13-tap filter</b> halves the image without flicker; the first step uses a <b>Karis average</b> so one very bright pixel cannot flash. Going up, a <b>tent filter</b> adds each level to the one above.</li>
-    <li>Mix it in with <code class="lang-text">lerp(scene, bloom, strength)</code>, no threshold: the light's total stays the same, and only very bright light shows a glow.</li>
+    <li>A chain of images, each <b>half the size</b> of the one before, gives those blurs for about 8 texture reads per screen pixel. One wide blur would need hundreds.</li>
+    <li>Going down, a <b>13-tap filter</b> halves the image without flicker; the first step uses a <b>Karis average</b>, so that one very bright pixel does not make a glow that flashes. Going up, a <b>tent filter</b> adds each level to the one above.</li>
+    <li>Mix it in with <code class="lang-text">lerp(scene, bloom, strength)</code>, no threshold. It spreads light and adds none, and only very bright light shows a glow.</li>
   </ul>
 </div>
 
@@ -51,10 +56,10 @@
 <div class="split">
   <div class="bad">
     <svg viewBox="0 0 320 140" role="img" aria-label="Three lamps of brightness 1, 16 and 256 drawn as the same white disc on a dark background, with no glow.">
-      <rect x="10" y="10" width="300" height="100" rx="6" class="solid"/>
-      <circle cx="70" cy="60" r="10" class="lit"/>
-      <circle cx="160" cy="60" r="10" class="lit"/>
-      <circle cx="250" cy="60" r="10" class="lit"/>
+      <rect x="10" y="10" width="300" height="100" rx="6" fill="rgb(48,48,52)"/>
+      <circle cx="70" cy="60" r="10" fill="rgb(255,255,255)"/>
+      <circle cx="160" cy="60" r="10" fill="rgb(255,255,255)"/>
+      <circle cx="250" cy="60" r="10" fill="rgb(255,255,255)"/>
       <text x="70" y="130" class="mid small">1 → 202</text>
       <text x="160" y="130" class="mid small">16 → 254</text>
       <text x="250" y="130" class="mid small">256 → 255</text>
@@ -64,14 +69,14 @@
   </div>
   <div class="good">
     <svg viewBox="0 0 320 140" role="img" aria-label="The same three lamps with a glow that grows with their brightness: almost none around 1, a small halo around 16, a wide halo around 256.">
-      <rect x="10" y="10" width="300" height="100" rx="6" class="solid"/>
-      <circle cx="160" cy="60" r="20" class="light o-25"/>
-      <circle cx="250" cy="60" r="44" class="light o-25"/>
-      <circle cx="250" cy="60" r="28" class="light o-25"/>
-      <circle cx="250" cy="60" r="18" class="light o-50"/>
-      <circle cx="70" cy="60" r="10" class="lit"/>
-      <circle cx="160" cy="60" r="10" class="lit"/>
-      <circle cx="250" cy="60" r="10" class="lit"/>
+      <rect x="10" y="10" width="300" height="100" rx="6" fill="rgb(48,48,52)"/>
+      <circle cx="160" cy="60" r="20" fill="rgb(70,70,70)"/>
+      <circle cx="250" cy="60" r="44" fill="rgb(62,62,62)"/>
+      <circle cx="250" cy="60" r="28" fill="rgb(95,95,95)"/>
+      <circle cx="250" cy="60" r="18" fill="rgb(150,150,150)"/>
+      <circle cx="70" cy="60" r="10" fill="rgb(255,255,255)"/>
+      <circle cx="160" cy="60" r="10" fill="rgb(255,255,255)"/>
+      <circle cx="250" cy="60" r="10" fill="rgb(255,255,255)"/>
       <text x="70" y="130" class="mid small">1</text>
       <text x="160" y="130" class="mid small">16</text>
       <text x="250" y="130" class="mid small">256</text>
@@ -81,7 +86,7 @@
   </div>
 </div>
 
-<p>The glow is not a trick of games. In a camera, a little light scatters in the glass, the coatings and the dust, and in the eye it scatters in the cornea and the lens. Most of a point's light lands where it should; a small part spreads over a wide area. Around a dim light that part is too faint to see. Around the sun it is brighter than the sky next to it.</p>
+<p>The glow is real. In a camera a little light scatters in the glass and on the dust, and in the eye it scatters in the cornea, the lens and the retina. Most of a point's light lands where it should; a small part spreads over a wide area. Around a dim light that part is too faint to see. Around the sun it is brighter than the sky next to it.</p>
 
 <h2 id="shape"><span class="n">2</span>The shape of the glow: a sum of blurs</h2>
 
@@ -112,7 +117,7 @@
     <text x="60" y="26" class="small">share of the point's light per pixel, log scale: one grid line = 10 times</text>
     <text x="700" y="225" class="end small t-faint">the curves are Gaussians of standard deviation 2 to 64 pixels</text>
   </svg>
-  <figcaption>Near the point the narrow blurs win: a sharp core. Far away only the widest blur is left: a long tail. A chain of half-size images gives exactly such a set of blurs, one per level.</figcaption>
+  <figcaption>Near the point the narrow blurs win: a sharp core. Far away only the widest blur is left: a long tail. A chain of half-size images gives such a set of blurs, one per level.</figcaption>
 </figure>
 
 <h2 id="chain"><span class="n">3</span>The chain: blurs at many sizes, cheaply</h2>
@@ -179,12 +184,12 @@
   <figcaption>Sizes for a 1920 × 1080 scene. Each down level is a blur of the scene (the levels are blurrier the smaller they are); the up chain sums them, like the sum of blurs above.</figcaption>
 </figure>
 
-<p>Every level has a quarter of the pixels of the one above, so the whole chain costs about a third of one more pass at the first level's size:</p>
+<p>Every level has a quarter of the pixels of the one above, so all the levels after the first cost together only a third of the first:</p>
 
 <div class="stats">
   <div><b>≈ 4.3</b><span>reads per screen pixel, going down</span><small>13 taps × (1/4 + 1/16 + … + 1/4096)</small></div>
   <div><b>≈ 3.3</b><span>reads per screen pixel, going up</span><small>10 taps × (1/4 + 1/16 + … + 1/1024)</small></div>
-  <div><b>≈ 540</b><span>reads per pixel for one blur of radius 135 px</span><small>a separable Gaussian: 2 × 271 taps</small></div>
+  <div><b>≈ 940</b><span>reads per pixel for one Gaussian as wide as the last level</span><small>standard deviation 78 px, cut at 3 times that: 2 passes of 471 taps</small></div>
 </div>
 
 <h2 id="down"><span class="n">4</span>Going down: the 13-tap filter</h2>
@@ -210,10 +215,10 @@
     <circle cx="210" cy="60" r="5" class="mem"/><text x="216" y="54" class="small">c</text>
     <circle cx="90" cy="120" r="5" class="mem"/><text x="84" y="124" class="end small">d</text>
     <circle cx="150" cy="120" r="6" class="accent"/><text x="158" y="116" class="small">e</text>
-    <circle cx="210" cy="120" r="5" class="mem"/><text x="216" y="124" class="small">f</text>
+    <circle cx="210" cy="120" r="5" class="mem"/><text x="221" y="124" class="small">f</text>
     <circle cx="90" cy="180" r="5" class="mem"/><text x="84" y="192" class="end small">g</text>
     <circle cx="150" cy="180" r="5" class="mem"/><text x="150" y="196" class="mid small">h</text>
-    <circle cx="210" cy="180" r="5" class="mem"/><text x="216" y="192" class="small">i</text>
+    <circle cx="210" cy="180" r="5" class="mem"/><text x="221" y="192" class="small">i</text>
     <circle cx="120" cy="90" r="5" class="gpu"/><text x="114" y="86" class="end small">j</text>
     <circle cx="180" cy="90" r="5" class="gpu"/><text x="186" y="86" class="small">k</text>
     <circle cx="120" cy="150" r="5" class="gpu"/><text x="114" y="162" class="end small">l</text>
@@ -224,7 +229,7 @@
     <text x="316" y="54" class="title">weights</text>
     <text x="316" y="80" class="mono small">inner box   (j + k + l + m) / 4    × 0.5</text>
     <text x="316" y="100" class="mono small">4 corners   (a + b + d + e) / 4    × 0.125</text>
-    <text x="316" y="118" class="mono small">            (b + c + e + f) / 4, …  × 0.125</text>
+    <text x="398" y="118" class="mono small">(b + c + e + f) / 4, …  × 0.125</text>
     <text x="316" y="146" class="small">Per tap: e 1/8, j k l m 1/8, b d f h 1/16, a c g i 1/32.</text>
     <text x="316" y="166" class="small">Per texel along a row: 1, 3, 4, 4, 3, 1 sixteenths.</text>
     <text x="316" y="186" class="small">The weights add up to 1, so a flat image stays flat.</text>
@@ -232,44 +237,105 @@
   <figcaption>13 reads instead of 36, because bilinear filtering averages each 2 × 2 for free. The overlap with the neighbours' footprints is what stops the blinking.</figcaption>
 </figure>
 
-<h3>The first level: the Karis average</h3>
+<h3 id="karis">The first level: the Karis average</h3>
 
-<p>A scene can hold a single pixel that is far brighter than the rest: a sparkle of specular light on a tiny bump, called a <b>firefly</b>. The blur spreads it into a large, bright blob, and as the pixel comes and goes from frame to frame, the blob flashes. The first down step therefore weights each of the five boxes by 1 / (1 + its brightness) (Karis 2013), so one box with a firefly cannot outweigh the others. Here, a firefly of 1000 on a background of 0.1:</p>
+<p>A scene can hold a single pixel that is far brighter than the rest: a small point of reflected light on a tiny bump, called a <b>firefly</b>. The blur spreads it into a large, bright blob. The pixel comes and goes from frame to frame, and the blob flashes. So the first down step counts very bright taps less. Here, one pixel of 1000 on a background of 0.05, and three new texels around it:</p>
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="Plain weights: the new texel is 125 when the firefly is in the inner box, and 31 when it moves one texel into a corner box. The value jumps four times.">
-      <line x1="20" y1="110" x2="300" y2="110" class="surface"/>
-      <rect x="60" y="20" width="60" height="90" class="bad"/>
-      <rect x="200" y="87" width="60" height="23" class="bad"/>
-      <text x="90" y="14" class="mid mono">125</text>
-      <text x="230" y="81" class="mid mono">31</text>
-      <text x="90" y="128" class="mid small">in the inner box</text>
-      <text x="230" y="128" class="mid small">one texel later</text>
+    <svg viewBox="0 0 320 146" role="img" aria-label="Plain weights: the three new texels next to the firefly are 46.9, 62.5 and 15.7, all far brighter than white.">
+      <line x1="20" y1="114" x2="300" y2="114" class="surface"/>
+      <rect x="50" y="46.5" width="50" height="67.5" class="bad"/>
+      <rect x="135" y="24" width="50" height="90" class="bad"/>
+      <rect x="220" y="91.5" width="50" height="22.5" class="bad"/>
+      <text x="75" y="40" class="mid mono">46.9</text>
+      <text x="160" y="18" class="mid mono">62.5</text>
+      <text x="245" y="85" class="mid mono">15.7</text>
+      <text x="75" y="134" class="mid small">left</text>
+      <text x="160" y="134" class="mid small">on the firefly</text>
+      <text x="245" y="134" class="mid small">right</text>
     </svg>
-    <h4>Plain weights</h4>
-    <p>The texel is 125, then 31 when the firefly moves by one source texel: the glow flashes.</p>
+    <h4>Plain average</h4>
+    <p>1000 is shared out, and every part of it is still far above white. All the levels below get it too.</p>
   </div>
   <div class="good">
-    <svg viewBox="0 0 320 140" role="img" aria-label="Karis weights: the new texel is 1.19 with the firefly in the inner box and 0.26 one texel later. Both are small, so the glow stays calm.">
-      <line x1="20" y1="110" x2="300" y2="110" class="surface"/>
-      <rect x="60" y="109" width="60" height="1" class="ok"/>
-      <rect x="200" y="109" width="60" height="1" class="ok"/>
-      <text x="90" y="100" class="mid mono">1.19</text>
-      <text x="230" y="100" class="mid mono">0.26</text>
-      <text x="90" y="128" class="mid small">in the inner box</text>
-      <text x="230" y="128" class="mid small">one texel later</text>
+    <svg viewBox="0 0 320 146" role="img" aria-label="With the Karis weights the same three new texels are 0.31, 0.40 and 0.14: close to the background.">
+      <line x1="20" y1="114" x2="300" y2="114" class="surface"/>
+      <rect x="50" y="112.5" width="50" height="1.5" class="ok"/>
+      <rect x="135" y="112.5" width="50" height="1.5" class="ok"/>
+      <rect x="220" y="112.5" width="50" height="1.5" class="ok"/>
+      <text x="75" y="104" class="mid mono">0.31</text>
+      <text x="160" y="104" class="mid mono">0.40</text>
+      <text x="245" y="104" class="mid mono">0.14</text>
+      <text x="75" y="134" class="mid small">left</text>
+      <text x="160" y="134" class="mid small">on the firefly</text>
+      <text x="245" y="134" class="mid small">right</text>
     </svg>
-    <h4>Karis weights</h4>
-    <p>The box with the firefly gets weight 0.5 / 251. The texel stays near the background, wherever the firefly is.</p>
+    <h4>Karis average</h4>
+    <p>The tap with the firefly reads 250 and gets weight 1/251. The other taps of its box decide the result.</p>
   </div>
 </div>
 
-<p>Bars on the same linear scale. The Karis average is only for the first step: the later levels hold no single bright pixels any more, and weighting them would darken the glow.</p>
+<p>Bars on the same linear scale. The weights work inside each box of four taps, and the five boxes are then added with 0.5 and 0.125 as before:</p>
+
+<div class="formula">
+  <p class="eq">box = (w<sub>1</sub>t<sub>1</sub> + w<sub>2</sub>t<sub>2</sub> + w<sub>3</sub>t<sub>3</sub> + w<sub>4</sub>t<sub>4</sub>) / (w<sub>1</sub> + w<sub>2</sub> + w<sub>3</sub> + w<sub>4</sub>)</p>
+  <p class="eq">w = 1 / (1 + brightness of the tap)</p>
+  <dl>
+    <dt>t</dt><dd>the color one tap reads</dd>
+    <dt>w</dt><dd>its weight: nearly 1 for a dark tap, 0.5 for white, 1/1001 for a tap of 1000</dd>
+  </dl>
+</div>
+
+<p>The weights have a price. They cannot tell a firefly from a real light that is very small, so small lights lose most of their glow. A large lamp keeps it: where all four taps are bright, their weights are equal. So only the first step uses them. After it, no texel stands alone any more.</p>
+
+<figure class="lab" data-lab="bloom-firefly" data-title="One light through the first step">
+  <figcaption>The bars are the new texels in the row through the light. Change the weights first, then make the light larger: when does it get its glow back?</figcaption>
+</figure>
+
+<div class="callout">
+  <strong>Inside the boxes, not between them</strong>
+  <p>One weight for each whole box does not remove a firefly. The pixel lies in the middle 2 × 2 of one new texel, so the center tap <b>e</b> and one of <b>j</b>, <b>k</b>, <b>l</b>, <b>m</b> read it. Then all five boxes are equally bright, the five weights are equal, and the division cancels them. Try "each box" in the lab.</p>
+</div>
 
 <h2 id="up"><span class="n">5</span>Going up: the tent filter</h2>
 
-<p>Each up level starts from the down level of the same size and adds the level below, scaled up and softened by a 3 × 3 <b>tent</b> filter: nine bilinear taps, one texel of the smaller level apart. The tent smooths the blocky texels of the small image, so no square edges show.</p>
+<p>A texel of a small level covers many pixels. Scaled up as it is, it would show as a square. So each step up softens the smaller level with a 3 × 3 <b>tent</b> filter: nine bilinear taps, one texel of the smaller level apart.</p>
+
+<div class="legend">
+  <span><i class="bad"></i>scaled up as it is</span>
+  <span><i class="shader"></i>through the tent</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 214" role="img" aria-label="Left: a grid of 4 by 4 texels of the smaller level, with nine taps one texel apart around the new texel's center. Their weights are 1 2 1, 2 4 2, 1 2 1. Right: one bright texel of the smaller level along a line. Scaled up as it is, it is a block with hard edges. Through the tent it is a low hill without an edge.">
+    <rect x="50" y="34" width="144" height="144" class="paper"/>
+    <path d="M86,34V178M122,34V178M158,34V178M50,70H194M50,106H194M50,142H194" class="grid"/>
+    <circle cx="77" cy="61" r="9" class="shader"/><text x="77" y="65" class="mid small">1</text>
+    <circle cx="113" cy="61" r="9" class="shader"/><text x="113" y="65" class="mid small">2</text>
+    <circle cx="149" cy="61" r="9" class="shader"/><text x="149" y="65" class="mid small">1</text>
+    <circle cx="77" cy="97" r="9" class="shader"/><text x="77" y="101" class="mid small">2</text>
+    <circle cx="113" cy="97" r="9" class="accent"/><text x="113" y="101" class="mid small">4</text>
+    <circle cx="149" cy="97" r="9" class="shader"/><text x="149" y="101" class="mid small">2</text>
+    <circle cx="77" cy="133" r="9" class="shader"/><text x="77" y="137" class="mid small">1</text>
+    <circle cx="113" cy="133" r="9" class="shader"/><text x="113" y="137" class="mid small">2</text>
+    <circle cx="149" cy="133" r="9" class="shader"/><text x="149" y="137" class="mid small">1</text>
+    <text x="122" y="22" class="mid title">nine taps, weights / 16</text>
+    <text x="122" y="200" class="mid small">texels of the smaller level</text>
+
+    <text x="523" y="22" class="mid title">one bright texel, scaled up</text>
+    <path d="M378,170V176M436,170V176M494,170V176M552,170V176M610,170V176M668,170V176" class="grid"/>
+    <line x1="320" y1="170" x2="726" y2="170" class="surface"/>
+    <path d="M320,170 H494 V50 H552 V170 H726" class="arrow bad dashed"/>
+    <path d="M320.0,170.0 L322.9,170.0 L325.8,170.0 L328.7,170.0 L331.6,170.0 L334.5,170.0 L337.4,170.0 L340.3,170.0 L343.2,170.0 L346.1,170.0 L349.0,170.0 L351.9,170.0 L354.8,170.0 L357.7,170.0 L360.6,170.0 L363.5,170.0 L366.4,170.0 L369.3,170.0 L372.2,170.0 L375.1,170.0 L378.0,170.0 L380.9,170.0 L383.8,170.0 L386.7,170.0 L389.6,170.0 L392.5,170.0 L395.4,170.0 L398.3,170.0 L401.2,170.0 L404.1,170.0 L407.0,170.0 L409.9,168.5 L412.8,167.0 L415.7,165.5 L418.6,164.0 L421.5,162.5 L424.4,161.0 L427.3,159.5 L430.2,158.0 L433.1,156.5 L436.0,155.0 L438.9,153.5 L441.8,152.0 L444.7,150.5 L447.6,149.0 L450.5,147.5 L453.4,146.0 L456.3,144.5 L459.2,143.0 L462.1,141.5 L465.0,140.0 L467.9,138.5 L470.8,137.0 L473.7,135.5 L476.6,134.0 L479.5,132.5 L482.4,131.0 L485.3,129.5 L488.2,128.0 L491.1,126.5 L494.0,125.0 L496.9,123.5 L499.8,122.0 L502.7,120.5 L505.6,119.0 L508.5,117.5 L511.4,116.0 L514.3,114.5 L517.2,113.0 L520.1,111.5 L523.0,110.0 L525.9,111.5 L528.8,113.0 L531.7,114.5 L534.6,116.0 L537.5,117.5 L540.4,119.0 L543.3,120.5 L546.2,122.0 L549.1,123.5 L552.0,125.0 L554.9,126.5 L557.8,128.0 L560.7,129.5 L563.6,131.0 L566.5,132.5 L569.4,134.0 L572.3,135.5 L575.2,137.0 L578.1,138.5 L581.0,140.0 L583.9,141.5 L586.8,143.0 L589.7,144.5 L592.6,146.0 L595.5,147.5 L598.4,149.0 L601.3,150.5 L604.2,152.0 L607.1,153.5 L610.0,155.0 L612.9,156.5 L615.8,158.0 L618.7,159.5 L621.6,161.0 L624.5,162.5 L627.4,164.0 L630.3,165.5 L633.2,167.0 L636.1,168.5 L639.0,170.0 L641.9,170.0 L644.8,170.0 L647.7,170.0 L650.6,170.0 L653.5,170.0 L656.4,170.0 L659.3,170.0 L662.2,170.0 L665.1,170.0 L668.0,170.0 L670.9,170.0 L673.8,170.0 L676.7,170.0 L679.6,170.0 L682.5,170.0 L685.4,170.0 L688.3,170.0 L691.2,170.0 L694.1,170.0 L697.0,170.0 L699.9,170.0 L702.8,170.0 L705.7,170.0 L708.6,170.0 L711.5,170.0 L714.4,170.0 L717.3,170.0 L720.2,170.0 L723.1,170.0 L726.0,170.0" class="arrow shader thick"/>
+    <text x="566" y="62" class="small t-bad">hard edges: a square</text>
+    <text x="600" y="124" class="small t-shader">a low hill, no edge</text>
+    <text x="523" y="200" class="mid small">along a line, in texels of the smaller level</text>
+  </svg>
+  <figcaption>The orange tap is the center of the new, smaller texel. The tent lowers the peak and spreads the same light over more pixels. Repeated at every level, the result comes close to a Gaussian.</figcaption>
+</figure>
+
+<p>Each up level then starts from the down level of its own size and adds the softened level below:</p>
 
 <div class="formula">
   <p class="eq">up<sub>i</sub> = down<sub>i</sub> + tent(up<sub>i+1</sub>)</p>
@@ -283,14 +349,14 @@
 
 <h2 id="mix"><span class="n">6</span>Mixing it in</h2>
 
-<p>The bloom is the scene, blurred at every size, with the scene's total light. Two ways to put it back:</p>
+<p>The bloom is the whole scene, blurred at every size. It can go back into the image in two ways, and always at the same place in the frame:</p>
 
 <div class="vgrid">
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="Threshold and add: only light above a threshold is blurred and added. A light just under the threshold has no glow, one just over it suddenly does.">
       <line x1="20" y1="100" x2="220" y2="100" class="surface"/>
       <line x1="20" y1="50" x2="220" y2="50" class="arrow bad dashed"/>
-      <text x="220" y="44" class="end small t-bad">threshold</text>
+      <text x="20" y="42" class="small t-bad">threshold</text>
       <rect x="60" y="56" width="20" height="44" class="lit"/>
       <rect x="150" y="44" width="20" height="56" class="lit"/>
       <circle cx="160" cy="44" r="22" class="light o-25"/>
@@ -311,7 +377,7 @@
       <text x="160" y="118" class="mid small">clear glow</text>
     </svg>
     <h4>Lerp, no threshold</h4>
-    <p><code class="lang-text">lerp(scene, bloom, s)</code>. Every pixel gives <var>s</var> of its light to its glow and keeps the rest. The total stays the same; only bright light shows.</p>
+    <p><code class="lang-text">lerp(scene, bloom, s)</code>. Every pixel gives <var>s</var> of its light to its glow and keeps the rest. No light is added, and only the glow of bright light shows.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="The order of the passes: lighting, then bloom on the HDR image, then the tone curve.">
@@ -330,7 +396,7 @@
   </div>
 </div>
 
-<p>A strength of about 0.04 looks natural: each pixel gives 4 % of its light to its glow. Try it on one row of pixels. The lab runs the chain of this page in one dimension:</p>
+<p>Jimenez suggests a low strength such as 0.04: each pixel gives 4 % of its light to its glow. Try it on one row of pixels, a cut through a long neon tube that is one pixel wide. The lab runs the whole chain of this page, without the Karis weights:</p>
 
 <div class="legend">
   <span><i class="mem"></i>the scene: a background of 0.05 and one bright pixel</span>
@@ -339,12 +405,35 @@
 </div>
 
 <figure class="lab" data-lab="bloom-chain" data-title="One bright pixel through the chain">
-  <figcaption>Raise the spot from 0 to 12 stops: at strength 0.04 the glow shows only for a very bright spot, and "light the bloom keeps" stays near 100 %. Then pick a source of 24 or 6 pixels: the chain stops early, and the glow gets smaller.</figcaption>
+  <figcaption>Move the brightness from 0 to 12 stops. The pixel itself is white from 4 stops on. After that, only the glow says how bright it is. The bloom loses a few percent of the light at the ends of the row, where its blur is cut off.</figcaption>
 </figure>
 
 <h2 id="small"><span class="n">7</span>Small images</h2>
 
-<p>A fixed number of levels assumes a big image. A 256 × 144 image halves 6 times to 4 × 2. A window made very small, or a source of 6 pixels, reaches 1 × 1 earlier, and halving 1 × 1 again only copies it. So the chain stops at the last level that is at least <b>2 × 2</b>, and the last up step divides by the levels that ran. The first level always runs, so an image of any size, even 1 × 1, still gets a bloom image and never a level of zero size.</p>
+<p>A fixed number of levels assumes a big image. A 256 × 144 image halves 6 times to 4 × 2. A window made very small, or a source of 6 pixels, reaches 1 × 1 earlier, and halving 1 × 1 again only copies it. So the chain stops at the last level that is at least <b>2 × 2</b>, and the last up step divides by the levels that ran:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 130" role="img" aria-label="The levels of a 100 by 30 image, drawn to scale: 50 by 15, 25 by 7 and 12 by 3 run. 6 by 1, 3 by 1 and 1 by 1 are less than 2 high, so they do not run.">
+    <rect x="40" y="20" width="200" height="60" class="gpu"/>
+    <rect x="280" y="36" width="100" height="28" class="gpu"/>
+    <rect x="430" y="44" width="48" height="12" class="gpu"/>
+    <rect x="550" y="48" width="24" height="4" class="bad"/>
+    <rect x="630" y="48" width="12" height="4" class="bad"/>
+    <rect x="704" y="48" width="4" height="4" class="bad"/>
+    <line x1="514" y1="14" x2="514" y2="112" class="arrow hot dashed"/>
+    <text x="140" y="102" class="mid small">50 × 15</text>
+    <text x="330" y="102" class="mid small">25 × 7</text>
+    <text x="454" y="102" class="mid small">12 × 3</text>
+    <text x="562" y="102" class="mid small">6 × 1</text>
+    <text x="636" y="102" class="mid small">3 × 1</text>
+    <text x="706" y="102" class="mid small">1 × 1</text>
+    <text x="330" y="18" class="mid small t-gpu">these run</text>
+    <text x="634" y="18" class="mid small t-bad">too small</text>
+  </svg>
+  <figcaption>The levels of a 100 × 30 image, to scale. Three of the six run, so the last up step divides by 3.</figcaption>
+</figure>
+
+<p>The first level always runs, so an image of any size, even 1 × 1, still gets a bloom image and never a level of zero size.</p>
 
 <div class="table-wrap">
 <table>
@@ -356,24 +445,155 @@
 </table>
 </div>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: the glow of a neon tube</h2>
 
-<dl class="pitfalls">
-  <div><dt>Every light glows the same</dt><dd>Bloom ran on tone-mapped values, which stop at 1. Run it on the HDR image, before the curve.</dd></div>
-  <div><dt>The whole image gets brighter and hazy</dt><dd>The bloom was added (<code class="lang-text">scene + bloom</code>) instead of mixed in. Use <code class="lang-text">lerp</code>, or keep the strength small.</dd></div>
-  <div><dt>Glows flash or blink as the camera moves</dt><dd>A 2 × 2 box down filter, or no Karis average on the first step. Use the 13-tap filter and the Karis weights.</dd></div>
-  <div><dt>Square blocks in the glow</dt><dd>The up chain uses point sampling, or skips the tent. Sample bilinearly and blur with the tent at every level.</dd></div>
-  <div><dt>The glow is a different size at another resolution</dt><dd>The levels go down to a fixed pixel size. Use a fixed number of halvings, so each level is the same share of the screen.</dd></div>
-  <div><dt>A glow pops in or out as a light gets brighter</dt><dd>A threshold. Without one, the glow grows smoothly with the light.</dd></div>
-</dl>
+<p>One row of 128 pixels, a cut through the tube: background 0.05, and one pixel of 256 (8 stops above 1) in the middle. Strength 0.04. These are the start values of the lab in <a href="#mix">section 6</a>. First <b>down</b>: each level halves the row, and the bright texel gets lower and wider.</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<div class="table-wrap">
+<table>
+  <tr><th>Level</th><th>Texels</th><th>Brightest texel, down</th><th>Brightest texel, up</th></tr>
+  <tr><td>scene</td><td>128</td><td>256</td><td></td></tr>
+  <tr><td>1</td><td>64</td><td>64.04</td><td>17.69, after ÷ 6</td></tr>
+  <tr><td>2</td><td>32</td><td>29.04</td><td>49.61</td></tr>
+  <tr><td>3</td><td>16</td><td>13.92</td><td>23.86</td></tr>
+  <tr><td>4</td><td>8</td><td>6.85</td><td>11.45</td></tr>
+  <tr><td>5</td><td>4</td><td>3.42</td><td>5.30</td></tr>
+  <tr><td>6</td><td>2</td><td>1.90</td><td>the start: nothing is below it</td></tr>
+</table>
+</div>
+
+<p>Read the third column from the top, then the last one from the bottom. Level 1 is near 256 / 4, because each of its texels takes a quarter of the one bright pixel. From then on a level is about half of the one before: the light of a tube spreads to twice the width. Then <b>mix</b> 4 % of the bloom into the scene, and apply the AgX curve:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Distance from the tube</th><th>Scene</th><th>Bloom</th><th>0.96 · scene + 0.04 · bloom</th><th>Byte without bloom</th><th>Byte with bloom</th></tr>
+  <tr><td>0 pixels</td><td>256</td><td>16.98</td><td>246.4</td><td>255</td><td><b>255</b></td></tr>
+  <tr><td>2 pixels</td><td>0.05</td><td>11.35</td><td>0.502</td><td>70</td><td><b>175</b></td></tr>
+  <tr><td>8 pixels</td><td>0.05</td><td>3.67</td><td>0.195</td><td>70</td><td><b>131</b></td></tr>
+  <tr><td>16 pixels</td><td>0.05</td><td>1.85</td><td>0.122</td><td>70</td><td><b>109</b></td></tr>
+  <tr><td>40 pixels</td><td>0.05</td><td>0.76</td><td>0.078</td><td>70</td><td><b>89</b></td></tr>
+</table>
+</div>
+
+<p>The tube loses 4 % of its light, and its byte does not change: it was far above white. The dark wall beside it gains a glow that is strong near the tube and still visible 40 pixels away. A tube of 1 in place of 256 gives a mix of 0.052 at 2 pixels: byte 71 in place of 70, which nobody can see. That is why no threshold is needed.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two lamps, 1 and 256, with the same small glow around both.">
+      <circle cx="70" cy="56" r="26" class="light o-25"/>
+      <circle cx="170" cy="56" r="26" class="light o-25"/>
+      <circle cx="70" cy="56" r="12" class="light"/>
+      <circle cx="170" cy="56" r="12" class="light"/>
+      <text x="70" y="108" class="mid small">light 1</text>
+      <text x="170" y="108" class="mid small">light 256</text>
+    </svg>
+    <h4>Every light glows the same</h4>
+    <p>The bloom reads the image after the tone curve, where every light stops at 1.</p>
+    <p class="cost"><b>Fix:</b> run it on the HDR image, before the curve.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A flat gray wall of 0.18 should show as byte 128. With the bloom added at full strength it shows as byte 160.">
+      <rect x="26" y="24" width="86" height="60" fill="rgb(128,128,128)"/>
+      <rect x="128" y="24" width="86" height="60" fill="rgb(160,160,160)"/>
+      <text x="69" y="104" class="mid mono">128</text>
+      <text x="171" y="104" class="mid mono t-bad">160</text>
+      <text x="69" y="122" class="mid small">the wall</text>
+      <text x="171" y="122" class="mid small">wall + bloom</text>
+    </svg>
+    <h4>The whole image is brighter and hazy</h4>
+    <p>The bloom was added. On a flat wall the bloom is the wall itself, so the wall gets twice the light.</p>
+    <p class="cost"><b>Fix:</b> mix with <code class="lang-text">lerp</code>, which takes away what it gives.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The value of one new texel while a one-pixel light moves past it. With a 2 by 2 box it is on or off. With the 13-tap filter it rises and falls in steps of 1, 3, 4, 4, 3, 1.">
+      <line x1="16" y1="104" x2="224" y2="104" class="surface"/>
+      <path d="M30,104 H90 V24 H150 V104 H210" class="arrow bad thick"/>
+      <path d="M30,104 L45,94 L75,74 L105,64 L135,64 L165,74 L195,94 L210,104" class="arrow gpu thick"/>
+      <text x="120" y="18" class="mid small t-bad">2 × 2 box: on or off</text>
+      <text x="120" y="86" class="mid small t-gpu">13 taps</text>
+      <text x="120" y="122" class="mid small">a small light moves past one new texel</text>
+    </svg>
+    <h4>Glows blink when the camera moves</h4>
+    <p>A 2 × 2 box: the light jumps from one new texel to the next. A light that flashes while nothing moves is a firefly.</p>
+    <p class="cost"><b>Fix:</b> the 13-tap filter, and the Karis average in the first step.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A lamp with a glow made of large squares.">
+      <rect x="48" y="10" width="36" height="36" class="light o-25"/>
+      <rect x="84" y="10" width="36" height="36" class="light o-50"/>
+      <rect x="120" y="10" width="36" height="36" class="light o-50"/>
+      <rect x="156" y="10" width="36" height="36" class="light o-25"/>
+      <rect x="48" y="46" width="36" height="36" class="light o-50"/>
+      <rect x="84" y="46" width="36" height="36" class="light o-75"/>
+      <rect x="120" y="46" width="36" height="36" class="light o-75"/>
+      <rect x="156" y="46" width="36" height="36" class="light o-50"/>
+      <rect x="48" y="82" width="36" height="36" class="light o-25"/>
+      <rect x="84" y="82" width="36" height="36" class="light o-50"/>
+      <rect x="120" y="82" width="36" height="36" class="light o-50"/>
+      <rect x="156" y="82" width="36" height="36" class="light o-25"/>
+      <circle cx="120" cy="64" r="12" class="light"/>
+    </svg>
+    <h4>Squares in the glow</h4>
+    <p>A small level was scaled up with point reads, or in one large step without the tent.</p>
+    <p class="cost"><b>Fix:</b> go up one level at a time, with bilinear reads and the tent at each.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same scene at 1080 and 2160 lines. At 2160 lines the glow around the lamp is half as large a part of the image.">
+      <rect x="14" y="22" width="100" height="56" class="paper"/>
+      <circle cx="64" cy="50" r="22" class="light o-50"/>
+      <circle cx="64" cy="50" r="5" class="light"/>
+      <rect x="126" y="22" width="100" height="56" class="paper"/>
+      <circle cx="176" cy="50" r="11" class="light o-50"/>
+      <circle cx="176" cy="50" r="5" class="light"/>
+      <text x="64" y="98" class="mid small">1080 lines</text>
+      <text x="176" y="98" class="mid small">2160 lines</text>
+      <text x="120" y="118" class="mid small">6 halvings in both</text>
+    </svg>
+    <h4>The glow is smaller at 4K</h4>
+    <p>A fixed number of halvings is a fixed size in pixels: the last of 6 levels is always 1/64 of the image.</p>
+    <p class="cost"><b>Fix:</b> one more halving for twice the lines, so that the last level has about the same size.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The glow as the light gets brighter. With a threshold it is zero, then starts suddenly at the threshold. Without one it grows from the start.">
+      <line x1="24" y1="104" x2="216" y2="104" class="arrow" marker-end="url(#ah)"/>
+      <line x1="110" y1="20" x2="110" y2="104" class="arrow dashed"/>
+      <path d="M24,104 H110 V72 L206,24" class="arrow bad thick"/>
+      <path d="M24,104 L206,20" class="arrow gpu"/>
+      <text x="104" y="28" class="end small">threshold</text>
+      <text x="120" y="122" class="mid small">brightness of the light →</text>
+    </svg>
+    <h4>A glow appears suddenly</h4>
+    <p>A pixel gives its light to the bloom only above a threshold, so a light that gets a little brighter gets a glow at once.</p>
+    <p class="cost"><b>Fix:</b> no threshold. Keep the strength low.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<details class="quiz">
+  <summary>The camera looks at a flat wall that fills the screen, value 0.18. You raise the strength from 0.04 to 0.5. What changes on the screen?</summary>
+  <p>Nothing. Every weight in the chain adds up to 1 and the sum is divided by the number of levels, so the bloom of a flat image is the same flat image. <code class="lang-text">lerp(0.18, 0.18, 0.5)</code> is 0.18. In a scene with detail, a strength of 0.5 would make the whole image soft, because half of every pixel would come from its surroundings.</p>
+</details>
+
+<details class="quiz">
+  <summary>A street lamp moves away from the camera until it is smaller than a pixel. Its glow goes away sooner than it should. Which step causes it, and would you remove that step?</summary>
+  <p>The Karis average of the first step. When the lamp is many pixels wide, all four taps of most boxes are bright and the weights cancel. When it is one pixel, it is the one bright tap in its box and gets almost no weight, the same as a firefly. Without the weights the glow would be right, but every firefly would flash. A better way is to give the bloom an image without fireflies, for example one where several samples per pixel are averaged.</p>
+</details>
+
+<details class="quiz">
+  <summary>Someone saves passes: they read level 6 directly at full size, in place of going up through levels 5 to 1. What goes wrong?</summary>
+  <p>One texel of level 6 covers 64 × 64 pixels. A single bilinear read draws straight lines between texels 64 pixels apart, so the glow gets visible squares and creases. Going up one level at a time softens it at every size. It is also cheap: the sum is made on small images, and only the last step touches the large one.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p><code>Renderer::addBloomPasses</code> adds the chain to a <a href="render-graphs.html">render graph</a> as 11 compute passes, after the scene passes. Each pass reads its inputs by sampling and writes one image, a <b>storage render target</b>; the graph does the barriers. The tone map then mixes the result in. With <code>Renderer::render</code>, one line turns it on, before the engine is made:</p>
 
 <pre><code>config.bloom = true;</code></pre>
 
-<p>The chain reads one value per pixel. <code>Renderer::render</code> gives it the view's HDR target after anti-aliasing (<code>EngineConfig::antiAliasing</code>): <code>scene_hdr</code> without it, its MSAA resolve <samp>scene_hdr_resolved</samp> (<a href="msaa.html#in-rasm">MSAA</a>), or the TAA result <samp>scene_hdr_taa</samp> (<a href="taa.html">TAA</a>). The tone map reads the same target. A multisampled source logs an error and adds no pass: resolve it first with <code>Renderer::addMsaaResolvePass</code>.</p>
+<p>The chain reads the view's HDR target after <a href="msaa.html#in-rasm">MSAA</a> or <a href="taa.html">TAA</a>, the same image as the tone map. A multisampled source logs an error: resolve it first with <code>Renderer::addMsaaResolvePass</code>.</p>
 
 <div class="legend">
   <span><i class="gpu"></i>compute passes of the graph</span>
@@ -457,38 +677,32 @@
 </table>
 </div>
 
-<p>A storage target is still a render target: it is sized from the window (<code>swapchainScale</code>) and resized with it, its memory is laid out with the graph's other transient targets, and its colors are in the bindless set for sampling. Each color also has a <b>storage slot</b> in binding 1 of the bindless set for the target's life, which <code>RenderContext::getRenderTargetStorageIndex</code> returns. The shader writes it as <code>getStorageImage(pc.target)[uint3(id.xy, 0)]</code>.</p>
+<p>A storage target is still a render target: it is sized from the window (<code>swapchainScale</code>), shares memory with the graph's other transient targets, and can be sampled. Each color also has a <b>storage slot</b>, which <code>RenderContext::getRenderTargetStorageIndex</code> returns, and the shader writes it as <code>getStorageImage(pc.target)[uint3(id.xy, 0)]</code>. No pass reads and writes one image, so the up chain has targets of its own.</p>
 
-<div class="callout">
-  <strong>Write-only, read by sampling</strong>
-  <p>No pass reads and writes one image. Each reads its inputs by sampling and writes its output once per texel. That is why the up chain has its own targets instead of adding into the down ones. Every API can do this: WebGPU core can write an RGBA16F storage texture but not read and write one, and a backend without a storage format can run the same pass as a full-screen draw into the target.</p>
-</div>
-
-<h3>Where RASM follows this page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Levels</td><td>a fixed number of halvings</td><td><code>BLOOM_LEVELS</code> (6), from 1/2 to 1/64 of the source. A source sized from the window (<code>swapchainScale</code>) gives levels with <code>swapchainScale</code> / 2<sup>level</sup>; a fixed-size source gives <code>getBloomLevelSize</code>, its size halved, at least 1 × 1.</td></tr>
-  <tr><td>Small images</td><td>stop at the last level of at least 2 × 2</td><td>The same, with <code>BLOOM_MIN_LEVEL_SIZE</code> (2): every frame, <code>Bloom Down 1</code> reads the levels' sizes and <code>getBloomLevelCount</code> picks the levels that run, so a resize needs no new graph; the other passes read its count. The passes of the other levels dispatch nothing.</td></tr>
-  <tr><td>Down filter</td><td>13 taps, Karis on the first step</td><td>The same: <code>firstDownsampleMain</code> (Karis) and <code>downsampleMain</code> in <code>shaders/passes/bloom.slang</code>.</td></tr>
-  <tr><td>Up filter</td><td>tent, add, divide by the levels</td><td>The same: <code>upsampleMain</code>; <code>Bloom Up 1</code> multiplies by 1 / levels (<code>BloomPushConstants::scale</code>).</td></tr>
-  <tr><td>Mix</td><td>lerp before the curve, no threshold</td><td><code>Tone Map</code> samples the bloom (half size, bilinear) and draws <code>lerp(scene, bloom, Camera::bloomStrength)</code> before the exposure and AgX. Strength 0.04 by default, from 0 to 1 (<code>Renderer::setCameraBloomStrength</code>).</td></tr>
-  <tr><td>Format</td><td>a float format</td><td><code>SCENE_COLOR_FORMAT</code> (RGBA16F) for every level: a storage format on every target backend.</td></tr>
-  <tr><td>Turning it off</td><td>–</td><td>Strength 0, or while a debug view is shown (<code>Renderer::setDebugView</code>): the passes dispatch nothing (the graph still records their barriers) and the tone map does not sample (<code>Renderer::bloomRuns</code>, one rule for both). To drop the passes and their memory, build the graph without them. <code>EngineConfig::bloom</code> is off by default, so an engine update does not change how an application looks.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Levels</td><td><code>BLOOM_LEVELS</code> (6), 1/2 to 1/64 of the source, at every resolution. So the glow reaches about the same number of pixels at 1080p and at 4K, and is a smaller part of the 4K image (<code>D55</code> in <code>docs/code_review.md</code> is the same limit in exports).</td></tr>
+  <tr><td>Small images</td><td>The rule of section 7, with <code>BLOOM_MIN_LEVEL_SIZE</code> (2). <code>Bloom Down 1</code> counts the levels every frame (<code>getBloomLevelCount</code>), so a resize needs no new graph. The passes of the other levels dispatch nothing.</td></tr>
+  <tr><td>Fireflies</td><td>One weight for each <b>whole box</b>, not for the taps inside it. It lowers the texels next to a firefly of 1000 (from 47 to 3), but not the texel on it (62.5). About 28 % of the firefly's light stays in the bloom, where weights on the taps leave less than 1 %.</td></tr>
+  <tr><td>Mix</td><td>In <code>Tone Map</code>: <code>lerp(scene, bloom, Camera::bloomStrength)</code> before the exposure and AgX. 0.04 by default, 0 to 1 (<code>Renderer::setCameraBloomStrength</code>).</td></tr>
+  <tr><td>Format</td><td><code>SCENE_COLOR_FORMAT</code> (RGBA16F) for every level, the same as the scene.</td></tr>
+  <tr><td>Turning it off</td><td>With strength 0, or while a <a href="debug-views.html">debug view</a> is shown, the passes dispatch nothing and the tone map does not sample (<code>Renderer::bloomRuns</code>). <code>EngineConfig::bloom</code> is off by default, and then the passes and their memory do not exist.</td></tr>
 </table>
 </div>
 
 <h3>What it costs</h3>
 
 <div class="stats">
-  <div><b>≈ 0.2 ms</b><span>at 1280 × 720</span><small>0.10 to 0.27 ms from run to run; <code>Bloom</code> timer, <code>examples/09_gltf_materials</code>, RTX 3060, Release</small></div>
-  <div><b>0.37 ms</b><span>at 1920 × 1080</span><small><samp>--render-size 1920 1080</samp></small></div>
-  <div><b>0.75 ms</b><span>at 3840 × 2160</span><small><samp>--render-size 3840 2160</samp></small></div>
-  <div><b>13.4 MiB</b><span>the 11 targets at 1080p, each in its own memory</span><small>RGBA16F, with the memory alignment</small></div>
-  <div><b>0 MiB</b><span>more in the example at 1080p, aliased</span><small>the levels reuse the shadow map's memory, free by then; +27.2 MiB at 4K</small></div>
-  <div><b>11</b><span>storage slots</span><small>of <code>MAX_BINDLESS_STORAGE_IMAGES</code> (1024), one per target, given back with the graph</small></div>
+  <div><b>≈ 0.2 ms</b><span>at 1280 × 720</span><small>0.10 to 0.27 ms from run to run</small></div>
+  <div><b>0.37 ms</b><span>at 1920 × 1080</span></div>
+  <div><b>0.75 ms</b><span>at 3840 × 2160</span></div>
+  <div><b>13.4 MiB</b><span>the 11 targets at 1080p</span><small>without sharing memory</small></div>
 </div>
+
+<p>Times are the GPU timer <code>Bloom</code> of <code>examples/09_gltf_materials</code> on an RTX 3060, Release build. In that example the targets need no memory of their own at 1080p: they reuse the shadow map's memory, which is free by then. At 4K they add 27.2 MiB.</p>
 
 <h3>Where it lives in code</h3>
 
@@ -511,17 +725,18 @@
     <li>Bloom runs on HDR light, before <code>Tone Map</code>, and every level is a float format.</li>
     <li>A pass never reads and writes one image: each up level has its own target.</li>
     <li>Every level is at least 1 × 1, and the chain stops at the last level of at least 2 × 2; a change to that rule changes <code>tests/bloomTests.cpp</code> and the lab (<code>docs/assets/labs/bloom.js</code>).</li>
-    <li>The bloom keeps the scene's light: the down weights add up to 1, the tent adds up to 1, and up 1 divides by the levels.</li>
+    <li>A flat image stays flat: the down weights add up to 1, the tent adds up to 1, and up 1 divides by the levels.</li>
     <li>The C++ and Slang <code>BloomPushConstants</code> keep one name and layout, like <code>ToneMapPushConstants</code>.</li>
   </ul>
 </div>
 
-<h3>Further reading</h3>
+<h3 id="further">Further reading</h3>
 <ul>
-  <li>Jorge Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare" (SIGGRAPH 2014, Advances in Real-Time Rendering): the 13-tap down filter, the tent up filter and the Karis average on the first step.</li>
-  <li>Brian Karis, "Tone mapping" (graphicrants.blogspot.com, 2013): weighting by 1 / (1 + luma) against fireflies.</li>
-  <li>Greg Spencer, Peter Shirley, Kurt Zimmerman, Donald Greenberg, "Physically-Based Glare Effects for Digital Images", SIGGRAPH 1995: how the eye spreads bright light.</li>
-  <li>Masaki Kawase, "Frame Buffer Postprocessing Effects in DOUBLE-S.T.E.A.L" (GDC 2003): blurs from a chain of smaller images.</li>
+  <li>Jorge Jimenez, <a href="https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/">Next Generation Post Processing in Call of Duty: Advanced Warfare</a> (SIGGRAPH 2014), slides 143 to 170: no threshold, the 13-tap filter, the tent, and the "partial" Karis average inside each box. The strength of 0.04 is in the comments of the page.</li>
+  <li>Brian Karis, <a href="http://graphicrants.blogspot.com/2013/12/tone-mapping.html">Tone Mapping</a> (2013): the weight 1 / (1 + luma) against fireflies.</li>
+  <li>Alexander Christensen, <a href="https://learnopengl.com/Guest-Articles/2022/Phys.-Based-Bloom">Physically Based Bloom</a> (LearnOpenGL, 2022): the same chain, step by step in OpenGL.</li>
+  <li>Greg Spencer and others, <a href="https://doi.org/10.1145/218380.218466">Physically-Based Glare Effects for Digital Images</a> (SIGGRAPH 1995): how the eye spreads bright light.</li>
+  <li>Masaki Kawase, <a href="https://web.archive.org/web/20260302122046/http://www.daionet.gr.jp/~masa/archives/GDC2003_DSTEAL.ppt">Frame Buffer Postprocessing Effects in DOUBLE-S.T.E.A.L</a> (GDC 2003, archived slides): glows from several blurs of smaller images.</li>
 </ul>
 
 </main>
