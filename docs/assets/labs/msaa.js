@@ -29,14 +29,16 @@ RasmLab.register("msaa-resolve", function (lab) {
     const weightedOut = lab.readout("weighted mean, byte");
     const idealOut = lab.readout("ideal, byte");
     const note = lab.note();
+    const wrongTask = lab.task("Make the plain mean miss the ideal by 100 bytes or more.");
+    const rightTask = lab.task("Keep an edge in the pixel (1 to 3 samples on the roof), and bring both means within 25 bytes of the ideal. When is a plain mean good enough?");
 
     const ROOF = 0.05;
     const POSITIONS = [[0.375, 0.125], [0.875, 0.375], [0.125, 0.625], [0.625, 0.875]];
     lab.el(svg, "text", { x: 40, y: 24, class: "title", text: "one pixel, 4 samples" });
     lab.el(svg, "rect", { x: 40, y: 40, width: 180, height: 180, class: "paper" });
     const samples = POSITIONS.map(function (p) {
-        const dot = lab.el(svg, "circle", { cx: 40 + p[0] * 180, cy: 40 + p[1] * 180, r: 16 });
-        const label = lab.el(svg, "text", { x: 40 + p[0] * 180, y: 40 + p[1] * 180 + 34, class: "mid small" });
+        const dot = lab.el(svg, "circle", { cx: 40 + p[0] * 180, cy: 40 + p[1] * 180, r: 16, stroke: "#888888" });
+        const label = lab.el(svg, "text", { x: Math.min(40 + p[0] * 180, 188), y: 40 + p[1] * 180 + (p[1] > 0.8 ? -22 : 30), class: "mid small" });
         return { dot: dot, label: label };
     });
     const bars = ["plain mean", "weighted mean", "ideal"].map(function (name, i) {
@@ -71,10 +73,13 @@ RasmLab.register("msaa-resolve", function (lab) {
         });
         const plainError = Math.abs(plainByte - idealByte);
         const weightedError = Math.abs(weightedByte - idealByte);
+        const edge = roofSamples.value > 0 && roofSamples.value < 4;
+        wrongTask.reach(plainError >= 100);
+        rightTask.reach(edge && plainError <= 25 && weightedError <= 25);
         plainOut.set(`${plainByte}`, plainError > 20 ? "bad" : "ok");
         weightedOut.set(`${weightedByte}`, weightedError > 20 ? "bad" : "ok");
         idealOut.set(`${idealByte}`);
-        if (roofSamples.value === 0 || roofSamples.value === 4)
+        if (!edge)
             note.set("Every sample sees the same thing, so all three give the same byte: no edge in this pixel.", "ok");
         else if (plainError > weightedError)
             note.set(`The plain mean is ${plainError} bytes from the ideal: one bright sample pulls the pixel toward the sky. The weighted mean is ${weightedError} bytes off.`, "ok");
@@ -92,7 +97,10 @@ RasmLab.register("alpha-to-coverage", function (lab) {
     const steep = lab.slider({ label: "Alpha change per pixel", min: 0.05, max: 0.6, step: 0.05, value: 0.15, format: function (v) { return v.toFixed(2); } });
     const edgeOut = lab.readout("edge, sharpened (pixel)");
     const edgeDiscardOut = lab.readout("edge, discard (pixel)");
+    const edgeAlphaOut = lab.readout("edge, alpha as coverage (pixel)");
     const note = lab.note();
+    const movedTask = lab.task("Move the edge of alpha as coverage 4 pixels or more away from the edge of discard.");
+    const sameTask = lab.task("Make the two lower rows the same in every pixel. When is there nothing to sharpen?");
 
     const N = 16;
     const X = 150;
@@ -120,6 +128,8 @@ RasmLab.register("alpha-to-coverage", function (lab) {
         const quantize = function (c) { return Math.round(c * 4) / 4; };
         let edgeSharp = null;
         let edgeDiscard = null;
+        let edgeAlpha = null;
+        let same = true;
         for (let x = 0; x < N; x++) {
             const a = alpha[x];
             const discard = a >= cutoff.value ? 1 : 0;
@@ -130,13 +140,18 @@ RasmLab.register("alpha-to-coverage", function (lab) {
             lab.set(cells[3][x], { fill: coverageGray(quantize(sharp)) });
             if (edgeDiscard === null && discard === 0) edgeDiscard = x;
             if (edgeSharp === null && sharp < 0.5) edgeSharp = x;
+            if (edgeAlpha === null && a < 0.5) edgeAlpha = x;
+            same = same && quantize(a) === quantize(sharp);
         }
         // Where alpha crosses the cutoff, in pixels from the left edge of the row.
         const crossing = (1.2 - cutoff.value) / steep.value;
         lab.set(mark, { x1: X + (crossing + 0.5) * W, x2: X + (crossing + 0.5) * W });
         edgeOut.set(edgeSharp === null ? "–" : `${edgeSharp}`, "ok");
         edgeDiscardOut.set(edgeDiscard === null ? "–" : `${edgeDiscard}`);
-        note.set(`The dashed line is where alpha crosses ${cutoff.value.toFixed(2)}. Discard turns the pixels at once; the sharpened alpha covers 0 to 4 samples over about one pixel around that line, so the edge is smooth and stays where the cutoff puts it. Alpha as coverage spreads it over ${Math.round(1 / steep.value)} pixels and moves it.`, "ok");
+        edgeAlphaOut.set(edgeAlpha === null ? "–" : `${edgeAlpha}`, edgeAlpha === edgeDiscard ? "ok" : "bad");
+        movedTask.reach(edgeAlpha !== null && edgeDiscard !== null && Math.abs(edgeAlpha - edgeDiscard) >= 4);
+        sameTask.reach(same);
+        note.set(`The dashed line is where alpha crosses ${cutoff.value.toFixed(2)}. Discard turns the pixels at once; the sharpened alpha covers 0 to 4 samples over about one pixel around that line, so the edge is smooth and stays where the cutoff puts it. Alpha as coverage spreads it over about ${Math.round(1 / steep.value)} pixels, around the place where alpha is 0.5.`, "ok");
     });
 });
 

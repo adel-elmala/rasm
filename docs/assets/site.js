@@ -116,7 +116,7 @@ const SECTIONS = [
             { path: "guides/environment-shadows.html",   title: "Environment shadows",                 blurb: "Under a roof less of the sky arrives: a grid of cells asks one direction a frame, and keeps how much is open and to which side it leans.", bar: true },
             { path: "guides/tone-mapping.html",          title: "Tone mapping and exposure",           blurb: "Bring unbounded scene light into the screen's 0 to 1." },
             { path: "guides/auto-exposure.html",         title: "Auto exposure",                       blurb: "How a camera finds its exposure by itself: measure in stops, leave out the extremes, stay within limits, and follow over time as eyes do.", bar: true },
-            { path: "guides/msaa.html",                  title: "MSAA and alpha-to-coverage",          blurb: "Several samples per pixel smooth edges; a weighted resolve keeps bright edges smooth too." },
+            { path: "guides/msaa.html",                  title: "MSAA and alpha-to-coverage",          blurb: "Several samples per pixel smooth edges; a weighted resolve keeps bright edges smooth too.", bar: true },
             { path: "guides/taa.html",                   title: "Temporal anti-aliasing",              blurb: "One jittered sample per frame, blended over frames along motion vectors, without ghosts.", bar: true },
             { path: "guides/bloom.html",                 title: "Bloom",                               blurb: "Light brighter than white spreads into a glow: blurs at many sizes from a chain of half-size images." },
             { path: "guides/shadow-mapping.html",        title: "Shadow mapping",                      blurb: "Depth from the light answers \"is this point lit?\".", bar: true },
