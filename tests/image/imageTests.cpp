@@ -2545,7 +2545,9 @@ namespace
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
-        {.name = "deep_zoom",     .build = buildDeepZoom},
+        // The cube is 1,000 times as high as the view, so each rasterizer clips its triangles and puts its three edges a part of
+        // a pixel apart (0.31 % of the pixels on an Apple M4). The noise of D88 was in 71 % of them.
+        {.name = "deep_zoom",     .build = buildDeepZoom,      .fraction = 0.008},
         {.name = "deep_zoom_flat", .build = buildDeepZoomFlat, .sameAs = "deep_zoom"},
         {.name = "soft_shadows",  .build = buildSoftShadows,   .d3d12Threshold = 16, .d3d12Fraction = 0.0057, .webgpuThreshold = 16, .webgpuFraction = 0.0057, .metalThreshold = 16, .metalFraction = 0.0057},
         {.name = "soft_shadows_far", .build = buildSoftShadows, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "soft_shadows"},
