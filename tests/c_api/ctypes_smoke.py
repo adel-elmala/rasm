@@ -225,6 +225,11 @@ class Sky(Structure):
     _fields_ = [("size", c_uint32), ("sun_direction", Vec3), ("sun_intensity", c_float), ("altitude", c_float), ("haze", c_float), ("ground_color", Vec3), ("sun_disk", c_uint32)]
 
 
+class SceneFog(Structure):
+    _fields_ = [("size", c_uint32), ("enabled", c_uint32), ("visibility", c_float), ("scale_height", c_float), ("base_height", ctypes.c_double), ("color", Vec3),
+                ("from_sky", c_uint32), ("sky_amount", c_float)]
+
+
 class AmbientOcclusion(Structure):
     _fields_ = [("size", c_uint32), ("radius", c_float), ("strength", c_float)]
 
@@ -481,6 +486,8 @@ def declare(lib):
         "rasm_update_sky": (c_int32, [c_void_p, Handle, POINTER(Sky)]),
         "rasm_get_sky": (c_int32, [c_void_p, Handle, POINTER(Sky)]),
         "rasm_get_sun_color": (c_int32, [POINTER(Sky), POINTER(Vec3)]),
+        "rasm_scene_fog_init": (c_int32, [POINTER(SceneFog), c_uint32]),
+        "rasm_set_scene_fog": (c_int32, [c_void_p, Handle, POINTER(SceneFog)]),
         "rasm_destroy_environment": (c_int32, [c_void_p, Handle]),
         "rasm_ambient_occlusion_init": (c_int32, [POINTER(AmbientOcclusion), c_uint32]),
         "rasm_set_camera_ambient_occlusion": (c_int32, [c_void_p, Handle, POINTER(AmbientOcclusion)]),
@@ -1161,6 +1168,14 @@ def main():
         del errors[before:]
         check(lib.rasm_get_sky(renderer, atmosphere, byref(sky)) == OK and sky.haze == 1.0, "rasm_get_sky", lib)
         check(lib.rasm_destroy_environment(renderer, atmosphere) == OK, "rasm_destroy_environment", lib)
+        fog = SceneFog()
+        check(lib.rasm_scene_fog_init(byref(fog), ctypes.sizeof(fog)) == OK and fog.visibility == 1000.0 and fog.from_sky == 1, "rasm_scene_fog_init", lib)
+        fog.visibility = 0.0
+        before = len(errors)
+        check(lib.rasm_set_scene_fog(renderer, scene, byref(fog)) != OK, "a visibility of 0 is refused", lib)
+        del errors[before:]
+        fog.visibility = 200.0
+        check(lib.rasm_set_scene_fog(renderer, scene, byref(fog)) == OK, "rasm_set_scene_fog", lib)
         check(lib.rasm_detach_entity(renderer, entity) == OK, "detaching an entity that is not attached", lib)
         expected = len(errors)
         check(lib.rasm_play_animation(renderer, entity, byref(play)) == ERROR_FAILED, "a quad has no clip to play", lib)

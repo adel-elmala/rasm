@@ -871,6 +871,16 @@ namespace rasm::gfx
         glm::vec3        sunDirection;              // to the sun, in the environment's frame
         glm::vec3        sunDiskColor;              // the sun's disk in the sky; 0: not drawn
         uint32_t         skyPadding2[2];
+        glm::vec3        fogColor;                  // its own, or what the environment's light is multiplied by (fogFromSky)
+        float            fogDensity;                // per meter at the base height (lib/fog.slang); read by the RASM_FOG variants alone
+        glm::vec3        fogUp;                     // render space: the direction it thins out in
+        float            fogFalloff;                // 1 / the meters after which it is e times thinner; 0: the same at every height
+        float            fogHeight;                 // the camera's height over the base height
+        float            fogSky;                    // 0 to 1: how much of it is drawn in front of the sky
+        uint32_t         fogFromSky;
+        glm::vec3        fogSunDirection;           // render space: to the sun, the scene's brightest directional light
+        glm::vec3        fogSunLight;               // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
+        uint32_t         fogPadding[3];
     };
 
     struct PushConstants
@@ -1126,7 +1136,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, clipPlaneCount) == 2508, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, clipPlanes) == 2520, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, occlusionTexture) == 2648, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2712, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2792, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
     static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");

@@ -114,6 +114,7 @@ namespace rasm
     };
 
     bool                            isBakeUsable(BakeState state);
+    bool                            isEnvironmentPending(const Environments& environments, EnvironmentHandle environment);   // loading, or not baked yet
     bool                            writeSceneEnvironment(const Environments& environments, const SceneEnvironment& environment, gfx::SceneData& sceneData);
 }
 // clang-format on

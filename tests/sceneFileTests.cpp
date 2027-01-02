@@ -237,6 +237,22 @@ TEST_CASE("scene file: a sky round-trips as the environment's atmosphere, withou
     CHECK(parsed.environmentPath.empty());
 }
 
+TEST_CASE("scene file: fog round-trips, and a scene without it has no key")
+{
+    SceneFileData data = makeScene();
+    SceneFileData parsed;
+    std::string error;
+    std::string text;
+    REQUIRE(writeSceneFile(data, text, error));
+    CHECK(text.find("\"fog\"") == std::string::npos);
+    data.fog = {.enabled = true, .visibility = 320.0f, .scaleHeight = 25.0f, .baseHeight = 6378137.1, .color = glm::vec3(0.9f, 0.8f, 0.7f), .fromSky = false, .skyAmount = 0.25f};
+    REQUIRE(writeSceneFile(data, text, error));
+    REQUIRE(parseSceneFile(text, parsed, error));
+    CHECK(parsed.fog == data.fog);
+    data.fog.visibility = 0.0f;
+    CHECK_FALSE(writeSceneFile(data, text, error));
+}
+
 TEST_CASE("scene file: particle emitters round-trip by their desc, a MESH one with its triangles")
 {
     SceneFileData data = makeScene();
@@ -456,6 +472,8 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"sunDirection": [0, 0, 0]}}})", "environment.atmosphere.sunDirection"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"atmosphere": {"groundColor": [0.3, 2, 0.3]}}})", "environment.atmosphere.groundColor"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"path": "../sky.hdr"}})", "environment.path"},
+        {R"({"format": "rasm-scene", "version": 1, "fog": {"visibility": 0}})", "fog.visibility"},
+        {R"({"format": "rasm-scene", "version": 1, "fog": {"skyAmount": 2}})", "fog.skyAmount"},
     };
     for (const Case &item : cases)
     {

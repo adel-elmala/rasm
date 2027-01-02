@@ -56,6 +56,7 @@ add_executable(rasm_tests
             "shaderPackTests.cpp"
             "shadowCascadesTests.cpp"
             "skinningTests.cpp"
+            "fogTests.cpp"
             "skyTests.cpp"
             "taaTests.cpp"
             "textureStatesTests.cpp"

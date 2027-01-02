@@ -46,7 +46,7 @@ namespace
         "options are unchanged since the last cook is skipped.\n"
         "\n"
         "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--target spirv|dxil|wgsl|msl] [--list <file>] [--record <file>] [--depfile <file>]\n"
-        "                    [--threads <n>] [--shard <i>/<n>] [--from <file.rpak>]... [--check]\n"
+        "                    [--without <effect>]... [--threads <n>] [--shard <i>/<n>] [--from <file.rpak>]... [--check]\n"
         "\n"
         "  --shaders <dir>          the shader folder the game ships (RendererConfig::shaderDir)\n"
         "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the code of every shader the renderer can\n"
@@ -55,6 +55,8 @@ namespace
         "                           Slang (a build with RASM_D3D12); wgsl: WebGPU's; msl: Metal's\n"
         "  --check                  with wgsl or msl: no pack, --out gets a report of every shader through Slang and the\n"
         "                           backend's compiler (a build with RASM_WEBGPU or RASM_METAL)\n"
+        "  --without <effect>       occlusion or fog: no shaders for it. For a game with shaderPackOnly that never turns it\n"
+        "                           on: a view that does is not drawn\n"
         "  --shard <i>/<n>          only every n-th shader, from the i-th (0 to n - 1), so n processes share a cook\n"
         "  --from <file.rpak>       a pack whose shaders are kept like the --out pack's (dxil_check.py merges its shards)\n"
         "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
@@ -126,6 +128,19 @@ namespace
                 options.threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
             else if (std::strcmp(arg, "--check") == 0)
                 options.check = true;
+            else if (std::strcmp(arg, "--without") == 0 && hasValue)
+            {
+                const char *effect = argv[++i];
+                if (std::strcmp(effect, "occlusion") == 0)
+                    options.effects.occlusion = false;
+                else if (std::strcmp(effect, "fog") == 0)
+                    options.effects.fog = false;
+                else
+                {
+                    spdlog::error("rasm-cook shaders: --without {}: expected occlusion or fog.", effect);
+                    return 2;
+                }
+            }
             else if (std::strcmp(arg, "--shard") == 0 && hasValue)
             {
                 if (!parseShard(argv[++i], options.shardIndex, options.shardCount))

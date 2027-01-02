@@ -66,7 +66,7 @@ endfunction()
 # rasm-cook keeps each shader the pack already holds (docs/guides/asset-cooking.html).
 #
 #   rasm_cook_shaders(<target> OUTPUT <file.rpak> [SHADER_DIR <dir>] [LIST <file>] [RECORD <file>] [TARGET spirv|dxil|wgsl|msl]
-#                     [JOBS <n>] [ALL])
+#                     [WITHOUT occlusion|fog...] [JOBS <n>] [ALL])
 #
 # OUTPUT is the pack (relative: to the build folder), SHADER_DIR the shaders the game ships (default: the installed
 # package's, rasm_SHADER_DIR), LIST the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh>
@@ -74,11 +74,11 @@ endfunction()
 # application's shaders made in code, as a run with RendererConfig::shaderRecord wrote them (relative: to this
 # CMakeLists.txt's folder). TARGET is the backend's code: spirv (Vulkan, the default), dxil (D3D12, from a rasm-cook
 # built with RASM_D3D12), wgsl (WebGPU) or msl (Metal); a game that ships several cooks a pack of each and names them shaders.{target}.rpak in
-# RendererConfig::shaderPack. JOBS cooks in that many rasm-cook processes, each a share of the shaders, merged into the
+# RendererConfig::shaderPack. WITHOUT leaves the shaders of effects out that the game never turns on. JOBS cooks in that many rasm-cook processes, each a share of the shaders, merged into the
 # pack: DXC, which compiles DXIL, gets faster with processes and not with threads (tools/dxil_check.py). ALL adds the
 # target to the default build.
 function(rasm_cook_shaders target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "OUTPUT;SHADER_DIR;LIST;RECORD;TARGET;JOBS" "")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "OUTPUT;SHADER_DIR;LIST;RECORD;TARGET;JOBS" "WITHOUT")
     if (NOT arg_OUTPUT)
         message(FATAL_ERROR "rasm_cook_shaders(${target}) needs OUTPUT")
     endif()
@@ -113,6 +113,9 @@ function(rasm_cook_shaders target)
         cmake_path(ABSOLUTE_PATH arg_RECORD BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE record)
         list(APPEND command --record "${record}")
     endif()
+    foreach (effect IN LISTS arg_WITHOUT)
+        list(APPEND command --without ${effect})
+    endforeach()
     set(depfile "${CMAKE_CURRENT_BINARY_DIR}/${target}.cook.d")
     if (arg_JOBS EQUAL 1)
         add_custom_command(OUTPUT "${pack}"

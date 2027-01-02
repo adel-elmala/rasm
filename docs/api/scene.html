@@ -2008,6 +2008,40 @@ engine.setSceneEnvironment(scene, {.environment = environment});</code></pre>
   </div>
 </div>
 
+<div class="api" id="setSceneFog">
+  <pre class="sig">void setSceneFog(SceneHandle scene, const SceneFog& fog);</pre>
+  <div class="body">
+    <p>Gives the scene fog, changes it, or takes it away (<code>SceneFog{}</code>). Every view of the scene shows it from the next frame on, and a change costs nothing, so it can follow the weather each frame. The first fog of a renderer compiles its shaders, and the next frame waits for the ones it needs. Values out of range, or an invalid scene, log an error and change nothing.</p>
+<pre><code>// A morning fog in the valley, 40 m deep, that hides what is 300 m away.
+engine.setSceneFog(scene, {.enabled = true, .visibility = 300.0f, .scaleHeight = 40.0f});</code></pre>
+    <p>The guide <a href="../guides/fog.html">Fog by distance and height</a> explains the rule, and <code>examples/41_sky</code> shows it.</p>
+  </div>
+</div>
+
+<div class="api" id="SceneFog">
+  <pre class="sig">struct SceneFog
+{
+    bool                        enabled                             = false;
+    float                       visibility                          = 1000.0f;
+    float                       scaleHeight                         = 100.0f;
+    double                      baseHeight                          = 0.0;
+    glm::vec3                   color                               = glm::vec3(1.0f);
+    bool                        fromSky                             = true;
+    float                       skyAmount                           = 1.0f;
+};</pre>
+  <div class="body">
+    <dl>
+      <dt>visibility</dt><dd>Meters at <code>baseHeight</code> after which 5 % of a thing's contrast is left, as a weather report measures it. Above 0. 50 is thick fog, 10 000 a hazy day.</dd>
+      <dt>scaleHeight</dt><dd>Meters up after which about a third of the fog is left. 0: the same at every height, as smoke in a hall. Such fog has no end, so it hides all of the sky; <code>skyAmount</code> keeps it.</dd>
+      <dt>baseHeight</dt><dd>The height where <code>visibility</code> holds, along the up of the scene's environment (<code>SceneEnvironment::orientation</code>; +Y without one). Under it the fog gets thicker still.</dd>
+      <dt>color</dt><dd>Multiplies the light in the fog. Without an environment, or without <code>fromSky</code>, it is the fog's own linear color, in the same units as the scene's light.</dd>
+      <dt>fromSky</dt><dd>The environment and the scene's brightest directional light light the fog. So it has the sky's color in each direction, glows around the sun, and follows both through the day. The sun's shadows are not in it: for the inside of a building, turn this off and give a color. While the environment still loads, there is no fog.</dd>
+      <dt>skyAmount</dt><dd>0 to 1: how much of the fog in front of the sky is drawn. 0 keeps a clear sky over the fog.</dd>
+    </dl>
+    <p>Models, areas, lines, map points, glyph chunks, particles and the sky have it. Point clouds, map labels and a camera's grid do not, and neither has a view that is orthographic, has clip planes or shows a debug view. A scene that draws no sky shows its clear color behind the fog, so give both the same color.</p>
+  </div>
+</div>
+
 <h2 id="scene-files"><span class="n">16</span>Scene files</h2>
 
 <p>A scene can be saved to a <samp>.rscene</samp> file and made again from it, in another run or another program: its entities, the materials the application made, cameras, lights, particle emitters (by their desc; their particles start over at load), decals (by their desc, their textures by path) and each entity's <code>receivesDecals</code>, the environment, the animations that play and the morph weights. The file is JSON text. It names every asset by the path it was loaded from, relative to <code>AssetLoaderConfig::assetRoot</code>, so one file loads the sources or, with <code>cookedRoot</code>, a <a href="engine.html#cooking">cooked package</a>. The guide <a href="../guides/scene-files.html">Scene files</a> explains the format, the exact numbers and the checks. Include <code>rasm/sceneFile.h</code> (or <code>rasm/rasm.h</code>); <code>rasm::rasm</code> only, since it needs the <code>AssetLoader</code>.</p>
@@ -2039,6 +2073,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
   <tr><td><samp>format</samp>, <samp>version</samp></td><td><samp>"rasm-scene"</samp> and <code>SCENE_FILE_VERSION</code>; anything else is refused</td></tr>
   <tr><td><samp>animationTime</samp></td><td>the animation clock at the save (<a href="#getAnimationTime"><code>getAnimationTime</code></a>)</td></tr>
   <tr><td><samp>environment</samp></td><td>the <samp>.hdr</samp> path, or <samp>atmosphere</samp>, an object with the values of a <a href="#SkyDesc"><code>SkyDesc</code></a> by their names; and the <a href="#SceneEnvironment"><code>SceneEnvironment</code></a> values</td></tr>
+  <tr><td><samp>fog</samp></td><td>every field of <a href="#SceneFog"><code>SceneFog</code></a>; only in a scene that has it</td></tr>
   <tr><td><samp>meshes</samp>, <samp>textures</samp></td><td>a path each (a texture with its <code>Format</code>), listed once; entities and materials hold their index</td></tr>
   <tr><td><samp>materials</samp></td><td><code>PBR</code> and <code>UNLIT</code> materials whole: albedo, metallic, roughness, normal scale, occlusion, emissive, double sided, alpha and blend modes, clipped, and per texture slot its texture index, texture coordinate and transform</td></tr>
   <tr><td><samp>entities</samp></td><td>name, mesh, material, position (doubles), rotation <samp>[x, y, z, w]</samp>, scale, the tracks (each <a href="#AnimationPlay"><code>AnimationPlay</code></a> with its clip's name and its fade) and the layers (with their mask node's name), morph weights</td></tr>

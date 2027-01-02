@@ -648,13 +648,13 @@ namespace rasm
             if (!pipeline.isValid() && weighted)
             {
                 const Format colorFormats[MAX_COLOR_ATTACHMENTS] = {WEIGHTED_ACCUM_FORMAT, motion ? WEIGHTED_MOTION_FORMAT : WEIGHTED_COVERAGE_FORMAT};
-                pipeline = createGraphicsPipeline("particlesWeighted", getShaderVariant(getMotionDefine(ctx, view) + std::string(LIST_DEFINES[list]), readShaderFile(config, "passes/particles.slang")),
+                pipeline = createGraphicsPipeline("particlesWeighted", getShaderVariant(getFoggedDefines(ctx, view) + LIST_DEFINES[list], readShaderFile(config, "passes/particles.slang")),
                                                   colorFormats, sceneTarget.depthFormat, "vertMain", "fragMain", motion ? BlendMode::WEIGHTED_MOTION : BlendMode::WEIGHTED, false, sceneTarget.samples);
             }
             if (!pipeline.isValid() && !weighted)
             {
                 const bool additive = list == static_cast<uint32_t>(ParticleBlend::ADDITIVE);
-                pipeline = createScenePipeline(additive ? "particlesAdditive" : "particlesSorted", "passes/particles.slang", getMotionDefine(ctx, view) + std::string(LIST_DEFINES[list]), view.renderTarget,
+                pipeline = createScenePipeline(additive ? "particlesAdditive" : "particlesSorted", "passes/particles.slang", getFoggedDefines(ctx, view) + LIST_DEFINES[list], view.renderTarget,
                                                "vertMain", "fragMain", additive ? BlendMode::ADDITIVE_COLOR : BlendMode::PREMULTIPLIED_ALPHA, false);
             }
             if (!pipeline.isValid())
@@ -812,7 +812,9 @@ namespace rasm
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.bindIndexBuffer(commandBuffer, gpuParticles->quadIndices, 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
-        // Tier B binds the textures a pass samples: the emitters'.
+        // Tier B binds the textures a pass samples: the emitters', and the environment that lights the fog.
+        if (view.fogged)
+            addSceneTextures(viewIndex);
         if (ctx.bindsPassTextures())
         {
             std::vector<TextureHandle> &textures = gpuParticles->passTextures;

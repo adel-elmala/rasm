@@ -1,5 +1,6 @@
 #include "rasm/scene.h"
 #include "rasm/renderer.h"
+#include "renderer/fog.h"
 #include "renderer/environmentBake.h"
 #include "renderer/gpuScene.h"
 #include "renderer/lightClusters.h"
@@ -237,5 +238,26 @@ namespace rasm
         // A zero orientation, as a zero-filled C struct gives, is the identity, like a zero free-fly up.
         if (orientationLength == 0.0f)
             registry.scenes[scene.index].environment.orientation = glm::identity<glm::quat>();
+    }
+
+    void Renderer::setSceneFog(SceneHandle scene, const SceneFog &fog)
+    {
+        if (!isLive(scene))
+        {
+            spdlog::error("Invalid scene handle for setting the fog.");
+            return;
+        }
+        if (!checkFog(fog))
+        {
+            spdlog::error("Fog needs a visibility over 0, a scale height and a color from 0 up, a finite base height and a sky amount from 0 to 1.");
+            return;
+        }
+        registry.scenes[scene.index].fog = fog;
+        // The fogged views' shaders go to the shader workers with the first fog, not at every startup.
+        if (fog.enabled && !fogUsed)
+        {
+            fogUsed = true;
+            warmFogPipelines();
+        }
     }
 } // namespace rasm

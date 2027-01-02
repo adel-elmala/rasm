@@ -50,6 +50,17 @@ namespace rasm
             return exported ? EXPORT_VIEW_DEFINE : (motion ? MOTION_DEFINE : "");
         }
 
+        // Particles (particles.cpp): without independentBlend every emitter is drawn sorted.
+        void addParticleShaders(std::vector<ShaderCompiler::Request> &requests, const std::string &particles, const std::string &defines, const ShaderCaps &caps)
+        {
+            if (caps.independentBlend)
+            {
+                addGraphics(requests, "particlesAdditive", getShaderVariant(defines + "#define RASM_PARTICLE_ADDITIVE 1\n", particles), "vertMain", "fragMain");
+                addGraphics(requests, "particlesWeighted", getShaderVariant(defines + "#define RASM_PARTICLE_WEIGHTED 1\n", particles), "vertMain", "fragMain");
+            }
+            addGraphics(requests, "particlesSorted", getShaderVariant(defines + "#define RASM_PARTICLE_SORTED 1\n", particles), "vertMain", "fragMain");
+        }
+
         // Every shaded variant of rasm.slang for one kind of view, defines first.
         void addSurfaceShaders(std::vector<ShaderCompiler::Request> &requests, const std::string &rasm, const std::string &defines, bool multisampled, const ShaderCaps &caps)
         {
@@ -239,7 +250,7 @@ namespace rasm
     // Every shader the renderer can ask for, on any device of the target: the warm-up's with each capability that changes a
     // shader's source, every kind of scene target and every debug variant. rasm-cook writes them into a shader pack; a
     // request listed twice is one shader there. WebGPU has no mesh shaders and no 64-bit atomics (points by compute).
-    void listPackShaders(const std::string &shaderDir, ShaderCompiler::Target target, std::vector<ShaderCompiler::Request> &requests)
+    void listPackShaders(const std::string &shaderDir, ShaderCompiler::Target target, const PackEffects &effects, std::vector<ShaderCompiler::Request> &requests)
     {
         RendererConfig config;
         config.shaderDir = shaderDir;
@@ -260,8 +271,12 @@ namespace rasm
             {
                 listSceneShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
                 listClipShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
-                if (kind < 4)
+                if (kind < 4 && effects.occlusion)
                     listOcclusionShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, caps, requests);
+                if (effects.fog)
+                    listFogShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, false, caps, requests);
+                if (kind < 4 && effects.fog && effects.occlusion)
+                    listFogShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, false, true, caps, requests);
             }
             for (const bool motion : {false, true})
             {
@@ -305,18 +320,14 @@ namespace rasm
         const std::string points = readShaderFile(config, "passes/points.slang");
         addGraphics(requests, "points", getShaderVariant(motionDefine + (multisampled ? "#define RASM_ALPHA_TO_COVERAGE 1\n" : ""), points), "vertMain", "fragMain");
         addGraphics(requests, "pointResolve", getShaderVariant(motionDefine + (caps.bufferInt64Atomics ? "" : POINT_WORDS_DEFINE), readShaderFile(config, "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
-        const std::string particles = readShaderFile(config, "passes/particles.slang");
         // The weighted composite's variant follows the samples.
         if (caps.independentBlend)
         {
             addGraphics(requests, "weightedComposite",
                         getShaderVariant(motionDefine + getCompositeDefines(multisampled ? 2 : 1, caps.sampleRateShading), readShaderFile(config, "passes/weightedComposite.slang")), "vertMain",
                         "fragMain");
-            addGraphics(requests, "particlesAdditive", getShaderVariant(motionDefine + "#define RASM_PARTICLE_ADDITIVE 1\n", particles), "vertMain", "fragMain");
-            addGraphics(requests, "particlesWeighted", getShaderVariant(motionDefine + "#define RASM_PARTICLE_WEIGHTED 1\n", particles), "vertMain", "fragMain");
         }
-        // Particles (particles.cpp): without independentBlend every emitter is drawn sorted.
-        addGraphics(requests, "particlesSorted", getShaderVariant(motionDefine + "#define RASM_PARTICLE_SORTED 1\n", particles), "vertMain", "fragMain");
+        addParticleShaders(requests, readShaderFile(config, "passes/particles.slang"), motionDefine, caps);
         if (motion)
             addCompute(requests, "taa", readShaderFile(config, "passes/taa.slang"), "taaMain");
         if (multisampled)
@@ -339,6 +350,18 @@ namespace rasm
         addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), getTargetDefine(motion, false) + OCCLUSION_DEFINE, multisampled, caps);
     }
 
+    // What a view of a scene with fog draws with in place of listSceneShaders' surfaces, sky and particles, or with
+    // occluded in place of listOcclusionShaders' surfaces.
+    void listFogShaders(const RendererConfig &config, bool motion, bool multisampled, bool exported, bool occluded, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    {
+        const std::string defines = getTargetDefine(motion, exported) + std::string(FOG_DEFINE);
+        addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), occluded ? defines + OCCLUSION_DEFINE : defines, multisampled, caps);
+        if (occluded)
+            return;
+        addGraphics(requests, "sky", getShaderVariant(defines, readShaderFile(config, "passes/sky.slang")), "vertMain", "fragMain");
+        addParticleShaders(requests, readShaderFile(config, "passes/particles.slang"), defines, caps);
+    }
+
     // Queued once per kind of scene target, at startup for the configured anti-aliasing and when a view of another kind is
     // made, then first, since that view draws in this frame.
     void Renderer::warmScenePipelines(bool motion, bool multisampled, bool exported, bool first)
@@ -355,6 +378,8 @@ namespace rasm
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), first);
         if (clipPlanesUsed)
             warmClipPipelines();
+        if (fogUsed)
+            warmFogPipelines();
         if (debugView != DebugView::NONE)
             warmDebugPipelines(motion);
     }
@@ -381,6 +406,25 @@ namespace rasm
             shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 
+    // The same for the views of scenes with fog, queued with the first fog a scene gets (setSceneFog). The low bits of
+    // warmedFogVariants are warmedSceneVariants' kinds, and the ones over them warmedOcclusionVariants'.
+    void Renderer::warmFogPipelines()
+    {
+        ZoneScoped;
+
+        constexpr uint32_t OCCLUDED_SHIFT = 8;
+        const uint32_t kinds = warmedSceneVariants | warmedOcclusionVariants << OCCLUDED_SHIFT;
+        std::vector<ShaderCompiler::Request> requests;
+        for (uint32_t bit = 0; bit < OCCLUDED_SHIFT + 4; ++bit)
+        {
+            if ((kinds & ~warmedFogVariants & (1u << bit)) != 0)
+                listFogShaders(config, (bit & 2u) != 0, (bit & 1u) != 0, (bit & 4u) != 0, bit >= OCCLUDED_SHIFT, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        }
+        warmedFogVariants |= kinds;
+        if (!requests.empty())
+            shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
+    }
+
     // Queued once per kind of scene target, at startup with RendererConfig::ambientOcclusion, else first when the first
     // view with ambient occlusion is made.
     void Renderer::warmOcclusionPipelines(bool motion, bool multisampled)
@@ -395,6 +439,8 @@ namespace rasm
         std::vector<ShaderCompiler::Request> requests;
         listOcclusionShaders(config, motion, multisampled, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
+        if (fogUsed)
+            warmFogPipelines();
     }
 
     // A debug view's shaders, for scene targets with a motion target or without (an export's view draws no debug view), or

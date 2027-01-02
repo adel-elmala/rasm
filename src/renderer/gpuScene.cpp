@@ -1,5 +1,6 @@
 #include "renderer/gpuScene.h"
 #include "renderer/clipPlanes.h"
+#include "renderer/fog.h"
 #include "renderer/grid.h"
 #include "renderer/taa.h"
 #include "rasm/scene.h"
@@ -596,7 +597,12 @@ namespace rasm
     ShadedPipelines &getShadedPipelines(GpuScene &gpuScene, RenderContext &ctx, const SceneView &view)
     {
         const RenderTarget &target = ctx.getRenderTarget(view.renderTarget);
-        ShadedPipelines *shaded = view.clipped ? gpuScene.clipShaded : (view.occluded ? gpuScene.occlusionShaded : gpuScene.shaded);
+        SurfaceVariant variant = view.occluded ? SurfaceVariant::OCCLUDED : SurfaceVariant::PLAIN;
+        if (view.clipped)
+            variant = SurfaceVariant::CLIPPED;
+        else if (view.fogged)
+            variant = view.occluded ? SurfaceVariant::FOGGED_OCCLUDED : SurfaceVariant::FOGGED;
+        ShadedPipelines *shaded = gpuScene.shaded[static_cast<uint32_t>(variant)];
         if (target.colorCount == 2)
             return shaded[MOTION_VARIANT];
         const uint32_t samples = std::min(static_cast<uint32_t>(std::countr_zero(target.samples)), SAMPLE_VARIANTS - 1);
@@ -612,11 +618,17 @@ namespace rasm
         return ctx.getRenderTarget(view.renderTarget).colorCount == 2 ? "#define RASM_MOTION_VECTORS 1\n" : "";
     }
 
+    // The defines of the view's sky and particle pipelines: those of its target, and its scene's fog.
+    std::string getFoggedDefines(RenderContext &ctx, const SceneView &view)
+    {
+        return std::string(getMotionDefine(ctx, view)) + (view.fogged ? FOG_DEFINE : "");
+    }
+
     // The defines of every rasm.slang pipeline of the view: a view with clip planes cuts its surfaces per pixel, and one
     // with ambient occlusion reads it.
     std::string getSurfaceDefines(RenderContext &ctx, const SceneView &view)
     {
-        return std::string(getMotionDefine(ctx, view)) + (view.clipped ? CLIP_DEFINE : (view.occluded ? OCCLUSION_DEFINE : ""));
+        return getFoggedDefines(ctx, view) + (view.clipped ? CLIP_DEFINE : (view.occluded ? OCCLUSION_DEFINE : ""));
     }
 
     uint64_t getSceneDataAddress(RenderContext &ctx, const GpuScene &gpuScene, uint32_t frame, uint32_t view)
@@ -2115,6 +2127,9 @@ namespace rasm
         // A debug view shows no light, and a cut of the clip planes would not open the depth, so what they cut away would
         // still hide light.
         view.occluded = view.occlusionTargets.depth.isValid() && !view.clipped && debugView == DebugView::NONE;
+        // An orthographic camera is at no distance from what it shows, and a cut is a drawing.
+        view.fogged = registry.scenes[view.scene.index].fog.enabled && !view.depthOnly && !view.clipped && debugView == DebugView::NONE &&
+                      registry.cameras[view.camera.index].projection.type != CameraProjection::Type::ORTHOGRAPHIC;
         if (exportFrame != nullptr && exportFrame->idle)
             return;
         if (drawList.draws.empty() || (drawList.staleSlots & (1u << frame)) != 0)
@@ -2138,7 +2153,10 @@ namespace rasm
             writeRenderOrigin(sceneData, origin);
             writeViewMotion(view, sceneData, worldView, origin, target.width, target.height);
             sceneData.grid = makeGridData(registry.cameras[view.camera.index].grid, origin);
-            const bool sky = writeSceneEnvironment(*environments, registry.scenes[view.scene.index].environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
+            const Scene &sceneRef = registry.scenes[view.scene.index];
+            const bool sky = writeSceneEnvironment(*environments, sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
+            if (view.fogged)
+                writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, isEnvironmentPending(*environments, sceneRef.environment.environment), sceneData);
             // A scene of particles alone (a menu background, an effects editor) still draws them: the view gets what its
             // particle work reads, and only that runs. A scene without emitters skips this.
             const uint32_t *rings = gpuParticles->sceneRings[view.scene.index];
@@ -2733,6 +2751,8 @@ namespace rasm
             writeSceneLights(viewIndex, view.scene, sceneData);
         }
         const bool sky = writeSceneEnvironment(*environments, view.depthOnly ? SceneEnvironment{} : sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
+        if (view.fogged)
+            writeSceneFog(sceneRef.fog, sceneRef.environment.orientation, findSun(sceneRef), origin, isEnvironmentPending(*environments, sceneRef.environment.environment), sceneData);
         if (!view.depthOnly)
         {
             sceneData.grid = makeGridData(cameraRef.grid, origin);
@@ -3518,7 +3538,7 @@ namespace rasm
         PipelineHandle &skyPipeline = getShadedPipelines(*gpuScene, ctx, view).skyPipeline;
         if (!skyPipeline.isValid())
         {
-            skyPipeline = createScenePipeline("sky", "passes/sky.slang", getMotionDefine(ctx, view), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
+            skyPipeline = createScenePipeline("sky", "passes/sky.slang", getFoggedDefines(ctx, view), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
             if (!skyPipeline.isValid())
             {
                 spdlog::error("Failed to create the sky pipeline; the scene has no sky.");

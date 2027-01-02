@@ -6,6 +6,9 @@
 #include "core.slang"
 #include "atmosphere.slang"
 #include "environment.slang"
+#if defined(RASM_FOG)
+#include "fog.slang"
+#endif
 
 struct VSOutput
 {
@@ -70,6 +73,10 @@ float4 fragMain(VSOutput input) : SV_TARGET
     float3 color        = getSkyColor(toEnvironment(direction, (*pc.scene).environmentRotation, (*pc.scene).environmentOrientation));
     // The sun's disk may be brighter than the target's half floats hold.
     float4 sky          = float4(min(color * (*pc.scene).environmentIntensity, 65504.0), 1.0);
+#if defined(RASM_FOG)
+    float share         = lerp(1.0, exp(-getSkyFogDepth(pc.scene, direction)), (*pc.scene).fogSky);
+    sky.rgb             = lerp(getFogLight(pc.scene, direction), sky.rgb, share);
+#endif
 #if defined(RASM_MOTION_VECTORS)
     // A direction has w = 0, so the camera's move drops out and only its turn moves the sky. An orthographic camera
     // shows one direction at every pixel, so its sky has no motion.

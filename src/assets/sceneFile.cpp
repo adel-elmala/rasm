@@ -461,6 +461,7 @@ namespace rasm
         }
 
         data.environment = sceneRef.environment;
+        data.fog = sceneRef.fog;
         const EnvironmentHandle environment = sceneRef.environment.environment;
         data.environment.environment = {};
         SkyDesc sky;
@@ -754,6 +755,8 @@ namespace rasm
         SceneEnvironment environment = data.environment;
         environment.environment = loaded.environment;
         renderer.setSceneEnvironment(loaded.scene, environment);
+        if (data.fog != SceneFog{})
+            renderer.setSceneFog(loaded.scene, data.fog);
         return true;
     }
 

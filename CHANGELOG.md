@@ -11,7 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `EngineConfig::occlusionMinDraws` (1024): a view with fewer draws skips occlusion culling, which would cost it more than it saves. In the C API, `rasm_renderer_config::occlusion_min_draws`.
 - Ambient occlusion: corners and the places under things are darker, as less of the sky reaches them, and polished surfaces no longer mirror a sky that something hides. Off by default (`EngineConfig::ambientOcclusion`, `View::ambientOcclusion`, `setCameraAmbientOcclusion`).
 - Auto exposure: a camera measures how bright its image is and adapts, as an eye does. Off by default (`setCameraAutoExposure`).
-- A sky for every hour: `createSky` makes an environment from the sun's direction, the haze and the height, and `updateSky` moves the sun. `getSunColor` gives the sun's light the color the air leaves it. Scene files keep it. In the C API (now 2.5), `rasm_create_sky` and its siblings. Example `41_sky`.
+- A sky for every hour: `createSky` makes an environment from the sun's direction, the haze and the height, and `updateSky` moves the sun. `getSunColor` gives the sun's light the color the air leaves it. Scene files keep it. In the C API, `rasm_create_sky` and its siblings. Example `41_sky`.
+- Fog by distance and height (`setSceneFog`): it fills a valley and leaves the towers, and the scene's sky lights it. Off by default, and a scene without it pays nothing. Scene files keep it. In the C API (now 2.6), `rasm_set_scene_fog`.
 - Root motion that turns: with `setRootMotion`'s `turn`, a clip that walks a curve or turns on the spot turns its entity too (`D64`). In the C API, `rasm_set_root_motion_with_turn` and `rasm_take_root_motion_with_turn`.
 - Sockets: a named empty node under an animated one is kept at import, so `findAnimationNode` finds it and `attachEntity` can hang a sword on it (`D66`). Models must be cooked again for it.
 

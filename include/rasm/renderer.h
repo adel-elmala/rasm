@@ -167,6 +167,8 @@ namespace rasm
         // The attached AssetLoader's (zero without one).
         LoadStats                   getLoadStats() const;
         void                        setSceneEnvironment(SceneHandle scene, const SceneEnvironment& environment);
+        // Refused with an error for values out of range. The first fog of all may wait for its shaders in the next frame.
+        void                        setSceneFog(SceneHandle scene, const SceneFog& fog);
         void                        setAnimationTime(double seconds);
         double                      getAnimationTime() const;
         void                        playAnimation(EntityHandle entity, const AnimationPlay& play);
@@ -601,7 +603,9 @@ namespace rasm
         uint32_t                                                    warmedDebugVariants                     = 0;
         uint32_t                                                    warmedClipVariants                      = 0;
         uint32_t                                                    warmedOcclusionVariants                 = 0;
+        uint32_t                                                    warmedFogVariants                       = 0;
         bool                                                        clipPlanesUsed                          = false;    // a camera has had clip planes
+        bool                                                        fogUsed                                 = false;    // a scene has had fog
 
     private:
         static constexpr Format     DEPTH_FORMAT    = Format::D32_SFLOAT;
@@ -613,6 +617,8 @@ namespace rasm
         void                        warmScenePipelines(bool motion, bool multisampled, bool exported, bool first);
         void                        warmDebugPipelines(bool motion);
         void                        warmClipPipelines();
+        void                        warmFogPipelines();
+        const Light*                findSun(const Scene& scene) const;
         void                        warmOcclusionPipelines(bool motion, bool multisampled);
         bool                        hasMeshShaderPipelines() const;
         EnvironmentHandle           createEnvironment(const std::string& name);

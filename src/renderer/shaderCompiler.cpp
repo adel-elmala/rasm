@@ -707,7 +707,17 @@ namespace rasm
                                      {"skyPadding", offsetof(gfx::SceneData, skyPadding)},
                                      {"sunDirection", offsetof(gfx::SceneData, sunDirection)},
                                      {"sunDiskColor", offsetof(gfx::SceneData, sunDiskColor)},
-                                     {"skyPadding2", offsetof(gfx::SceneData, skyPadding2)}});
+                                     {"skyPadding2", offsetof(gfx::SceneData, skyPadding2)},
+                                     {"fogColor", offsetof(gfx::SceneData, fogColor)},
+                                     {"fogDensity", offsetof(gfx::SceneData, fogDensity)},
+                                     {"fogUp", offsetof(gfx::SceneData, fogUp)},
+                                     {"fogFalloff", offsetof(gfx::SceneData, fogFalloff)},
+                                     {"fogHeight", offsetof(gfx::SceneData, fogHeight)},
+                                     {"fogSky", offsetof(gfx::SceneData, fogSky)},
+                                     {"fogFromSky", offsetof(gfx::SceneData, fogFromSky)},
+                                     {"fogSunDirection", offsetof(gfx::SceneData, fogSunDirection)},
+                                     {"fogSunLight", offsetof(gfx::SceneData, fogSunLight)},
+                                     {"fogPadding", offsetof(gfx::SceneData, fogPadding)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
                                     {{"centerHigh", offsetof(gfx::Decal, centerHigh)},

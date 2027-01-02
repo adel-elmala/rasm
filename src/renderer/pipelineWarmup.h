@@ -19,6 +19,8 @@ namespace rasm
     constexpr const char*       CLIP_DEFINE             = "#define RASM_CLIP 1\n";
     // The rasm.slang pipelines of a view with ambient occlusion: reading it costs registers also where there is none.
     constexpr const char*       OCCLUSION_DEFINE        = "#define RASM_OCCLUSION 1\n";
+    // The rasm.slang, sky and particle pipelines of a view whose scene has fog: only they pay for it.
+    constexpr const char*       FOG_DEFINE              = "#define RASM_FOG 1\n";
     // The compute path for points on a GPU without 64-bit atomics (RenderContext::hasBufferInt64Atomics): two words a pixel.
     constexpr const char*       POINT_WORDS_DEFINE      = "#define RASM_POINT_WORDS 1\n";
     // Put before a mesh pipeline's source for its pixel shader: a wave of it may shade triangles of several meshlets, so
@@ -35,6 +37,13 @@ namespace rasm
         bool                    drawSlots               = false;    // tier B culls into draw slots (cull.slang's slotMain): WebGPU, no indirect draw count
     };
 
+    // The effects whose shaders a pack holds. A view that uses one the pack left out is not drawn by a pack-only renderer.
+    struct PackEffects
+    {
+        bool                    occlusion               = true;     // Camera::ambientOcclusion
+        bool                    fog                     = true;     // Scene::fog
+    };
+
     std::string                 getShaderVariant(const std::string& defines, const std::string& file);
     std::string                 readShaderFile(const RendererConfig& config, const std::string& file);
     void                        listWarmupShaders(const RendererConfig& config, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
@@ -43,7 +52,9 @@ namespace rasm
     void                        listClipShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
                                                 std::vector<ShaderCompiler::Request>& requests);
     void                        listOcclusionShaders(const RendererConfig& config, bool motion, bool multisampled, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
+    void                        listFogShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, bool occluded, const ShaderCaps& caps,
+                                               std::vector<ShaderCompiler::Request>& requests);
     void                        listDebugShaders(const RendererConfig& config, bool motion, bool clipped, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
-    void                        listPackShaders(const std::string& shaderDir, ShaderCompiler::Target target, std::vector<ShaderCompiler::Request>& requests);
+    void                        listPackShaders(const std::string& shaderDir, ShaderCompiler::Target target, const PackEffects& effects, std::vector<ShaderCompiler::Request>& requests);
 }
 // clang-format on
