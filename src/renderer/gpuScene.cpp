@@ -2616,16 +2616,21 @@ namespace rasm
         uint32_t cameraWidth = exportFrame != nullptr ? exportFrame->imageWidth : width;
         uint32_t cameraHeight = exportFrame != nullptr ? exportFrame->imageHeight : height;
         const SceneView *frozenReader = nullptr;
+        const ExportViewFrame *readerExport = nullptr;
         for (uint32_t i = 0; shadowView && i < MAX_SCENE_VIEWS; ++i)
         {
             const SceneView &reader = gpuScene->views[i];
             if (reader.graphs == 0 || reader.depthOnly || reader.scene != view.scene || reader.camera != view.camera || !holdsShadow(reader, view.shadows[0]))
                 continue;
-            cameraWidth = ctx.getRenderTarget(reader.renderTarget).width;
-            cameraHeight = ctx.getRenderTarget(reader.renderTarget).height;
+            // An export's shadows are those of the whole image, so its tiles' meet at their seams (D58).
+            readerExport = exports ? getExportViewFrame(*exports, reader.scene, reader.camera, reader.renderTarget) : nullptr;
+            cameraWidth = readerExport != nullptr ? readerExport->imageWidth : ctx.getRenderTarget(reader.renderTarget).width;
+            cameraHeight = readerExport != nullptr ? readerExport->imageHeight : ctx.getRenderTarget(reader.renderTarget).height;
             frozenReader = reader.frozen && cullingFrozen ? &reader : nullptr;
             break;
         }
+        if (readerExport != nullptr && readerExport->idle)
+            return;
         // Every view of a camera draws in that camera's render space: the world moved so that the camera is at the
         // origin. The view matrices are made in world space, in doubles, and moved into it (toRenderMatrix).
         const glm::mat4 cameraProjection = getProjectionMatrix(view.camera, static_cast<float>(cameraWidth) / static_cast<float>(cameraHeight));
@@ -2651,7 +2656,8 @@ namespace rasm
         gfx::SceneData sceneData{};
         sceneData.projection = exportFrame != nullptr ? exportFrame->tileClip * cameraProjection : cameraProjection;
         sceneData.view = cameraView;
-        sceneData.pixelScale = exportFrame != nullptr ? exportFrame->pixelScale : 1.0f;
+        sceneData.pixelScale = exportFrame != nullptr ? exportFrame->pixelScale : readerExport != nullptr ? readerExport->pixelScale
+                                                                                                          : 1.0f;
         if (shadowView)
         {
             const Light &light = registry.lights[view.shadows[0].light.index];

@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `exportView` draws the view's shadows (`D58`).
 - On Metal, every GPU time of a frame read 0 when one of its timers had nothing to measure, as in `38_particles`.
 - The simplified meshes that are drawn at a distance keep a surface's shading: folds in cloth and curved wood no longer turn smooth or blotchy close to the camera (`B65`). Models cooked with an earlier version must be cooked again.
 - With `EngineConfig::occlusionCulling` off, each view logged a wrong error about its depth (`B62`).

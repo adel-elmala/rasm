@@ -313,6 +313,11 @@ namespace rasm
             spdlog::error("exportView: the size must not be 0, samples must be 1 to {}, and pixelScale above 0.", MAX_EXPORT_SAMPLES);
             return {};
         }
+        if (view.shadowCount > MAX_VIEW_SHADOWS)
+        {
+            spdlog::error("exportView: a view has at most {} shadows (MAX_VIEW_SHADOWS), not {}.", MAX_VIEW_SHADOWS, view.shadowCount);
+            return {};
+        }
         if (!desc.toneMap && (desc.format == ExportFormat::PNG8 || desc.format == ExportFormat::PNG16))
         {
             spdlog::error("exportView: toneMap false writes the scene's linear HDR color, which only an EXR format (EXR_HALF, EXR_FLOAT) holds.");
@@ -581,8 +586,8 @@ namespace rasm
         view.textureLodBias = jittered && job->desc.samples > 1 ? TAA_TEXTURE_LOD_BIAS : 0.0f;
     }
 
-    // The running export's view: its scene passes into its render rect, the MSAA resolve and the bloom as the view has
-    // them, and the Export pass.
+    // The running export's view: its shadows (fitted to the whole image, prepareSceneView), its scene passes into its render
+    // rect, the MSAA resolve and the bloom as the view has them, and the Export pass.
     bool Renderer::addExportPasses(RenderGraph &graph, const RenderTargetHandle *sampled, uint32_t sampledCount)
     {
         ExportJob *job = getRunningJob(*exports);
@@ -590,7 +595,14 @@ namespace rasm
             return true;
         // A view that can't be added (all MAX_SCENE_VIEWS scene views in use, a failed allocation) fails the export, so
         // the ones after it run.
-        const bool added = addScenePasses(graph, job->view.scene, job->camera, job->target, nullptr, 0, sampled, sampledCount);
+        bool added = true;
+        SceneShadow shadows[MAX_VIEW_SHADOWS] = {};
+        for (uint32_t i = 0; added && i < job->view.shadowCount; ++i)
+        {
+            shadows[i] = addShadowPasses(graph, job->view.scene, job->camera, job->view.shadows[i]);
+            added = shadows[i].map.isValid();
+        }
+        added = added && addScenePasses(graph, job->view.scene, job->camera, job->target, shadows, job->view.shadowCount, sampled, sampledCount);
         RenderTargetHandle resolved = job->target;
         if (added && ctx.getRenderTarget(job->target).samples > 1)
             resolved = addMsaaResolvePass(graph, job->target, job->camera);
