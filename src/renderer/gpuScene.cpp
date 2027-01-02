@@ -121,6 +121,28 @@ namespace rasm
             return getVisibleDrawLayout(view.visibleCapacity[frame], view.meshletCapacity[frame], view.chunkCapacity[frame], drawStride);
         }
 
+        // Room for a view's counts of visible draws per draw slot (SceneView::slotCounts). False when it can't be made.
+        bool growSlotCounts(RenderContext &ctx, SceneView &view, uint32_t frame, uint32_t slotCount)
+        {
+            uint32_t &slotCountCapacity = view.slotCountCapacity[frame];
+            if (slotCountCapacity >= slotCount)
+                return true;
+            const uint32_t capacity = std::max(slotCount, slotCountCapacity * 2);
+            const std::vector<uint32_t> zeros(static_cast<size_t>(capacity) * MAX_MESH_LODS, 0);
+            if (view.slotCounts[frame].isValid())
+                ctx.destroyBuffer(view.slotCounts[frame]);
+            // Host-visible, so the zeros reach it before this frame's culls run.
+            view.slotCounts[frame] = ctx.createBuffer({.name = "Draw Slot Counts", .usage = BufferUsage::STORAGE, .size = zeros.size() * sizeof(uint32_t), .hostVisible = true, .gpuAtomics = true});
+            if (!view.slotCounts[frame].isValid() || !ctx.fillBuffer(view.slotCounts[frame], zeros.data(), zeros.size() * sizeof(uint32_t), 0))
+            {
+                spdlog::error("Failed to create the draw slot counts of {} draw slots; the view draws nothing.", capacity);
+                slotCountCapacity = 0;
+                return false;
+            }
+            slotCountCapacity = capacity;
+            return true;
+        }
+
         // The buffer's size: the layout, and on tier B the draw slots' records after it, at most one per draw.
         uint64_t getVisibleDrawBytes(const RenderContext &ctx, uint32_t capacity, uint32_t meshletCapacity, uint32_t chunkCapacity)
         {
@@ -988,7 +1010,7 @@ namespace rasm
                                   .materialIndex = static_cast<uint32_t>(getSubMeshMaterial(entityRef, subMesh).handle.index),
                                   .animationRow = getAnimationRow(entity, i),
                                   .meshletVisibility = gpuScene->instanceMeshletWords[state.firstInstance + i],
-                                  .flags = decals ? 0u : gfx::INSTANCE_NO_DECALS};
+                                  .flags = (decals ? 0u : gfx::INSTANCE_NO_DECALS) | (subMesh.geometry.closed ? gfx::INSTANCE_CLOSED : 0u) | ((state.hatch + i) & 3u) << gfx::INSTANCE_HATCH_SHIFT};
             // The word meshlets would use: a point chunk's LOD, a glyph chunk's shape row, a vector mesh's first label slot.
             if (subMesh.geometry.pointCount > 0)
                 row.meshletVisibility = state.pointLod;
@@ -1159,6 +1181,13 @@ namespace rasm
         const auto bit = static_cast<uint16_t>(1u << scene.index);
         if ((state.scenes & bit) != 0)
             return false;
+        // Its place in the scene, not its rows, so a scene made again has the same lines.
+        const uint32_t hatch = state.scenes == 0 ? static_cast<uint32_t>(registry.scenes[scene.index].entities.size()) & 3u : state.hatch;
+        if (state.hatch != hatch)
+        {
+            state.hatch = hatch;
+            writeInstanceRows(entity, false);
+        }
         state.scenes |= bit;
 
         // An entity whose mesh or textures still load joins the draw list when they finish (syncGpuScene).
@@ -1629,6 +1658,12 @@ namespace rasm
         if (environmentShadows && mapView == UINT32_MAX)
             return false;
         const uint32_t environmentGrid = environmentShadows ? gpuScene->views[mapView].environmentGrid : UINT32_MAX;
+        // So are the faces that the camera's clip planes cut through. A cube's faces stay hollow, and so does a view whose
+        // section can't be made.
+        RenderTargetHandle sectionTarget{};
+        const bool wantsSection = !depthOnly && registry.cameras[camera.index].sectionFill.enabled && !ctx.getRenderTargetDesc(renderTarget).cube;
+        const uint32_t sectionView = wantsSection ? addSectionView(graph, view, sectionTarget) : UINT32_MAX;
+        const bool fillsSection = sectionView != UINT32_MAX;
         const BufferHandle environmentCells = environmentShadows ? environmentGrids->grids[environmentGrid].cells : BufferHandle{};
         if (ambientOcclusion || environmentShadows)
         {
@@ -1742,19 +1777,31 @@ namespace rasm
                         builder.readPrevious(sceneView.meshletVisibility);
                     if (environmentShadows)
                         builder.write(gpuScene->views[mapView].visibleDraws);
+                    if (fillsSection)
+                        builder.write(gpuScene->views[sectionView].visibleDraws);
                 },
-                [this, view, mapView, environmentGrid, occlusionTargets, jitter](RenderContext &)
+                [this, view, mapView, sectionView, sectionTarget, environmentGrid, occlusionTargets, jitter](RenderContext &)
                 {
                     // Graphs may share the view, and the targets and the jitter are of the one that runs.
                     gpuScene->views[view].occlusionTargets = occlusionTargets;
                     gpuScene->views[view].jitter = *jitter;
                     gpuScene->views[view].environmentGrid = environmentGrid;
                     // The map first: it places the grid that the shaded view reads.
-                    const uint32_t culledViews[2] = {view, mapView};
+                    uint32_t culledViews[3] = {view};
+                    uint32_t culledCount = 1;
                     if (mapView != UINT32_MAX)
+                    {
                         prepareSceneView(mapView);
+                        culledViews[culledCount++] = mapView;
+                    }
                     prepareSceneView(view);
-                    recordSceneCulling(culledViews, mapView != UINT32_MAX ? 2 : 1, CULL_EARLY);
+                    if (sectionView != UINT32_MAX)
+                    {
+                        gpuScene->views[sectionView].renderTarget = sectionTarget;
+                        prepareSectionView(sectionView, view);
+                        culledViews[culledCount++] = sectionView;
+                    }
+                    recordSceneCulling(culledViews, culledCount, CULL_EARLY);
                     if (gpuScene->views[view].ready)
                         recordLightClusters(view, getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), view));
                     recordParticleCull(view);
@@ -1817,6 +1864,8 @@ namespace rasm
         {
             if (depthOnly)
                 return;
+            if (fillsSection)
+                addSectionFillPasses(graph, sectionView, sectionTarget, renderTarget);
             // A cube's faces keep the per-pixel test (the pass reads a 2D depth).
             const RenderTargetDesc &targetDesc = ctx.getRenderTargetDesc(renderTarget);
             // As canReadDepth in renderGraph.cpp: without it the pass finds no depth slot and hides no label (B62).
@@ -2567,23 +2616,8 @@ namespace rasm
         // Tier B's counts of visible draws per draw slot and LOD, which the GPU's atomics add to. slotMain sets them back to
         // zero, so a new buffer is zeroed once.
         const auto slotCount = static_cast<uint32_t>(drawList.slots.size());
-        uint32_t &slotCountCapacity = view.slotCountCapacity[frame];
-        if (slots && slotCountCapacity < slotCount)
-        {
-            const uint32_t capacity = std::max(slotCount, slotCountCapacity * 2);
-            const std::vector<uint32_t> zeros(static_cast<size_t>(capacity) * MAX_MESH_LODS, 0);
-            if (view.slotCounts[frame].isValid())
-                ctx.destroyBuffer(view.slotCounts[frame]);
-            // Host-visible, so the zeros reach it before this frame's culls run.
-            view.slotCounts[frame] = ctx.createBuffer({.name = "Draw Slot Counts", .usage = BufferUsage::STORAGE, .size = zeros.size() * sizeof(uint32_t), .hostVisible = true, .gpuAtomics = true});
-            if (!view.slotCounts[frame].isValid() || !ctx.fillBuffer(view.slotCounts[frame], zeros.data(), zeros.size() * sizeof(uint32_t), 0))
-            {
-                spdlog::error("Failed to create the draw slot counts of {} draw slots; the view draws nothing.", capacity);
-                slotCountCapacity = 0;
-                return;
-            }
-            slotCountCapacity = capacity;
-        }
+        if (slots && !growSlotCounts(ctx, view, frame, slotCount))
+            return;
 
         // Occlusion culling samples the pass's depth, which is in the bindless set from its creation
         // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment. Its cost is nearly the same for any
@@ -2908,6 +2942,71 @@ namespace rasm
         view.sky = sky;
         view.grid = sceneData.grid.levelCount != 0;
         view.ready = true;
+    }
+
+    // The view that draws what the clip planes of a shaded view cross (sectionFill.cpp), after that one is prepared: its
+    // scene data is the shaded view's, so the camera, the LODs and an export's tile are the same, with the buffers of a cull
+    // of its own, which keeps the closed meshes that a plane crosses, whole and in one phase.
+    void Renderer::prepareSectionView(uint32_t sectionIndex, uint32_t viewIndex)
+    {
+        ZoneScoped;
+
+        const SceneView &view = gpuScene->views[viewIndex];
+        SceneView &section = gpuScene->views[sectionIndex];
+        section.ready = false;
+        section.culled = false;
+        section.groupCount = 0;
+        gfx::SceneData sceneData = view.sceneData;
+        if (!prepareSectionFill(viewIndex, sectionIndex, sceneData))
+            return;
+
+        const auto frame = static_cast<uint32_t>(frameCount);
+        const SceneDrawList &drawList = gpuScene->drawLists[view.scene.index];
+        const auto drawCount = static_cast<uint32_t>(drawList.draws.size());
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
+        uint32_t &visibleCapacity = section.visibleCapacity[frame];
+        if (visibleCapacity < drawCount)
+        {
+            const uint32_t capacity = std::max(drawCount, visibleCapacity * 2);
+            if (!ctx.resizeBuffer(section.visibleDraws[frame], getVisibleDrawBytes(ctx, capacity, 0, 0)))
+            {
+                spdlog::error("Failed to grow a visible draw buffer to {} draws; the cuts of the clip planes stay hollow.", capacity);
+                return;
+            }
+            visibleCapacity = capacity;
+        }
+        const bool slots = !ctx.hasIndirectDrawCount();
+        if (slots && !growSlotCounts(ctx, section, frame, static_cast<uint32_t>(drawList.slots.size())))
+            return;
+
+        const VisibleDrawLayout layout = getVisibleDrawLayout(section, frame, drawStride);
+        sceneData.drawInfoPtr = ctx.getGpuReference(section.visibleDraws[frame]);
+        sceneData.cullSlotsPtr = sceneData.drawInfoPtr + layout.cullSlots;
+        sceneData.groupCountsPtr = sceneData.drawInfoPtr + layout.groupCounts;
+        sceneData.drawCountsPtr = sceneData.drawInfoPtr + layout.drawCounts;
+        if (slots)
+        {
+            sceneData.slotRecordsPtr = sceneData.drawInfoPtr + layout.slotRecords;
+            sceneData.slotCountsPtr = ctx.getGpuReference(section.slotCounts[frame]);
+        }
+        sceneData.viewFlags = gfx::VIEW_DEPTH_ONLY | gfx::VIEW_SECTION;
+        sceneData.meshletRuns = 0;
+        sceneData.hizLevelCount = 0;
+        sceneData.hiddenStats = 0;
+        // A cull in one phase keeps every run, and only the opaque ones are drawn.
+        sceneData.blendRun = gfx::MAX_DRAW_RUNS;
+        sceneData.weightedRun = gfx::MAX_DRAW_RUNS;
+        sceneData.additiveRun = gfx::MAX_DRAW_RUNS;
+        if (!ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), sectionIndex * SCENE_DATA_STRIDE))
+            return;
+
+        gpuScene->drawTotals[frame].draws += drawCount;
+        gpuScene->drawTotals[frame].triangles += drawList.triangleCount;
+        section.sceneData = sceneData;
+        section.sectionFillPipeline = getShadedPipelines(*gpuScene, ctx, view).sectionFillPipeline;
+        section.groupCount = view.groupCount;
+        section.culled = true;
+        section.ready = true;
     }
 
     // A shaded view's labels for this frame (src/renderer/labelPlacement.cpp): each label's box on screen from its

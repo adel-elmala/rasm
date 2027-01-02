@@ -75,6 +75,15 @@ namespace
         return {.size = sizeof(rasm_environment_shadows), .distance = shadows.distance, .strength = shadows.strength};
     }
 
+    rasm_section_fill toC(const SectionFill &fill)
+    {
+        return {.size = sizeof(rasm_section_fill),
+                .enabled = fill.enabled ? RASM_TRUE : RASM_FALSE,
+                .hatch_color = {fill.hatchColor.r, fill.hatchColor.g, fill.hatchColor.b, fill.hatchColor.a},
+                .hatch_spacing = fill.hatchSpacing,
+                .hatch_width = fill.hatchWidth};
+    }
+
     rasm_auto_exposure toC(const AutoExposure &settings)
     {
         return {.size = sizeof(rasm_auto_exposure),
@@ -806,6 +815,45 @@ try
     if (errors.result() != RASM_OK)
         return errors.result();
     return c::writeSized(shadows, sizeof(rasm_environment_shadows), &values, sizeof(values), __func__, "shadows") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_section_fill_init(rasm_section_fill *fill, uint32_t size)
+try
+{
+    const rasm_section_fill defaults = toC(SectionFill{});
+    return c::initSized(fill, size, sizeof(rasm_section_fill), &defaults, sizeof(defaults), __func__, "fill");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_camera_section_fill(rasm_renderer *renderer, rasm_camera camera, const rasm_section_fill *fill)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    rasm_section_fill values = toC(SectionFill{});
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::checkPointer(fill, __func__, "fill") ||
+        !c::readSized(fill, sizeof(rasm_section_fill), &values, sizeof(values), __func__, "fill"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setCameraSectionFill(c::toCpp(camera), {.enabled = values.enabled != 0,
+                                               .hatchColor = glm::vec4(values.hatch_color.x, values.hatch_color.y, values.hatch_color.z, values.hatch_color.w),
+                                               .hatchSpacing = values.hatch_spacing,
+                                               .hatchWidth = values.hatch_width});
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_camera_section_fill(rasm_renderer *renderer, rasm_camera camera, rasm_section_fill *fill)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const rasm_section_fill values = toC(r->getCameraSectionFill(c::toCpp(camera)));
+    if (errors.result() != RASM_OK)
+        return errors.result();
+    return c::writeSized(fill, sizeof(rasm_section_fill), &values, sizeof(values), __func__, "fill") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 

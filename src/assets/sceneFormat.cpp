@@ -725,6 +725,18 @@ namespace rasm
                 }
                 out += ']';
             }
+            if (camera.sectionFill != SectionFill{})
+            {
+                const SectionFill &fill = camera.sectionFill;
+                putKey(out, first, "sectionFill");
+                out += '{';
+                firstField = true;
+                putBoolKey(out, firstField, "enabled", fill.enabled);
+                putVec4Key(out, firstField, "hatchColor", fill.hatchColor);
+                putFloatKey(out, firstField, "hatchSpacing", fill.hatchSpacing);
+                putFloatKey(out, firstField, "hatchWidth", fill.hatchWidth);
+                out += '}';
+            }
             out += '}';
         }
 
@@ -1537,6 +1549,22 @@ namespace rasm
             return true;
         }
 
+        bool readSectionFill(const Json &object, Reader &reader, SectionFill &fill)
+        {
+            reader.group = "sectionFill";
+            if (!readOptional(object, reader, "enabled", fill.enabled) || !readOptional(object, reader, "hatchColor", fill.hatchColor) ||
+                !readOptional(object, reader, "hatchSpacing", fill.hatchSpacing) || !readOptional(object, reader, "hatchWidth", fill.hatchWidth))
+                return false;
+            if (!(fill.hatchColor.r >= 0.0f && fill.hatchColor.g >= 0.0f && fill.hatchColor.b >= 0.0f && fill.hatchColor.a >= 0.0f && fill.hatchColor.a <= 1.0f))
+                return fail(reader, "hatchColor", "must not be negative, and its alpha must be from 0 to 1");
+            if (!(fill.hatchSpacing >= 0.0f && fill.hatchSpacing <= 1e6f))
+                return fail(reader, "hatchSpacing", "must be from 0 to 1000000");
+            if (!(fill.hatchWidth >= 0.0f && fill.hatchWidth <= 1e6f))
+                return fail(reader, "hatchWidth", "must be from 0 to 1000000");
+            reader.group = nullptr;
+            return true;
+        }
+
         bool readAmbientOcclusion(const Json &object, Reader &reader, AmbientOcclusion &occlusion)
         {
             reader.group = "ambientOcclusion";
@@ -1590,6 +1618,7 @@ namespace rasm
             const Json *occlusion = nullptr;
             const Json *shadows = nullptr;
             const Json *grid = nullptr;
+            const Json *fill = nullptr;
             if (!readObject(object, reader, "projection", projection) || (projection != nullptr && !readProjection(*projection, reader, camera.projection)) ||
                 !readTransform(object, reader, camera.transform) || !readObject(object, reader, "controller", controller) ||
                 (controller != nullptr && !readController(*controller, reader, camera.controller)) || !readOptional(object, reader, "exposure", camera.exposure) ||
@@ -1597,7 +1626,8 @@ namespace rasm
                 !readOptional(object, reader, "bloomStrength", camera.bloomStrength) || !readObject(object, reader, "ambientOcclusion", occlusion) ||
                 (occlusion != nullptr && !readAmbientOcclusion(*occlusion, reader, camera.ambientOcclusion)) || !readObject(object, reader, "environmentShadows", shadows) ||
                 (shadows != nullptr && !readEnvironmentShadows(*shadows, reader, camera.environmentShadows)) || !readObject(object, reader, "grid", grid) ||
-                (grid != nullptr && !readGrid(*grid, reader, camera.grid)) || !readClipPlanes(object, reader, camera.clipPlanes))
+                (grid != nullptr && !readGrid(*grid, reader, camera.grid)) || !readClipPlanes(object, reader, camera.clipPlanes) ||
+                !readObject(object, reader, "sectionFill", fill) || (fill != nullptr && !readSectionFill(*fill, reader, camera.sectionFill)))
                 return false;
             camera.hasController = controller != nullptr;
             if (!(camera.exposure > 0.0f))

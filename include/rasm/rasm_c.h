@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    2
-#define RASM_C_API_VERSION_MINOR    9
+#define RASM_C_API_VERSION_MINOR    10
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -2607,6 +2607,23 @@ RASM_C_API rasm_result      RASM_CALL rasm_render_graph_add_scene_passes_with_ef
 
 /* The backend that runs (both libraries), never RASM_BACKEND_DEFAULT but for a renderer that is not valid. */
 RASM_C_API rasm_backend     RASM_CALL rasm_get_backend(rasm_renderer* renderer);
+
+/* How a camera's clip planes show what they cut through (both libraries): the inside of every closed mesh is filled with
+ * its material's base color, unlit, under hatch lines, which differ between parts next to each other. An open mesh, and a
+ * MASK or BLEND material, stay hollow. It takes one more scene view while it is enabled.
+ * rasm_set_camera_section_fill refuses a negative number and an alpha above 1, and the camera keeps what it had. */
+typedef struct rasm_section_fill
+{
+    uint32_t                        size;
+    rasm_bool                       enabled;                                   /* RASM_FALSE by default */
+    rasm_vec4                       hatch_color;                               /* linear; w is how much of the fill a line covers, 0 to 1; 0, 0, 0, 0.6 by default */
+    float                           hatch_spacing;                             /* pixels between two lines; 10 by default, 0: a plain fill */
+    float                           hatch_width;                               /* pixels; 1.25 by default */
+} rasm_section_fill;
+
+RASM_C_API rasm_result      RASM_CALL rasm_section_fill_init(rasm_section_fill* fill, uint32_t size);
+RASM_C_API rasm_result      RASM_CALL rasm_set_camera_section_fill(rasm_renderer* renderer, rasm_camera camera, const rasm_section_fill* fill);
+RASM_C_API rasm_result      RASM_CALL rasm_get_camera_section_fill(rasm_renderer* renderer, rasm_camera camera, rasm_section_fill* fill);
 
 #ifdef __cplusplus
 }

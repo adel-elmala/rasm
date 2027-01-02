@@ -85,6 +85,7 @@ namespace rasm
         uint32_t                        listStamp                                                           = 0;    // the draw list rebuild that last met it, so it is drawn once
         int32_t                         firstLabel                                                          = -1;   // its first label slot (GpuScene::labelSlots), -1 without labels
         uint32_t                        labelCount                                                          = 0;
+        uint32_t                        hatch                                                               = 0;    // the lines of its filled sections: its place in the first scene it was added to (INSTANCE_HATCH_SHIFT)
         int32_t                         pointLod                                                            = -1;   // a point chunk's PointChunkLod, as points.slang reads it; -1: never set
     };
 
@@ -255,6 +256,8 @@ namespace rasm
         bool                            ambientOcclusion                                                    = false;    // this frame finds its occlusion and shades with it
         uint32_t                        environmentGrid                                                     = UINT32_MAX;   // EnvironmentShadowGrids::grids: a shaded view reads it, and a depth-only one draws its map; UINT32_MAX: none
         bool                            environmentShadowed                                                 = false;    // a shaded view that reads its grid this frame, with the RASM_OCCLUSION variants
+        PipelineHandle                  sectionFillPipeline                                                 = {};       // a section's view: its shaded view's, of this frame
+        uint32_t                        sectionOf                                                           = UINT32_MAX;   // a section's view: its shaded view; its renderTarget is the one of the graph that runs
         uint32_t                        preparedSync                                                        = UINT32_MAX;   // GpuScene::syncCount of the frame prepareSceneView last ran in
     };
 
@@ -307,6 +310,7 @@ namespace rasm
         PipelineHandle                  weightedGlyphPipeline                                               = {};       // the glyph chunks with a BLEND material, the same way
         PipelineHandle                  compositePipeline                                                   = {};       // the weighted target over the view's target
         PipelineHandle                  additivePipeline                                                    = {};       // the additive run, its light added
+        PipelineHandle                  sectionFillPipeline                                                 = {};       // the cuts of the clip planes, filled (sectionFill.cpp)
         PipelineHandle                  particlePipelines[gfx::PARTICLE_LISTS]                              = {};       // by ParticleBlend (particles.cpp)
         PipelineHandle                  meshPipeline                                                        = {};       // the opaque and MASK runs' meshlets, with mesh shaders
         PipelineHandle                  meshMaskPipeline                                                    = {};
@@ -337,6 +341,7 @@ namespace rasm
         PipelineHandle                  cullSlotPipeline                                                    = {};   // tier B: the draw slots' records (slotMain)
         PipelineHandle                  hizPipeline                                                         = {};
         PipelineHandle                  labelDepthPipeline                                                  = {};
+        PipelineHandle                  sectionPipelines[SAMPLE_VARIANTS]                                   = {};   // by log2 of the samples: what the clip planes cross, counted (sectionFill.cpp)
         PipelineHandle                  occlusionPipeline                                                   = {};   // ambientOcclusion.slang
         PipelineHandle                  occlusionBlurPipeline                                               = {};
         PipelineHandle                  meshletCountPipeline                                                = {};

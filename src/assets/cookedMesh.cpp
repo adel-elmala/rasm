@@ -176,6 +176,7 @@ namespace rasm
                 putI32(writer, sub.firstWeight);
                 putI32(writer, sub.sharedWith);
                 putU32(writer, obj.morphTargetCount);
+                putU32(writer, obj.closed ? 1u : 0u);
                 putArray(writer, obj.vertices.data(), obj.vertices.size(), sizeof(Vertex));
                 putArray(writer, obj.indices.data(), obj.indices.size(), sizeof(uint32_t));
                 putU32(writer, static_cast<uint32_t>(obj.lods.size()));
@@ -217,6 +218,7 @@ namespace rasm
                 sub.firstWeight = getI32(reader);
                 sub.sharedWith = getI32(reader);
                 obj.morphTargetCount = getU32(reader);
+                obj.closed = getU32(reader) != 0;
                 obj.vertices.resize(getCount(reader, sizeof(Vertex)));
                 getBytes(reader, obj.vertices.data(), obj.vertices.size() * sizeof(Vertex));
                 obj.indices.resize(getCount(reader, sizeof(uint32_t)));

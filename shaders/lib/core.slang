@@ -34,8 +34,11 @@ static const uint   MATERIAL_UNCLIPPED              = 1 << 5;   // the camera's 
 
 // SceneData::viewFlags. Must match rasm::gfx::VIEW_*.
 static const uint   VIEW_DEPTH_ONLY                 = 1 << 0;   // a shadow map's view: it draws no VECTOR material
+static const uint   VIEW_SECTION                    = 1 << 1;   // a section's view: it draws the closed meshes that a clip plane crosses
 // InstanceData::flags. Must match rasm::gfx::INSTANCE_*.
 static const uint   INSTANCE_NO_DECALS              = 1 << 0;   // its surfaces take no decal (Entity::receivesDecals)
+static const uint   INSTANCE_CLOSED                 = 1 << 1;   // its triangles close a volume (MeshGeometry::closed)
+static const uint   INSTANCE_HATCH_SHIFT            = 2;        // 0 to 3: the lines that fill its sections (passes/section.slang)
 // Decal::flags. Must match rasm::gfx::DECAL_*.
 static const uint   DECAL_NORMAL_XY                 = 1 << 0;   // the normal map has x and y only (BC5, EAC RG11): z is rebuilt
 
@@ -525,7 +528,7 @@ struct SceneData
     float3                     fogSunDirection;                   // render space: to the sun, the scene's brightest directional light
     float3                     fogSunLight;                       // what the fog sends on of its light to every side (lib/fog.slang); 0 without fogFromSky
     float                      shadowLightSizes[MAX_VIEW_SHADOWS]; // per shadowed light: 0, or its width one unit away (directional), or its diameter (shadow.slang)
-    uint32_t                   padding;
+    uint32_t                   sectionTexture;                    // bindless: what the Section pass counted (passes/section.slang), read by the Section Fill pass alone
     GpuPtr<EnvironmentGrid>    environmentGridPtr;                // the shadows in the environment's light (lib/environmentShadow.slang); null: none
 };
 

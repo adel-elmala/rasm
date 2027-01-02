@@ -83,6 +83,7 @@ namespace rasm
         uint32_t            historyResets   = 0;        // resetCameraHistory counts up; a TAA pass that sees it change starts over
         Grid                grid            = {};       // drawn in every shaded view of this camera (Renderer::setCameraGrid)
         ClipPlanes          clipPlanes      = {};       // cut every shaded view of this camera (Renderer::setCameraClipPlanes)
+        SectionFill         sectionFill     = {};       // what the planes cut through (Renderer::setCameraSectionFill)
     };
 
 }

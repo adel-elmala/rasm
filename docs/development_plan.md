@@ -218,7 +218,7 @@ An engine takes only the scenes it is made for. A script fetches the scenes that
 
 **Goal:** an engineer can inspect an assembly: cut it, select a part, and read its edges.
 
-- [ ] Section planes with filled cuts, on phase 9's clip planes.
+- [x] Section planes with filled cuts, on phase 9's clip planes (`Renderer::setCameraSectionFill`, done 2027-01-03). What they leave out is `D106`.
 - [ ] Outlines for selected and hovered parts.
 - [ ] Feature edges, and drawings with hidden lines removed or dashed.
 - [x] Assemblies of many repeated parts: one copy of a glTF mesh that many nodes use (`P17`) (done 2027-01-02).

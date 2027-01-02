@@ -71,7 +71,9 @@ namespace rasm
         RenderGraph                         graph;
         std::vector<View>                   graphViews;             // the list the graph was built from; keeps its capacity
         std::vector<glm::uvec2>             graphSizes;             // each view's size in pixels then
+        std::vector<bool>                   graphFills;             // and whether its camera fills sections, which takes passes of its own
         std::vector<glm::uvec2>             sizes;                  // this frame's, compared with graphSizes
+        std::vector<bool>                   fills;                  // and with graphFills
         std::vector<ViewState>              states;
         std::vector<ShadowSet>              shadowSets;
         std::vector<RenderTargetHandle>     textures;               // the view textures added so far, which later views sample

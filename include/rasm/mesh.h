@@ -76,6 +76,7 @@ namespace rasm
         uint32_t            glyphCount       = 0;
         uint32_t            geometryIndex    = 0;
         bool                allocated        = false;    // it holds ranges of the geometry pool, freed with the mesh; false where it shares another sub-mesh's
+        bool                closed           = false;    // its triangles close a volume, which a section may fill (Renderer::setCameraSectionFill)
         glm::vec3           boundsCenter     = glm::vec3(0.0f);
         float               boundsRadius     = 0.0f;
     };

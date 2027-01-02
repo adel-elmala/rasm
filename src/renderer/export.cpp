@@ -536,7 +536,8 @@ namespace rasm
                 failExport(*job, "a shadow of its view can no longer be drawn.");
                 return;
             }
-            uint32_t neededViews = 1;
+            // The filled cuts of the clip planes take a view of their own.
+            uint32_t neededViews = registry.cameras[job->view.camera.index].sectionFill.enabled ? 2 : 1;
             for (uint32_t i = 0; i < job->view.shadowCount; ++i)
                 neededViews += getShadowViewCount(registry.lights[job->view.shadows[i].light.index].type, job->view.shadows[i]);
             const auto freeViews = static_cast<uint32_t>(std::count_if(std::begin(gpuScene->views), std::end(gpuScene->views), [](const SceneView &view)
@@ -546,7 +547,7 @@ namespace rasm
                 // The export before it may still hold its views: this frame's graph lets go of them.
                 if (++job->startTries <= MAX_FRAMES_IN_FLIGHT)
                     return;
-                spdlog::error("Export {} needs {} free scene views, one for its view and one for each map of its shadows, and {} of {} are free.", job->handle.index, neededViews, freeViews, MAX_SCENE_VIEWS);
+                spdlog::error("Export {} needs {} free scene views, one for its view, one for a section fill and one for each map of its shadows, and {} of {} are free.", job->handle.index, neededViews, freeViews, MAX_SCENE_VIEWS);
                 failExport(*job, "too few scene views are free.");
                 return;
             }

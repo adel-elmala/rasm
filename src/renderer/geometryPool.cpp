@@ -211,7 +211,8 @@ namespace rasm
                     .morphCount = static_cast<uint32_t>(raw.morphs.size()),
                     .morphTargetCount = raw.morphs.empty() ? 0 : raw.morphTargetCount,
                     .meshletCount = meshletCount,
-                    .maxLodMeshlets = maxLodMeshlets};
+                    .maxLodMeshlets = maxLodMeshlets,
+                    .closed = raw.closed};
         uint64_t firstVertex = 0;
         uint64_t firstIndex = 0;
         uint64_t firstColor = 0;

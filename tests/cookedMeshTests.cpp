@@ -60,6 +60,7 @@ namespace
         }
         triangle.objRaw.indices = {0, 1, 2};
         triangle.objRaw.morphTargetCount = 1;
+        triangle.objRaw.closed = true; // as the file says it, which the reader must keep
         // A second node that places the grid.
         const SubGLTFRaw sharedGrid{.transform = glm::mat4(3.0f), .materialIndex = 0, .node = 2, .sharedWith = 0};
         raw.subGltfRaws = {grid, triangle, sharedGrid};
@@ -155,6 +156,7 @@ TEST_CASE("a cooked mesh reads back exactly what was written")
         CHECK(b.jointSpheres == a.jointSpheres);
         CHECK(b.sharedWith == a.sharedWith);
         CHECK(b.objRaw.morphTargetCount == a.objRaw.morphTargetCount);
+        CHECK(b.objRaw.closed == a.objRaw.closed);
         REQUIRE(b.objRaw.vertices.size() == a.objRaw.vertices.size());
         CHECK(sameBytes(b.objRaw.vertices.data(), a.objRaw.vertices.data(), a.objRaw.vertices.size() * sizeof(Vertex)));
         CHECK(b.objRaw.indices == a.objRaw.indices);

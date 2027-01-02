@@ -76,6 +76,7 @@ namespace rasm
         EnvironmentShadows          environmentShadows = {};
         Grid                        grid            = {};
         ClipPlanes                  clipPlanes      = {};
+        SectionFill                 sectionFill     = {};
     };
 
     // An emitter by its desc: its texture and parent by their index in the file, its MESH triangles in it. Its particles

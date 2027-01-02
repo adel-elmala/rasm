@@ -34,4 +34,20 @@ bool isSphereClipped(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, flo
     }
     return false;
 }
+
+// Whether a section of the instance may have an inside to fill: a closed mesh that the planes cut, with a sphere that
+// one of them crosses.
+bool isSphereCut(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, float3 center, float radius)
+{
+    if (((*instance).flags & INSTANCE_CLOSED) == 0 || ((*((*scene).materialsPtr + (*instance).materialIndex)).flags & MATERIAL_UNCLIPPED) != 0)
+        return false;
+    uint count = min((*scene).clipPlaneCount, MAX_CLIP_PLANES);
+    for (uint i = 0; i < count; ++i)
+    {
+        float4 plane = loadArrayField(scene, clipPlanes, SCENE_CLIP_PLANES_OFFSET, i, float4);
+        if (abs(dot(plane.xyz, center) + plane.w) <= radius)
+            return true;
+    }
+    return false;
+}
 // clang-format on

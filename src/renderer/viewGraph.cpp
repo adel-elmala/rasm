@@ -79,14 +79,16 @@ namespace rasm
         graphViews.reserve(MAX_SCENE_VIEWS);
         graphSizes.reserve(MAX_SCENE_VIEWS);
         sizes.reserve(MAX_SCENE_VIEWS);
+        graphFills.reserve(MAX_SCENE_VIEWS);
+        fills.reserve(MAX_SCENE_VIEWS);
         states.reserve(MAX_SCENE_VIEWS);
         textures.reserve(MAX_SCENE_VIEWS);
     }
 
     // Each view is its scene passes into an HDR target of its output's size (multisampled and resolved, or with motion
     // and TAA, by its anti-aliasing), the bloom passes when it has bloom, and the tone-map pass into its output; the UI
-    // pass comes last. The graph is built again only when the list or a view's size in pixels changes: comparing them
-    // costs no allocation. A failed view is left out with an error, and the others draw. Adding the passes fails on bad
+    // pass comes last. The graph is built again only when the list, a view's size in pixels or whether its camera fills
+    // sections changes: comparing them costs no allocation. A failed view is left out with an error, and the others draw. Adding the passes fails on bad
     // handles or a failed allocation, so a list that failed is not tried again until it changes. Shader errors retry
     // inside the passes.
     void ViewGraph::render(const View *views, uint32_t viewCount)
@@ -104,6 +106,7 @@ namespace rasm
         renderer.updateSwapchain();
         auto &ctx = renderer.getRenderContext();
         sizes.clear();
+        fills.clear();
         for (uint32_t i = 0; i < viewCount; ++i)
         {
             // A destroyed output target or a removed window has no pixels, so the graph that draws into it is built again
@@ -114,11 +117,12 @@ namespace rasm
             const glm::uvec2 image = !alive ? glm::uvec2(0) : (target.isValid() ? glm::uvec2(ctx.getRenderTarget(target).width, ctx.getRenderTarget(target).height) : ctx.getSwapchainExtent(window));
             const ViewPixels pixels = getViewPixels(views[i].output.rect, image.x, image.y);
             sizes.emplace_back(pixels.width, pixels.height);
+            fills.push_back(renderer.isLive(views[i].camera) && renderer.registry.cameras[views[i].camera.index].sectionFill.enabled);
         }
 
         // A running export's view joins the graph, and leaves it when the export ends (src/renderer/export.cpp).
         renderer.updateExports();
-        const bool same = built && viewCount == graphViews.size() && std::equal(views, views + viewCount, graphViews.begin()) && sizes == graphSizes &&
+        const bool same = built && viewCount == graphViews.size() && std::equal(views, views + viewCount, graphViews.begin()) && sizes == graphSizes && fills == graphFills &&
                           exportKey == renderer.exports->graphKey;
         if (!same)
             build(views, viewCount);
@@ -213,6 +217,7 @@ namespace rasm
         spdlog::debug("render: the views' graph holds {} scene views, {} of them new.", std::popcount(held), std::popcount(held & ~heldBefore));
         graphViews.assign(views, views + viewCount);
         graphSizes = sizes;
+        graphFills = fills;
         built = true;
     }
 

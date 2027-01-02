@@ -1,4 +1,5 @@
 #include "assets/assetLoaderImpl.h"
+#include "assets/closedMesh.h"
 #include "assets/cookedMesh.h"
 #include "assets/ktxImage.h"
 #include "assets/loadJobs.h"
@@ -102,7 +103,10 @@ namespace rasm
                                     if (!job->ticket.cancelled && lods)
                                         buildMeshLods(job->raw.subGltfRaws[i].objRaw);
                                     if (!job->ticket.cancelled)
+                                    {
+                                        job->raw.subGltfRaws[i].objRaw.closed = isClosedMesh(job->raw.subGltfRaws[i].objRaw);
                                         buildMeshlets(job->raw.subGltfRaws[i].objRaw);
+                                    }
                                     endMeshChildJob(job, pool); });
         }
 
