@@ -1488,6 +1488,45 @@ namespace rasm
         return {.name = directional ? "shadow_cascades" : (type == LightType::POINT ? "shadow_cube_" : "shadow_spot_") + light, .width = desc.size * cells.x, .height = desc.size * cells.y, .depthFormat = DEPTH_FORMAT, .cube = type == LightType::POINT};
     }
 
+    // Whether a shadow of a live camera's view can be drawn; logs why not.
+    bool Renderer::checkShadow(const ShadowDesc &desc, CameraHandle camera)
+    {
+        if (!isLive(desc.light))
+        {
+            spdlog::error("A shadow needs a valid light.");
+            return false;
+        }
+        const LightType type = registry.lights[desc.light.index].type;
+        const bool directional = type == LightType::DIRECTIONAL;
+        // The checks are written so that NaN fails them.
+        if (directional && (desc.cascadeCount == 0 || desc.cascadeCount > MAX_SHADOW_CASCADES || desc.size == 0 || !(desc.distance > getNearZ(registry.cameras[camera.index])) ||
+                            !(desc.splitLambda >= 0.0f && desc.splitLambda <= 1.0f)))
+        {
+            spdlog::error("A shadow needs 1 to {} cascades, a size above 0, a distance beyond the camera's near plane and a splitLambda from 0 to 1.", MAX_SHADOW_CASCADES);
+            return false;
+        }
+        if (!directional && (desc.size == 0 || !(desc.distance > 0.0f) || std::isinf(desc.distance)))
+        {
+            spdlog::error("A shadow needs a size above 0 and a finite distance above 0.");
+            return false;
+        }
+
+        if (!(desc.lightSize >= 0.0f) || (directional ? desc.lightSize >= glm::half_pi<float>() : std::isinf(desc.lightSize)))
+        {
+            spdlog::error("A shadow needs a lightSize of 0 or more: under half pi radians for a directional light, finite for the others.");
+            return false;
+        }
+        return true;
+    }
+
+    // Each cascade, and each face of a cube, is a scene view.
+    uint32_t Renderer::getShadowViewCount(LightType type, const ShadowDesc &desc)
+    {
+        if (type == LightType::DIRECTIONAL)
+            return desc.cascadeCount;
+        return type == LightType::POINT ? CUBE_FACES : 1;
+    }
+
     // map: the shadow's map, made by the caller for this light, size and count (the ViewGraph's, which views of other
     // cameras draw too); invalid: a new one in the graph.
     SceneShadow Renderer::addShadowPasses(RenderGraph &graph, SceneHandle scene, CameraHandle camera, const ShadowDesc &desc, const RenderTargetHandle &map)
@@ -1502,37 +1541,16 @@ namespace rasm
             spdlog::error("addShadowPasses needs a valid scene handle.");
             return {};
         }
-        if (!isLive(desc.light))
-        {
-            spdlog::error("addShadowPasses needs a valid light.");
+        if (!checkShadow(desc, camera))
             return {};
-        }
         const LightType type = registry.lights[desc.light.index].type;
         const bool directional = type == LightType::DIRECTIONAL;
-        // The checks are written so that NaN fails them.
-        if (directional && (desc.cascadeCount == 0 || desc.cascadeCount > MAX_SHADOW_CASCADES || desc.size == 0 || !(desc.distance > getNearZ(registry.cameras[camera.index])) ||
-                            !(desc.splitLambda >= 0.0f && desc.splitLambda <= 1.0f)))
-        {
-            spdlog::error("addShadowPasses needs 1 to {} cascades, a size above 0, a distance beyond the camera's near plane and a splitLambda from 0 to 1.", MAX_SHADOW_CASCADES);
-            return {};
-        }
-        if (!directional && (desc.size == 0 || !(desc.distance > 0.0f) || std::isinf(desc.distance)))
-        {
-            spdlog::error("addShadowPasses needs a size above 0 and a finite distance above 0.");
-            return {};
-        }
-
-        if (!(desc.lightSize >= 0.0f) || (directional ? desc.lightSize >= glm::half_pi<float>() : std::isinf(desc.lightSize)))
-        {
-            spdlog::error("addShadowPasses needs a lightSize of 0 or more: under half pi radians for a directional light, finite for the others.");
-            return {};
-        }
 
         SceneShadow shadow = {.light = desc.light, .map = map, .cascadeCount = directional ? desc.cascadeCount : 1, .distance = desc.distance, .splitLambda = directional ? desc.splitLambda : 0.0f, .lightSize = directional ? 2.0f * std::tan(0.5f * desc.lightSize) : desc.lightSize};
 
         // Each cascade, and each face of a cube, is a view, so check for room before adding any, and leave no map without a
         // reader. A view another graph holds already (the same maps) needs none.
-        const uint32_t viewCount = directional ? desc.cascadeCount : (type == LightType::POINT ? CUBE_FACES : 1);
+        const uint32_t viewCount = getShadowViewCount(type, desc);
         uint32_t neededViews = viewCount;
         for (uint32_t i = 0; map.isValid() && i < viewCount; ++i)
         {

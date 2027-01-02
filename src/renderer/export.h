@@ -122,6 +122,8 @@ namespace rasm
         bool                        survey                  = false;    // the scene has labels or weighted surfaces
         CameraHandle                camera;
         RenderTargetHandle          target;
+        RenderTargetHandle          shadowMaps[MAX_VIEW_SHADOWS]        = {};   // kept, so a graph built again finds the same scene views
+        uint32_t                    startTries              = 0;        // frames it waited for free scene views
         BufferHandle                accum;
         BufferHandle                outputs[MAX_FRAMES_IN_FLIGHT]       = {};
         BufferHandle                params[MAX_FRAMES_IN_FLIGHT]        = {};

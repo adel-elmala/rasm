@@ -415,12 +415,13 @@ namespace rasm
         // Returns false when it failed (its view did not draw in that frame), or no frame has drawn it yet (then it
         // stays pending).
         bool                        takePick(PickHandle pick, PickHit* hits, uint32_t capacity, uint32_t& hitCount);
-        // A still of the view (its scene, camera, bloom and anti-aliasing; not its output) at desc.width x desc.height,
+        // A still of the view (its scene, camera, shadows, bloom and anti-aliasing; not its output) at desc.width x desc.height,
         // any size: drawn in tiles with an off-center projection, one sample a frame in the frames of render(...) after
         // the application's views, and written to desc.path as it goes, so neither the device's largest image nor memory
         // bounds it. The camera is copied when it starts, so the application's camera may move; the scene must hold still
-        // (tile streamers of the scene keep what they draw while it runs). Exports run one after another. Returns invalid
-        // for a bad view or desc.
+        // (tile streamers of the scene keep what they draw while it runs). While it runs it holds scene views of its own, one
+        // and one per map of its shadows, and fails when MAX_SCENE_VIEWS leaves too few. Exports run one after another.
+        // Returns invalid for a bad view or desc.
         ExportHandle                exportView(const View& view, const ExportDesc& desc);
         // Never waits. A handle that is unknown, cancelled or taken gives FAILED.
         ExportProgress              getExportProgress(ExportHandle exportHandle) const;
@@ -731,6 +732,8 @@ namespace rasm
         void                        recordSkinning();
         SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc, const RenderTargetHandle& map);
         static RenderTargetDesc     getShadowMapDesc(LightType type, const ShadowDesc& desc);
+        bool                        checkShadow(const ShadowDesc& desc, CameraHandle camera);
+        static uint32_t             getShadowViewCount(LightType type, const ShadowDesc& desc);
         bool                        addSceneViewPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly, const RenderTargetHandle* sampled, uint32_t sampledCount, const std::shared_ptr<ShadowPasses>& shared, bool ambientOcclusion, bool environmentShadows);
         uint32_t                    createSceneView(SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, uint32_t face, const SceneShadow* shadows, uint32_t shadowCount, bool depthOnly);
         void                        releaseSceneView(uint32_t view);
@@ -804,6 +807,7 @@ namespace rasm
         void                        finishPickSubmit(bool submitted);
         void                        readPicks(uint32_t slot);
         void                        updateExports();
+        bool                        checkExportShadows(const View& view, CameraHandle camera);
         bool                        startExport(ExportJob& job);
         void                        failExport(ExportJob& job, const char* reason);
         void                        destroyExportResources(ExportJob& job);

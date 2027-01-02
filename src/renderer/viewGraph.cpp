@@ -183,10 +183,11 @@ namespace rasm
                     complete = false;
                 }
             }
+            // An export whose view failed is failed, and may have added some of its shadows: the graph is built again
+            // without it.
+            complete = complete && renderer.addExportPasses(next, textures.data(), static_cast<uint32_t>(textures.size()));
         }
-        // An export whose view failed is failed: the next frame builds the graph again without it.
-        const bool exportAdded = renderer.addExportPasses(next, textures.data(), static_cast<uint32_t>(textures.size()));
-        exportKey = exportAdded ? renderer.exports->graphKey : renderer.exports->graphKey + 1;
+        exportKey = renderer.exports->graphKey;
         renderer.addUiPass(next, textures.data(), static_cast<uint32_t>(textures.size()));
 
         // The new graph holds the kept views already, so the old one lets go of them without freeing them.
