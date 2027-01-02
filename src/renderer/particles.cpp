@@ -191,7 +191,6 @@ namespace rasm
         particles.table.setRow(row, &data);
     }
 
-    // A MESH emitter keeps its own copy of the triangles, and a buffer of them with their alias table.
     // A MESH emitter keeps its own copy of the triangles, and a buffer of them with their alias table. Everything is built
     // from the desc first, which may point at the state's own copy, and the state changes only once it all worked.
     bool Renderer::setParticleEmitterMesh(ParticleEmitterState &state, const ParticleEmitterDesc &desc)

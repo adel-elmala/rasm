@@ -75,8 +75,8 @@ float4 getValueNoise(float3 p, uint field)
     return float4(gradient, value);
 }
 
-// Curl noise (Bridson et al. 2007): the curl of three noise fields, a flow with no sources or sinks, so particles
-// swirl and never bunch up in one place.
+// Curl noise (Bridson et al. 2007): the curl of three noise fields, a flow with no sources or sinks. Particles that
+// moved with it would never bunch up. As a force, which it is here, it makes them swirl, and they follow it roughly.
 float3 getCurlNoise(float3 p, uint seed)
 {
     float3 a = getValueNoise(p, seed * 3u + 0u).xyz;

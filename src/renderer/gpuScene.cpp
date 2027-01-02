@@ -307,7 +307,7 @@ namespace rasm
 
         // glTF: a transform with a negative determinant mirrors the mesh, so its front faces turn clockwise (D8).
         // det(T * R * S * M) = sx * sy * sz * det(M). The blend run is one run, so that it stays in one sorted order:
-        // fragBlend drops the back faces of a single-sided material instead.
+        // fragMain with RASM_ALPHA_BLEND drops the back faces of a single-sided material instead.
         CullMode getCullMode(const Material &material, const Transform &transform, const glm::mat4 &meshTransform, bool canMirror)
         {
             if (material.doubleSided || material.alphaMode == AlphaMode::BLEND || canMirror)

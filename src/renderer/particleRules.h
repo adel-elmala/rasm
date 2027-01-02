@@ -35,7 +35,7 @@ namespace rasm
     uint32_t                            getParticleRing(uint32_t capacity);
     ParticleSpawnStep                   stepParticleSpawns(const ParticleEmitterDesc& desc, ParticleSpawnState& state, double from, double to);
     // The newest spawn index that lands in a slot of the ring after a step that spawned count from first (whose slot is
-    // firstSlot), or false when the step wrote nothing there. Mirrors getSpawnIndex in shaders/passes/particles.slang.
+    // firstSlot), or false when the step wrote nothing there. Mirrors getSpawnOffset in shaders/passes/particles.slang.
     bool                                getSpawnedInSlot(uint32_t slot, uint32_t ring, uint32_t firstSlot, uint32_t count, uint32_t& offset);
     void                                bakeParticleColors(const ParticleColorKey* keys, uint32_t count, glm::vec4 samples[PARTICLE_CURVE_SAMPLES]);
     void                                bakeParticleSizes(const ParticleSizeKey* keys, uint32_t count, float samples[PARTICLE_CURVE_SAMPLES]);
