@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sound in a 3D Game · RASM</title>
-<meta name="description" content="How a game sounds: samples and mixing, the thread that must never be late, how loud and how far left a sound is, where the player's ears are, walls, loops without a click, and events against states. With three labs, one you can hear, pitfalls and a worked example. Then how examples/42_fox_game computes its sounds and plays them with miniaudio.">
-<meta name="rasm-sources" content="examples/42_fox_game/synth.cpp examples/42_fox_game/synth.h examples/42_fox_game/gameSounds.cpp examples/42_fox_game/gameSounds.h examples/42_fox_game/miniaudioImpl.cpp examples/42_fox_game/main.cpp examples/CMakeLists.txt tests/foxGameTests.cpp vcpkg.json CMakeLists.txt">
+<meta name="description" content="How a game sounds: samples and mixing, the thread that must never be late, how loud and how far left a sound is, where the player's ears are, walls, loops without a click, and events against states. With three labs, one you can hear, pitfalls and a worked example. Then how apps/fox_game computes its sounds and plays them with miniaudio.">
+<meta name="rasm-sources" content="apps/fox_game/synth.cpp apps/fox_game/synth.h apps/fox_game/gameSounds.cpp apps/fox_game/gameSounds.h apps/fox_game/miniaudioImpl.cpp apps/fox_game/main.cpp apps/fox_game/CMakeLists.txt tests/foxGameTests.cpp vcpkg.json CMakeLists.txt">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -335,7 +335,7 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>The engine has no sound, and it needs none: nothing in a sound depends on how a picture is drawn. The game of <samp>examples/42_fox_game</samp> brings its own library, <a href="https://miniaud.io">miniaudio</a>, a single header. Only this example is linked with it. And it has no sound files: <code>makeSound</code> computes all twelve sounds when the game starts, in less than a tenth of a second.</p>
+<p>The engine has no sound, and it needs none: nothing in a sound depends on how a picture is drawn. The game of <samp>apps/fox_game</samp> brings its own library, <a href="https://miniaud.io">miniaudio</a>, a single header. Only the game is linked with it. And it has no sound files: <code>makeSound</code> computes all twelve sounds when the game starts, in less than a tenth of a second.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="The game's rules and the camera lead to GameSounds, which leads to miniaudio's thread, which leads to the loudspeaker or to a WAV file. The samples of synth.cpp lead to miniaudio too. The engine stands apart.">
@@ -387,9 +387,9 @@
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The sounds, computed</td><td><code>makeSound</code> in <code>examples/42_fox_game/synth.cpp</code>; the seam of a loop is <code>closeLoop</code></td></tr>
-  <tr><td>Voices, volumes, ears, walls</td><td><code>GameSounds::update</code> in <code>examples/42_fox_game/gameSounds.cpp</code></td></tr>
-  <tr><td>The library itself</td><td><code>examples/42_fox_game/miniaudioImpl.cpp</code>, and its switches in <code>examples/CMakeLists.txt</code></td></tr>
+  <tr><td>The sounds, computed</td><td><code>makeSound</code> in <code>apps/fox_game/synth.cpp</code>; the seam of a loop is <code>closeLoop</code></td></tr>
+  <tr><td>Voices, volumes, ears, walls</td><td><code>GameSounds::update</code> in <code>apps/fox_game/gameSounds.cpp</code></td></tr>
+  <tr><td>The library itself</td><td><code>apps/fox_game/miniaudioImpl.cpp</code>, and its switches in <code>apps/fox_game/CMakeLists.txt</code></td></tr>
   <tr><td>Where it comes from</td><td>the feature <code>examples</code> in <code>vcpkg.json</code>, which <code>RASM_BUILD_EXAMPLES</code> turns on</td></tr>
   <tr><td>The tests</td><td><code>tests/foxGameTests.cpp</code>: every sound fits between −1 and 1, and ends in silence or repeats without a jump</td></tr>
 </table>

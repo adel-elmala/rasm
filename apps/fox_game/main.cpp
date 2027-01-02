@@ -1,4 +1,4 @@
-// Example 42: a small game. A fox wakes in walled ruins before dawn. Each lantern it lights lets the sun rise a little,
+// A small game. A fox wakes in walled ruins before dawn. Each lantern it lights lets the sun rise a little,
 // and all five open the gate to the morning. Shades walk the ruins. They chase the fox when they see it, and a touch takes
 // it back to its last lantern; the light of a lantern dissolves them.
 //
@@ -18,7 +18,7 @@
 // Each part has one job: level.cpp is the place, game.cpp the rules and shades.cpp the enemies (no engine in these:
 // tests/foxGameTests.cpp plays the game on the CPU), followCamera.cpp the camera, scenery.cpp what the place looks like,
 // effects.cpp smoke, sparks, dust and paw prints, synth.cpp makes the sounds and gameSounds.cpp plays them, through
-// miniaudio, a library that only this example uses. This file joins them.
+// miniaudio, a library that only the game uses. This file joins them.
 #include "effects.h"
 #include "followCamera.h"
 #include "game.h"
@@ -273,11 +273,10 @@ int main(int argc, char **argv)
         if (std::strcmp(argv[i], "--wav") == 0 && i + 1 < argc)
             wavPath = argv[i + 1];
     }
-    rasm::EngineConfig config = {.appName = "example_42",
+    rasm::EngineConfig config = {.appName = "RASM Fox Game",
                                  .windowWidth = 1280,
                                  .windowHeight = 720,
                                  .enableValidation = true,
-                                 .preferredBackend = rasm::Backend::VULKAN,
                                  .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
                                  .shaderDir = RASM_EXAMPLE_SHADER_DIR,
                                  .bloom = effects,

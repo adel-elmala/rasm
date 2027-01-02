@@ -341,19 +341,20 @@ namespace rasm
         if (!compiler.initialize(options.target, options.shaderDir, "", 0))
             return false;
         std::unique_ptr<rhi::Device> device;
+        [[maybe_unused]] Backend deviceBackend = msl ? Backend::METAL : Backend::WEBGPU;
         bool built = false;
 #if defined(RASM_METAL)
         if (msl)
         {
             built = true;
-            device = rhi::createDevice(Backend::METAL, {.appName = "rasm-cook"});
+            device = rhi::createDevice(deviceBackend, {.appName = "rasm-cook"});
         }
 #endif
 #if defined(RASM_WEBGPU)
         if (!msl)
         {
             built = true;
-            device = rhi::createDevice(Backend::WEBGPU, {.appName = "rasm-cook"});
+            device = rhi::createDevice(deviceBackend, {.appName = "rasm-cook"});
         }
 #endif
         // A device this build has but could not make is an error: the check would pass with nothing checked.

@@ -40,7 +40,6 @@ struct rasm_renderer
 
     rasm::Renderer*                     renderer        = nullptr;
     std::unique_ptr<rasm::Renderer>     owned;                                  // null for an engine's renderer
-    rasm::Backend                       backend         = rasm::Backend::VULKAN;
     std::vector<rasm_render_graph*>     graphs;                                 // the live graphs made on it
     std::vector<rasm::c::PipelineInfo>  pipelines;                              // by pipeline index
     std::vector<rasm::c::BufferInfo>    buffers;                                // by buffer index

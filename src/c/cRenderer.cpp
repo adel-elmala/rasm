@@ -37,7 +37,6 @@ try
     auto created = std::make_unique<rasm_renderer>();
     created->owned = std::make_unique<Renderer>(c::toCpp(values));
     created->renderer = created->owned.get();
-    created->backend = static_cast<Backend>(values.preferred_backend);
     // The C++ constructor logs why it stopped; running() says whether it did.
     if (!created->renderer->running())
         return RASM_ERROR_FAILED;
@@ -61,6 +60,14 @@ try
     delete renderer;
 }
 RASM_C_CATCH_VOID
+
+rasm_backend RASM_CALL rasm_get_backend(rasm_renderer *renderer)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    return r != nullptr ? static_cast<rasm_backend>(r->getRenderContext().getBackend()) : RASM_BACKEND_DEFAULT;
+}
+RASM_C_CATCH(RASM_BACKEND_DEFAULT)
 
 rasm_bool RASM_CALL rasm_running(rasm_renderer *renderer)
 try

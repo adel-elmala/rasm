@@ -309,7 +309,6 @@ int main(int argc, char **argv)
         .windowWidth = WIDTH,
         .windowHeight = HEIGHT,
         .enableValidation = true,
-        .preferredBackend = rasm::Backend::VULKAN,
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR};
     // A chunk takes its header and a unit of 8 B a point, half a unit more with colors.

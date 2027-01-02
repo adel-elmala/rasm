@@ -389,7 +389,6 @@ namespace
             .windowWidth = WIDTH,
             .windowHeight = HEIGHT,
             .enableValidation = true,
-            .preferredBackend = rasm::Backend::VULKAN,
             .shaderDir = RASM_EXAMPLE_SHADER_DIR,
             .ui = true};
         applyExampleArgs(args, config);

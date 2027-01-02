@@ -144,7 +144,6 @@ int main(int argc, char **argv)
         .windowWidth = bench ? 1920 : 1280,
         .windowHeight = bench ? 1080 : 720,
         .enableValidation = !bench,
-        .preferredBackend = rasm::Backend::VULKAN,
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
         .ui = true};

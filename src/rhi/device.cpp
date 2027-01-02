@@ -16,9 +16,73 @@
 #include "spdlog/spdlog.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace rasm::rhi
 {
+    namespace
+    {
+        // Backend::DEFAULT's order: Metal first, far faster on a Mac than a Vulkan driver, which is a layer over Metal there.
+        constexpr Backend DEFAULT_ORDER[] = {
+#if defined(RASM_METAL)
+            Backend::METAL,
+#endif
+#if defined(RASM_VULKAN)
+            Backend::VULKAN,
+#endif
+#if defined(RASM_D3D12)
+            Backend::DX12,
+#endif
+#if defined(RASM_WEBGPU)
+            Backend::WEBGPU,
+#endif
+        };
+
+        const char *getBackendName(Backend backend)
+        {
+            const char *names[] = {"Vulkan", "D3D12", "Metal", "WebGPU"};
+            return names[static_cast<uint32_t>(backend)];
+        }
+
+        std::unique_ptr<Device> createBackendDevice(Backend backend, const DeviceDesc &desc)
+        {
+            switch (backend)
+            {
+            case Backend::VULKAN:
+#if defined(RASM_VULKAN)
+                return createVulkanDevice(desc);
+#else
+                spdlog::error("The backend is VULKAN (EngineConfig::preferredBackend): this RASM was built without it (-DRASM_VULKAN=OFF). Set another backend.");
+                return nullptr;
+#endif
+            case Backend::DX12:
+#if defined(RASM_D3D12)
+                return createD3D12Device(desc);
+#else
+                spdlog::error("The backend is DX12 (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_D3D12=ON (Windows).");
+                return nullptr;
+#endif
+            case Backend::METAL:
+#if defined(RASM_METAL)
+                return createMetalDevice(desc);
+#else
+                spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_METAL=ON (macOS).");
+                return nullptr;
+#endif
+            case Backend::WEBGPU:
+#if defined(RASM_WEBGPU)
+                return createWebGPUDevice(desc);
+#else
+                spdlog::error("The backend is WEBGPU (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_WEBGPU=ON (Windows, macOS).");
+                return nullptr;
+#endif
+            default:
+                spdlog::error("Unknown backend {}.", static_cast<uint32_t>(backend));
+                return nullptr;
+            }
+        }
+    }
+
     PresentMode choosePresentMode(PresentMode asked, bool hasMailbox, bool hasImmediate)
     {
         const char *names[] = {"FIFO", "MAILBOX", "IMMEDIATE"};
@@ -118,41 +182,20 @@ namespace rasm::rhi
         return 1;
     }
 
-    std::unique_ptr<Device> createDevice(Backend backend, const DeviceDesc &desc)
+    std::unique_ptr<Device> createDevice(Backend &backend, const DeviceDesc &desc)
     {
-        switch (backend)
+        if (backend != Backend::DEFAULT)
+            return createBackendDevice(backend, desc);
+        for (size_t i = 0; i < std::size(DEFAULT_ORDER); ++i)
         {
-        case Backend::VULKAN:
-#if defined(RASM_VULKAN)
-            return createVulkanDevice(desc);
-#else
-            spdlog::error("The backend is VULKAN (EngineConfig::preferredBackend's default): this RASM was built without it (-DRASM_VULKAN=OFF). Set another backend.");
-            return nullptr;
-#endif
-        case Backend::DX12:
-#if defined(RASM_D3D12)
-            return createD3D12Device(desc);
-#else
-            spdlog::error("The backend is DX12 (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_D3D12=ON (Windows).");
-            return nullptr;
-#endif
-        case Backend::METAL:
-#if defined(RASM_METAL)
-            return createMetalDevice(desc);
-#else
-            spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_METAL=ON (macOS).");
-            return nullptr;
-#endif
-        case Backend::WEBGPU:
-#if defined(RASM_WEBGPU)
-            return createWebGPUDevice(desc);
-#else
-            spdlog::error("The backend is WEBGPU (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_WEBGPU=ON (Windows, macOS).");
-            return nullptr;
-#endif
-        default:
-            spdlog::error("Unknown backend {}.", static_cast<uint32_t>(backend));
-            return nullptr;
+            if (auto device = createBackendDevice(DEFAULT_ORDER[i], desc))
+            {
+                backend = DEFAULT_ORDER[i];
+                return device;
+            }
+            if (i + 1 < std::size(DEFAULT_ORDER))
+                spdlog::warn("{} does not start on this machine: trying {}.", getBackendName(DEFAULT_ORDER[i]), getBackendName(DEFAULT_ORDER[i + 1]));
         }
+        return nullptr;
     }
 }

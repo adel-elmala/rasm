@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Enemies That See, Chase and Give Up · RASM</title>
-<meta name="description" content="How a game's enemy decides what to do: a state machine, three tests for what it sees, two timers so that it does not twitch, speeds that make a fair chase, walls without path finding, and signs the player can read. With a live hunt, pitfalls and a worked example. Then how the shades in examples/42_fox_game are made of particles and light.">
-<meta name="rasm-sources" content="examples/42_fox_game/shades.cpp examples/42_fox_game/shades.h examples/42_fox_game/effects.cpp examples/42_fox_game/effects.h examples/42_fox_game/game.cpp examples/42_fox_game/level.cpp examples/42_fox_game/main.cpp tests/foxGameTests.cpp include/rasm/particles.h include/rasm/decal.h">
+<meta name="description" content="How a game's enemy decides what to do: a state machine, three tests for what it sees, two timers so that it does not twitch, speeds that make a fair chase, walls without path finding, and signs the player can read. With a live hunt, pitfalls and a worked example. Then how the shades in apps/fox_game are made of particles and light.">
+<meta name="rasm-sources" content="apps/fox_game/shades.cpp apps/fox_game/shades.h apps/fox_game/effects.cpp apps/fox_game/effects.h apps/fox_game/game.cpp apps/fox_game/level.cpp apps/fox_game/main.cpp tests/foxGameTests.cpp include/rasm/particles.h include/rasm/decal.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -288,7 +288,7 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>The engine has no enemies. The shades live in the game of <samp>examples/42_fox_game</samp>, and they show how little is needed to make one visible: a shade has no model. It is an emitter of smoke and two glowing eyes, and its state is the color of its eyes.</p>
+<p>The engine has no enemies. The shades live in the game of <samp>apps/fox_game</samp>, and they show how little is needed to make one visible: a shade has no model. It is an emitter of smoke and two glowing eyes, and its state is the color of its eyes.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 290" role="img" aria-label="At the left the rules: a shade's position, state and strength. Arrows lead to what draws it: a particle emitter, an entity with a glowing material. Below, the fox's steps lead to paw prints, and a lantern's flame to sparks and to the sign on the ground.">
@@ -329,10 +329,10 @@
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The states, sight and timers</td><td><code>updateShade</code> in <code>examples/42_fox_game/shades.cpp</code></td></tr>
-  <tr><td>Light, touch and waking up</td><td><code>isInLight</code>, <code>touchesFox</code> there, and <code>updateGame</code> in <code>examples/42_fox_game/game.cpp</code></td></tr>
+  <tr><td>The states, sight and timers</td><td><code>updateShade</code> in <code>apps/fox_game/shades.cpp</code></td></tr>
+  <tr><td>Light, touch and waking up</td><td><code>isInLight</code>, <code>touchesFox</code> there, and <code>updateGame</code> in <code>apps/fox_game/game.cpp</code></td></tr>
   <tr><td>Their posts</td><td><code>Level::posts</code>, filled by <code>makeLevel</code></td></tr>
-  <tr><td>Smoke, eyes, sparks, dust, prints, signs</td><td><code>updateEffects</code> in <code>examples/42_fox_game/effects.cpp</code></td></tr>
+  <tr><td>Smoke, eyes, sparks, dust, prints, signs</td><td><code>updateEffects</code> in <code>apps/fox_game/effects.cpp</code></td></tr>
   <tr><td>The tests</td><td><code>tests/foxGameTests.cpp</code>: it catches a fox that waits, it sees through no wall, it gives up, light ends it</td></tr>
 </table>
 </div>

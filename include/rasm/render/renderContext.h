@@ -22,7 +22,7 @@ namespace rasm
     // size the first swapchain); headless makes no surface, and every window gets an offscreen swapchain instead.
     struct RenderContextDesc
     {
-        Backend                             backend                 = Backend::VULKAN;
+        Backend                             backend                 = Backend::DEFAULT;
         std::string                         appName                 = {};
         const Window*                       window                  = nullptr;
         bool                                headless                = false;
@@ -153,6 +153,8 @@ namespace rasm
         bool                                supportsSampleCount(uint32_t samples) const;
         // The widest and tallest 2D texture or render target the device makes, in pixels; 0 without a device.
         uint32_t                            getMaxImageSize() const;
+        // The backend that runs, never Backend::DEFAULT once initialize succeeded.
+        Backend                             getBackend() const;
         // Bytes from one indexed indirect draw record to the next, the draw's 5 words last: 20 (the DrawInfo) on Vulkan
         // and D3D12, whose ExecuteIndirect counts the draw's index itself.
         uint32_t                            getIndirectDrawStride() const;

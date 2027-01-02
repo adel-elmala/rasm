@@ -29,12 +29,16 @@ namespace rasm
     // never sample the bindless array with this index.
     constexpr uint32_t  INVALID_TEXTURE_INDEX       = 0xFFFFFFFF;
 
+    // DEFAULT: the system's own. Of the backends in this build, the first that starts on this machine, in this order:
+    // METAL, VULKAN, DX12, WEBGPU. So Metal on a Mac, Vulkan on Windows and Linux, and WebGPU in a web page.
+    // RenderContext::getBackend says which one runs.
     enum class Backend
     {
         VULKAN,
         DX12,
         METAL,
-        WEBGPU
+        WEBGPU,
+        DEFAULT
     };
 
     // Who owns the window and the input. SDL: RASM opens a window and reads its events. HEADLESS: no window and no
@@ -252,7 +256,7 @@ namespace rasm
         bool         enableValidation        = false;
         bool         enableSyncValidation    = false;
         bool         enableGpuValidation     = false;
-        Backend      preferredBackend        = Backend::VULKAN;
+        Backend      preferredBackend        = Backend::DEFAULT;
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches
         std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder. {target} in it is the backend's code: spirv, dxil, wgsl or msl (shaders.{target}.rpak)
@@ -311,7 +315,7 @@ namespace rasm
         bool         enableValidation        = false;
         bool         enableSyncValidation    = false;
         bool         enableGpuValidation     = false;
-        Backend      preferredBackend        = Backend::VULKAN;
+        Backend      preferredBackend        = Backend::DEFAULT;
         std::string  assetRoot               = {};
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches

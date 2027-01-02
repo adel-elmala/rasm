@@ -207,7 +207,7 @@ def instructions_per_frame(samples, frame_ms, end):
     return rate * (window_end - window_start) / (last - first) / 1e6
 
 
-# backend: the --backend a backend build's workload runs with (None: a build of the default backend, run as it is).
+# backend: the --backend the workload runs with (None: Vulkan, which a Mac's examples would not pick by themselves).
 def run(sha, example, args, backend=None, build_backend=None, env=None):
     exe = executable(sha, example, build_backend)
     runs = PERF / "runs"
@@ -219,8 +219,8 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     else:
         command = [str(exe), "--headless", "--fixed-step", "--wait-for-loads", "--frames", str(args.frames), "--out", str(runs / f"{example}.png"),
                    "--stats", str(stats), "--stats-warmup", str(args.warmup)]
-    if backend:
-        command += ["--backend", backend]
+    if backend or not example.startswith("backend_"):
+        command += ["--backend", backend or "vulkan"]
     if args.timers and not example.startswith("backend_"):
         command += ["--stats-timers"]
     try:

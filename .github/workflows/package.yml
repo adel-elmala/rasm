@@ -1,6 +1,6 @@
 name: Package examples
 
-# The prebuilt examples and viewer for the release page (tools/package_examples.py), for a tag or by hand. It publishes
+# The prebuilt examples, viewer and fox game for the release page (tools/package_examples.py), for a tag or by hand. It publishes
 # nothing: the zips are the run's artifacts, which the owner looks at and attaches to the release.
 on:
   push:
@@ -71,7 +71,7 @@ jobs:
           echo "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> "$GITHUB_ENV"
 
       # The runners have no GPU, so the package is not run here (--no-test): the owner runs the macOS one on a Mac.
-      - name: Package the examples and the viewer
+      - name: Package the examples, the viewer and the game
         env:
           VERSION: ${{ inputs.version || github.ref_name }}
         run: |
@@ -88,4 +88,10 @@ jobs:
         with:
           name: rasm-viewer-${{ runner.os }}
           path: build/rasm-viewer-*.zip
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rasm-fox-game-${{ runner.os }}
+          path: build/rasm-fox-game-*.zip
           compression-level: 0

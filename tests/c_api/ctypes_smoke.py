@@ -46,7 +46,7 @@ OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
 SHADER_LIBRARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shaders", "lib")
-BACKENDS = ("vulkan", "dx12", "metal", "webgpu")     # by RASM_BACKEND_*
+BACKENDS = ("vulkan", "dx12", "metal", "webgpu", "default")  # by RASM_BACKEND_*
 
 ERROR_INVALID_ARGUMENT = -1
 ERROR_FAILED = -2
@@ -395,6 +395,7 @@ def declare(lib):
         "rasm_renderer_create": (c_int32, [c_uint32, POINTER(RendererConfig), POINTER(c_void_p)]),
         "rasm_renderer_destroy": (None, [c_void_p]),
         "rasm_running": (c_uint32, [c_void_p]),
+        "rasm_get_backend": (c_uint32, [c_void_p]),
         "rasm_render": (None, [c_void_p, Handle, Handle]),
         "rasm_view_init": (c_int32, [POINTER(View), c_uint32]),
         "rasm_tile_desc_init": (c_int32, [POINTER(TileDesc), c_uint32]),
@@ -1039,7 +1040,7 @@ def main():
     parser.add_argument("--shader-pack", help="rasm-cook's shader pack: the renderer reads its shaders instead of compiling them")
     parser.add_argument("--slangc", help="also make the pass's pipeline from SPIR-V that this slangc compiles")
     parser.add_argument("--cimgui", help="a cimgui shared library: the UI callback draws a window with it")
-    parser.add_argument("--backend", choices=BACKENDS, default=BACKENDS[0], help="what renders; the library must be built with it")
+    parser.add_argument("--backend", choices=BACKENDS, default="default", help="what renders; the library must be built with it (default: the system's own)")
     args = parser.parse_args()
 
     library = os.path.abspath(args.library)
@@ -1077,6 +1078,8 @@ def main():
         config.shader_pack = os.path.abspath(args.shader_pack).encode("utf-8")
     renderer = c_void_p()
     check(lib.rasm_renderer_create(API_VERSION, byref(config), byref(renderer)) == OK, "rasm_renderer_create", lib)
+    backend = BACKENDS[lib.rasm_get_backend(renderer)]
+    check(backend != "default" and args.backend in ("default", backend), f"rasm_get_backend, got {backend}", lib)
 
     try:
         # A dropped file's path goes in and comes back; another event's is NULL.
@@ -1354,7 +1357,7 @@ def main():
 
         tile_scenes(lib, renderer, scene, projection, eye, errors)
         loaded_center = scene_file(lib, renderer, scene, vertices, indices, mesh, entity, errors)
-        graph, graph_readback, graph_checks = draw_graph(lib, renderer, scene, camera, args.frames, errors, args.slangc, args.backend)
+        graph, graph_readback, graph_checks = draw_graph(lib, renderer, scene, camera, args.frames, errors, args.slangc, backend)
         image = lib.rasm_image_create()
         try:
             check(lib.rasm_take_readback(renderer, graph_readback, image) == OK, "rasm_take_readback of the graph's frame", lib)

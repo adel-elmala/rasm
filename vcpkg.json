@@ -53,8 +53,8 @@
                 "imgui"
             ]
         },
-        "examples": {
-            "description": "The examples (CMake option RASM_BUILD_EXAMPLES): miniaudio for the sound of 42_fox_game, never part of RASM's libraries",
+        "game": {
+            "description": "The fox game (CMake option RASM_BUILD_GAME): miniaudio for its sound, never part of RASM's libraries",
             "dependencies": [
                 {
                     "name": "miniaudio",

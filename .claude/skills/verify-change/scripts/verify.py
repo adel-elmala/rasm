@@ -171,7 +171,7 @@ def run_tests(preset):
 
 def example_names():
     text = open(os.path.join(REPO, "examples", "CMakeLists.txt")).read()
-    return re.findall(r"rasm_add_example\(\s*([A-Za-z0-9_]+)[^)]*\)", text)
+    return re.findall(r"rasm_add_example\(\s*([A-Za-z0-9_]+)[^)]*\)", text) + ["rasm_fox_game"]
 
 
 def parse_messages(log):
@@ -248,7 +248,8 @@ def run_headless_example(name, exe, frame, out_dir, extra_args):
 
 
 def run_example(name, preset, frame, out_dir, windowed, keep, extra_args):
-    exe = os.path.join(REPO, "build", preset, "examples", name + (".exe" if os.name == "nt" else ""))
+    folder = os.path.join("apps", "fox_game") if name == "rasm_fox_game" else "examples"
+    exe = os.path.join(REPO, "build", preset, folder, name + (".exe" if os.name == "nt" else ""))
     if not os.path.isfile(exe):
         return {"error": "not built: %s" % exe}
     if not windowed or name in HEADLESS_EXAMPLES:
@@ -265,7 +266,7 @@ def run_example(name, preset, frame, out_dir, windowed, keep, extra_args):
     if "asan" in preset:
         env["GFXRECON_MEMORY_TRACKING_MODE"] = "unassisted"
     try:
-        proc = subprocess.run([exe] + RUN_ARGS + extra_args, cwd=os.path.dirname(exe), env=env, capture_output=True, text=True, errors="replace", timeout=180)
+        proc = subprocess.run([exe] + RUN_ARGS + ["--backend", "vulkan"] + extra_args, cwd=os.path.dirname(exe), env=env, capture_output=True, text=True, errors="replace", timeout=180)
         log, code = proc.stdout + proc.stderr, proc.returncode
     except subprocess.TimeoutExpired as e:
         log, code = ((e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")), "timeout"

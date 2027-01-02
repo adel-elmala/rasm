@@ -158,7 +158,6 @@ int main(int argc, char **argv)
         .windowHeight = HEIGHT,
         .nativeWindow = window,
         .enableValidation = true,
-        .preferredBackend = rasm::Backend::VULKAN,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
         .antiAliasing = pageAntiAliasing(rasm::AntiAliasing::MSAA_4X)};
     applyExampleArgs(args, config);

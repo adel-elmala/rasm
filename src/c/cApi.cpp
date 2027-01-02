@@ -170,6 +170,7 @@ namespace rasm::c
         static_assert(RASM_BACKEND_DX12 == asNumber(Backend::DX12));
         static_assert(RASM_BACKEND_METAL == asNumber(Backend::METAL));
         static_assert(RASM_BACKEND_WEBGPU == asNumber(Backend::WEBGPU));
+        static_assert(RASM_BACKEND_DEFAULT == asNumber(Backend::DEFAULT));
         static_assert(RASM_ANTI_ALIASING_NONE == asNumber(AntiAliasing::NONE));
         static_assert(RASM_ANTI_ALIASING_MSAA_2X == asNumber(AntiAliasing::MSAA_2X));
         static_assert(RASM_ANTI_ALIASING_MSAA_4X == asNumber(AntiAliasing::MSAA_4X));
@@ -554,7 +555,7 @@ namespace rasm::c
         if (!readSized(source, RENDERER_CONFIG_MIN_SIZE, &config, sizeof(config), function, name))
             return false;
         return checkEnum(config.native_window.type, RASM_NATIVE_WINDOW_TYPE_CANVAS + 1, function, "config->native_window.type") &&
-               checkEnum(config.preferred_backend, RASM_BACKEND_WEBGPU + 1, function, "config->preferred_backend") &&
+               checkEnum(config.preferred_backend, RASM_BACKEND_DEFAULT + 1, function, "config->preferred_backend") &&
                checkEnum(config.meshlet_path, RASM_MESHLET_PATH_AUTO + 1, function, "config->meshlet_path") &&
                checkEnum(config.present_mode, RASM_PRESENT_MODE_IMMEDIATE + 1, function, "config->present_mode") &&
                checkEnum(config.anti_aliasing, RASM_ANTI_ALIASING_DEFAULT + 1, function, "config->anti_aliasing");

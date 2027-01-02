@@ -36,7 +36,7 @@
  * every frame, the window's title bar has its color and the click moved the slider. It exits with 1 when one fails or the frame was not written.
  *
  * Flags, as the C++ examples take them: --headless, --frames N (60), --out <file.png> (frame.png), --fixed-step,
- * --wait-for-loads, --no-cache, --backend vulkan|d3d12|metal|webgpu, --dump (print the graph's passes), and --debug-view none|normals|uvs|overdraw|lods|
+ * --wait-for-loads, --no-cache, --backend default|vulkan|d3d12|metal|webgpu, --dump (print the graph's passes), and --debug-view none|normals|uvs|overdraw|lods|
  * culling|light-count|meshlets (the scene passes draw that debug view).
  */
 
@@ -49,10 +49,6 @@
 #define PANEL_HEIGHT 96
 #define PANEL_GRAY 0.05f
 
-#if !defined(RASM_EXAMPLE_BACKEND)
-#define RASM_EXAMPLE_BACKEND (-1) /* cmake/RasmExample.cmake: a build without Vulkan and a macOS package start on another */
-#endif
-
 typedef struct ExampleArgs
 {
     int headless;
@@ -60,7 +56,7 @@ typedef struct ExampleArgs
     int waitForLoads;
     int noCache;
     int dump;
-    int backend; /* a rasm_backend, -1 the default */
+    rasm_backend backend;
     rasm_debug_view debugView;
     unsigned frames;
     const char *out;
@@ -109,7 +105,7 @@ static ExampleArgs parseArgs(int argc, char **argv)
 {
     /* --debug-view's names, in the order of the rasm_debug_view constants. */
     static const char *const debugViews[] = {"none", "normals", "uvs", "overdraw", "lods", "culling", "light-count", "meshlets"};
-    ExampleArgs args = {0, 0, 0, 0, 0, RASM_EXAMPLE_BACKEND, RASM_DEBUG_VIEW_NONE, 60, "frame.png"};
+    ExampleArgs args = {0, 0, 0, 0, 0, RASM_BACKEND_DEFAULT, RASM_DEBUG_VIEW_NONE, 60, "frame.png"};
     int i;
     rasm_debug_view view;
     for (i = 1; i < argc; ++i)
@@ -134,15 +130,14 @@ static ExampleArgs parseArgs(int argc, char **argv)
         else if (i + 1 < argc && strcmp(argv[i], "--backend") == 0)
         {
             /* rasm_backend's order */
-            static const char *const backends[] = {"vulkan", "d3d12", "metal", "webgpu"};
-            int b;
+            static const char *const backends[] = {"vulkan", "d3d12", "metal", "webgpu", "default"};
             ++i;
-            args.backend = -1;
-            for (b = 0; b < 4; ++b)
-                args.backend = strcmp(argv[i], backends[b]) == 0 ? b : args.backend;
-            if (args.backend < 0)
+            args.backend = 0;
+            while (args.backend < 5 && strcmp(argv[i], backends[args.backend]) != 0)
+                ++args.backend;
+            if (args.backend == 5)
             {
-                fprintf(stderr, "--backend %s: the backends are vulkan, d3d12, metal and webgpu.\n", argv[i]);
+                fprintf(stderr, "--backend %s: the backends are default, vulkan, d3d12, metal and webgpu.\n", argv[i]);
                 exit(1);
             }
         }
@@ -656,7 +651,7 @@ static int toSrgbByte(float linear)
 }
 
 /* The headless run's checks of the last frame. */
-static int checkFrame(const App *app, const rasm_image *image, unsigned frames, int backend)
+static int checkFrame(const App *app, const rasm_image *image, unsigned frames)
 {
     const rasm_image_data data = rasm_image_get(image);
     const uint8_t *pixel;
@@ -695,10 +690,8 @@ static int checkFrame(const App *app, const rasm_image *image, unsigned frames, 
             ++found;
     }
 #if defined(__APPLE__)
-    if (backend == RASM_BACKEND_WEBGPU)
+    if (rasm_get_backend(app->renderer) == RASM_BACKEND_WEBGPU)
         expected = 0; /* WebGPU has no GPU timers on a Mac */
-#else
-    (void)backend;
 #endif
     if (found != expected)
     {
@@ -771,8 +764,7 @@ int main(int argc, char **argv)
         rendererConfig.fixed_delta_time = 1.0f / 60.0f;
     if (args.noCache)
         rendererConfig.cache_dir = NULL;
-    if (args.backend >= 0)
-        rendererConfig.preferred_backend = (rasm_backend)args.backend;
+    rendererConfig.preferred_backend = args.backend;
     rasm_asset_loader_config_init(&loaderConfig, sizeof(loaderConfig));
     loaderConfig.asset_root = RASM_EXAMPLE_ASSET_ROOT;
     rasm_engine_config_init(&engineConfig, sizeof(engineConfig));
@@ -883,7 +875,7 @@ int main(int argc, char **argv)
             {
                 const rasm_image_data data = rasm_image_get(image);
                 printf("Wrote frame %u to %s (%u x %u).\n", args.frames, args.out, data.width, data.height);
-                checked = checkFrame(&app, image, frame, args.backend);
+                checked = checkFrame(&app, image, frame);
             }
             break;
         }

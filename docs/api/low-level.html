@@ -780,6 +780,13 @@ float takeCpuWaitMs();</pre>
   </div>
 </div>
 
+<div class="api" id="getBackend">
+  <pre class="sig">Backend getBackend() const;</pre>
+  <div class="body">
+    <p>The backend that runs: the one <a href="types.html#Backend"><code>Backend::DEFAULT</code></a> chose, or the one the config names. Ask it before you hand over anything that is made for one backend, such as SPIR-V. It is <code>DEFAULT</code> only before <code>initialize</code> succeeded. From a renderer: <code>engine.getRenderContext().getBackend()</code>.</p>
+  </div>
+</div>
+
 <div class="api" id="getMaxStorageBufferSize">
   <pre class="sig">uint64_t getMaxStorageBufferSize() const;</pre>
   <div class="body">
@@ -1305,7 +1312,7 @@ void cleanup();
 
 struct RenderContextDesc
 {
-    Backend       backend                 = Backend::VULKAN;
+    Backend       backend                 = Backend::DEFAULT;
     std::string   appName                 = {};
     const Window* window                  = nullptr;
     bool          headless                = false;

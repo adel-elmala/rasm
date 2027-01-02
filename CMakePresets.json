@@ -81,6 +81,7 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "RASM_WEBGPU": "ON",
                 "RASM_VULKAN": "OFF",
+                "RASM_METAL": "OFF",
                 "RASM_SLANG": "OFF",
                 "RASM_IMGUI": "ON",
                 "RASM_C_API": "OFF",
